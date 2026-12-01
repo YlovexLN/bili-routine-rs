@@ -1,0 +1,322 @@
+//! `/api/accounts*`：账号增删改查、批量导入与手动运行。
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::Json;
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+use crate::bilibili::CookieJar;
+use crate::error::{AppError, AppResult};
+use crate::store::RunTrigger;
+use crate::store::{account, logs, AccountPatch};
+use crate::web::api::{ok, ApiOk};
+use crate::web::AppState;
+
+/// 批量导入的条目上限。每一条都要打一次真实接口校验 Cookie，
+/// 条数越多越容易触发风控，所以宁可让用户分批提交。
+pub const MAX_IMPORT_BATCH: usize = 50;
+
+/// 批量导入时相邻两条之间的随机延迟区间（毫秒）。
+pub const IMPORT_DELAY_MIN_MS: u64 = 1_000;
+pub const IMPORT_DELAY_MAX_MS: u64 = 2_000;
+
+#[derive(Debug, Deserialize)]
+pub struct CreateAccountRequest {
+    /// 用户粘贴的 Cookie 字符串（`a=b; c=d`）。与 `qrcode_key` 至少给一个。
+    pub cookie: Option<String>,
+    /// 扫码后由前端带回的一次性 key（服务端内存中校验并消费）。
+    pub qrcode_key: Option<String>,
+    pub name: Option<String>,
+    /// 账号分组，可省略（省略 = 未分组 / 保持已有分组）。
+    pub group: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RunRequest {
+    #[serde(default)]
+    pub all: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ImportItem {
+    pub name: Option<String>,
+    pub cookie: String,
+    pub group: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ImportRequest {
+    pub accounts: Vec<ImportItem>,
+}
+
+/// 一条导入失败的原因。`reason` 只取自 [`AppError`] 的安全文案
+/// （上游错误码 / 校验提示），**绝不回显提交的 Cookie**。
+#[derive(Debug, Serialize)]
+pub struct ImportFailure {
+    /// 请求体 `accounts` 数组里的下标，从 0 开始。
+    pub index: usize,
+    /// 用户提交的名字（已清洗）；没填则为空串。
+    pub name: String,
+    /// 稳定错误码，前端可据此分类展示，不要匹配中文文案。
+    pub code: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ImportResult {
+    /// 成功处理（新建 + 更新已有）的账号数。
+    pub imported: usize,
+    /// 其中新建了几个。
+    pub created: usize,
+    pub failed: Vec<ImportFailure>,
+}
+
+/// `GET /api/accounts`
+pub async fn list(State(state): State<AppState>) -> AppResult<Json<ApiOk<serde_json::Value>>> {
+    let accounts = account::list(&state.store)?;
+    Ok(ok(serde_json::json!({ "accounts": accounts })))
+}
+
+/// `POST /api/accounts` —— 用 Cookie 或扫码结果添加账号。
+pub async fn create(
+    State(state): State<AppState>,
+    Json(body): Json<CreateAccountRequest>,
+) -> AppResult<(StatusCode, Json<ApiOk<serde_json::Value>>)> {
+    let cookie = match (body.cookie.as_deref(), body.qrcode_key.as_deref()) {
+        (_, Some(key)) => {
+            let pending = state
+                .login
+                .take_confirmed(key)?
+                .ok_or_else(|| AppError::BadRequest("扫码结果不存在或已过期，请重新扫码".into()))?;
+            pending.cookie
+        }
+        (Some(raw), None) => {
+            let mut jar = CookieJar::parse_cookie_header(raw);
+            jar.ensure_buvid3();
+            jar.header_value()?;
+            jar
+        }
+        (None, None) => {
+            return Err(AppError::BadRequest(
+                "请提供 cookie 或先完成扫码登录".into(),
+            ))
+        }
+    };
+
+    // 用 nav 校验 Cookie 并拿到昵称；失败则不落库
+    let nav = state.client.require_login(&cookie).await?;
+    let (account, created) = account::upsert_login(
+        &state.store,
+        &state.crypto,
+        &nav,
+        &cookie,
+        body.group.as_deref(),
+    )?;
+    logs::insert(
+        &state.store,
+        Some(account.id),
+        "account",
+        logs::LogLevel::Info,
+        "账号已保存",
+    )?;
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((
+        status,
+        ok(serde_json::json!({ "account": account, "created": created })),
+    ))
+}
+
+/// `POST /api/accounts/import` —— 批量导入。
+///
+/// * 最多 [`MAX_IMPORT_BATCH`] 条，超出直接 400（不静默截断）。
+/// * 逐条独立处理：某条 Cookie 失效只记进 `failed`，不打断其余条目。
+/// * 相邻两条之间随机 sleep [`IMPORT_DELAY_MIN_MS`]..=[`IMPORT_DELAY_MAX_MS`] 毫秒。
+/// * 响应与日志里都不出现 Cookie（错误只取 `AppError` 的安全文案）。
+pub async fn import(
+    State(state): State<AppState>,
+    Json(body): Json<ImportRequest>,
+) -> AppResult<Json<ApiOk<ImportResult>>> {
+    if body.accounts.is_empty() {
+        return Err(AppError::BadRequest("请至少提供一条账号".into()));
+    }
+    if body.accounts.len() > MAX_IMPORT_BATCH {
+        return Err(AppError::BadRequest(format!(
+            "一次最多导入 {MAX_IMPORT_BATCH} 条，当前 {} 条",
+            body.accounts.len()
+        )));
+    }
+
+    let total = body.accounts.len();
+    let mut result = ImportResult {
+        imported: 0,
+        created: 0,
+        failed: Vec::new(),
+    };
+
+    for (index, item) in body.accounts.into_iter().enumerate() {
+        // 条目之间加随机延迟，避免短时间内对 B 站连发几十次 nav 请求
+        if index > 0 {
+            sleep_between_imports().await;
+        }
+        // 失败时回显的名字用用户提交的那个（清洗过），方便前端定位是哪一行
+        let submitted_name = item.name.as_deref().map(echo_name).unwrap_or_default();
+        match import_one(&state, item).await {
+            Ok(created) => {
+                result.imported += 1;
+                result.created += usize::from(created);
+            }
+            Err((code, reason)) => result.failed.push(ImportFailure {
+                index,
+                name: submitted_name,
+                code,
+                reason,
+            }),
+        }
+    }
+
+    logs::insert(
+        &state.store,
+        None,
+        "account",
+        logs::LogLevel::Info,
+        &format!(
+            "批量导入：成功 {} / {} 条，失败 {} 条",
+            result.imported,
+            total,
+            result.failed.len()
+        ),
+    )?;
+    Ok(ok(result))
+}
+
+/// 导入一条。成功返回 `Ok(is_new)`；失败返回 `(code, 安全文案)`。
+async fn import_one(state: &AppState, item: ImportItem) -> Result<bool, (String, String)> {
+    let mut jar = CookieJar::parse_cookie_header(&item.cookie);
+    jar.ensure_buvid3();
+    // header_value() 的报错文案只提字段名，不含值
+    jar.header_value()
+        .map_err(|err| (err.code().to_string(), err.to_string()))?;
+
+    let nav = state
+        .client
+        .require_login(&jar)
+        .await
+        .map_err(|err| (err.code().to_string(), err.to_string()))?;
+
+    let (account, created) = account::upsert_login(
+        &state.store,
+        &state.crypto,
+        &nav,
+        &jar,
+        item.group.as_deref(),
+    )
+    .map_err(|err| (err.code().to_string(), err.to_string()))?;
+
+    let _ = logs::insert(
+        &state.store,
+        Some(account.id),
+        "account",
+        logs::LogLevel::Info,
+        "批量导入成功",
+    );
+    Ok(created)
+}
+
+/// 回显用的名字：去控制字符、截到账号名的长度上限，但不做「未命名账号」替换。
+fn echo_name(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(64)
+        .collect()
+}
+
+fn sleep_between_imports() -> impl std::future::Future<Output = ()> {
+    use rand::Rng;
+    let ms = rand::thread_rng().gen_range(IMPORT_DELAY_MIN_MS..=IMPORT_DELAY_MAX_MS);
+    tokio::time::sleep(Duration::from_millis(ms))
+}
+
+/// `PATCH /api/accounts/:id` —— 改名 / 改分组 / 启用禁用 / 更新 Cookie。
+pub async fn patch(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(patch): Json<AccountPatch>,
+) -> AppResult<Json<ApiOk<serde_json::Value>>> {
+    let updated = account::update(&state.store, id, patch, &state.crypto)?;
+    Ok(ok(serde_json::json!({ "account": updated })))
+}
+
+/// `DELETE /api/accounts/:id`
+pub async fn delete(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<Json<ApiOk<serde_json::Value>>> {
+    let removed = account::delete(&state.store, id)?;
+    if !removed {
+        return Err(AppError::NotFound("账号不存在".into()));
+    }
+    Ok(ok(serde_json::json!({ "deleted": id })))
+}
+
+/// `POST /api/accounts/:id/run` —— 手动运行。`id` 为 0 且 `all=true` 时运行全部启用账号。
+pub async fn run(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    body: Option<Json<RunRequest>>,
+) -> AppResult<Json<ApiOk<serde_json::Value>>> {
+    let run_all = id == 0 && body.map(|b| b.0.all).unwrap_or(false);
+    if run_all {
+        let scheduler = state.scheduler.clone();
+        tokio::spawn(async move {
+            scheduler.run_all(RunTrigger::Manual).await;
+        });
+        return Ok(ok(serde_json::json!({ "accepted": true, "scope": "all" })));
+    }
+    let handle = state.scheduler.run_now(id, RunTrigger::Manual).await?;
+    Ok(ok(serde_json::json!(handle)))
+}
+
+/// 供页面模板使用：账号 + 最近一次运行记录。
+#[derive(Debug, Serialize)]
+pub struct AccountView {
+    pub id: i64,
+    pub name: String,
+    pub uid: String,
+    /// 账号分组；空串表示未分组。
+    pub group: String,
+    pub enabled: bool,
+    pub note: String,
+    pub last_run_at: Option<String>,
+    pub last_status: Option<String>,
+    pub last_message: Option<String>,
+    pub running: bool,
+}
+
+pub fn to_view(state: &AppState, accounts: Vec<account::Account>) -> Vec<AccountView> {
+    let running = state.scheduler.running().snapshot();
+    accounts
+        .into_iter()
+        .map(|a| AccountView {
+            id: a.id,
+            name: a.name,
+            uid: a.uid,
+            group: a.group,
+            enabled: a.enabled,
+            note: a.note,
+            last_run_at: a
+                .last_run_at
+                .map(|t| t.format("%Y-%m-%d %H:%M:%S").to_string()),
+            last_status: a.last_status.map(|s| s.as_str().to_string()),
+            last_message: a.last_message,
+            running: running.contains(&a.id),
+        })
+        .collect()
+}

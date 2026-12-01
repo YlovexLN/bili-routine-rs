@@ -1,0 +1,95 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * 只保留 Tailwind 覆盖不到的部分：Askama 模板里的动态类名、
+ * 以及日志窗口这类细节样式。其余一律用 Tailwind 工具类。
+ */
+@layer base {
+  html {
+    @apply text-ink bg-canvas antialiased;
+  }
+  body {
+    @apply font-sans text-[15px] leading-relaxed;
+  }
+  a {
+    @apply text-brand-700;
+  }
+}
+
+@layer components {
+  /* 表单控件统一外观；Tailwind 的 reset 会把样式清空，这里补回 */
+  .field {
+    @apply block w-full rounded-lg border border-line bg-white px-2.5 py-1.5 text-[13.5px] text-ink;
+  }
+  .field:focus {
+    @apply border-brand-400 outline-none ring-2 ring-brand-100;
+  }
+  .field-label {
+    @apply mb-0 text-[12.5px] text-ink-muted;
+  }
+
+  /* 日志滚动区 */
+  .logbox {
+    @apply h-[220px] overflow-auto whitespace-pre-wrap break-all rounded-lg bg-slate-900 px-3 py-2.5 font-mono text-[12.5px] leading-relaxed text-slate-200;
+  }
+  .logbox-lg {
+    @apply h-[320px];
+  }
+  .log-success {
+    @apply text-emerald-300;
+  }
+  .log-failed {
+    @apply text-rose-300;
+  }
+  .log-skipped {
+    @apply text-slate-400;
+  }
+  .log-info {
+    @apply text-sky-300;
+  }
+
+  /* 二维码容器 */
+  .qr-box {
+    @apply grid h-[240px] w-[240px] place-items-center rounded-xl border border-dashed border-line bg-white;
+  }
+  .qr-box svg {
+    @apply h-[220px] w-[220px];
+  }
+
+  /* 提示气泡 */
+  .toast {
+    @apply pointer-events-none fixed bottom-5 right-5 max-w-[360px] translate-y-2 rounded-lg bg-slate-900 px-4 py-2.5 text-white opacity-0 transition-all duration-200;
+  }
+  .toast-show {
+    @apply translate-y-0 opacity-100;
+  }
+  .toast-error {
+    @apply bg-rose-600;
+  }
+}
+
+/* 图标基线与文字对齐 */
+.icon {
+  @apply inline-block h-4 w-4 shrink-0 align-[-0.125em];
+}
+
+/*
+ * preflight 把 svg 设成 display:block，图标精灵表会被撑成 300x150 的空白块。
+ * 模板里同时给了 hidden 属性，这里再兜一层，防止以后有人把属性删掉。
+ */
+svg[hidden] {
+  display: none !important;
+}
+
+/* 尊重系统「减少动态效果」偏好 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

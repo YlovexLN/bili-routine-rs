@@ -1,0 +1,1288 @@
+//! 每日任务执行器。
+//!
+//! 执行顺序：登录检查 → 每日任务状态查询 → 观看 → 分享 → 投币。
+//! 每一步之间插入可配置的随机延迟；单账号内部串行，多账号之间由全局信号量限流。
+
+mod coin;
+mod medal;
+
+pub use crate::bilibili::vip::privileges_to_claim;
+pub use coin::{batch_sizes, coins_to_send};
+pub use medal::{lit_count, medals_to_light};
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use rand::Rng;
+use serde::Serialize;
+use tokio::sync::Semaphore;
+
+use crate::bilibili::tasks::{WatchStep, DEFAULT_WATCH_AID};
+use crate::bilibili::{BiliClient, CookieJar};
+use crate::config::TaskSwitches;
+use crate::crypto::CryptoKey;
+use crate::error::{AppError, AppResult};
+use crate::scheduler::{EventBus, EventKind, LogEvent};
+use crate::store::{account, logs, Account, AccountStatus, LogLevel, RunTrigger, Store};
+
+/// 一次运行所用的参数（设置页保存后的快照）。
+#[derive(Debug, Clone)]
+pub struct RunConfig {
+    pub delay_min_ms: u64,
+    pub delay_max_ms: u64,
+    pub watch_duration_secs: u32,
+    pub watch_step_secs: u32,
+    pub watch_max_steps: u32,
+    pub share_aid: u64,
+    pub coin_keep_count: u32,
+    /// 单次最多点亮几个粉丝勋章（0 = 全部）
+    pub live_medal_max: u32,
+    /// 单次最多领取几项大会员权益（0 = 全部）
+    pub vip_privilege_max: u32,
+    /// 批量取关的目标 mid 列表（逗号分隔，仅 ENABLE_UNFOLLOW 打开且手动运行时生效）
+    pub unfollow_uids: String,
+    /// 发弹幕的直播间号（0 = 不执行）
+    pub danmaku_room_id: u64,
+    /// 弹幕文本
+    pub danmaku_text: String,
+    /// 充电对象 UP 主 mid（0 = 不执行）
+    pub charge_up_mid: u64,
+    /// 每次充电的贝壳数
+    pub charge_bp_num: u32,
+    pub tasks: TaskSwitches,
+}
+
+impl RunConfig {
+    fn sample_delay_ms(&self) -> u64 {
+        if self.delay_max_ms <= self.delay_min_ms {
+            self.delay_min_ms
+        } else {
+            rand::thread_rng().gen_range(self.delay_min_ms..=self.delay_max_ms)
+        }
+    }
+}
+
+/// 任务类型，同时作为 `task_logs.task_type`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskKind {
+    LoginCheck,
+    Watch,
+    Share,
+    Coin,
+    LiveMedal,
+    LiveSign,
+    VipSign,
+    MangaSign,
+    VipPrivilege,
+    Silver2Coin,
+    Unfollow,
+    LiveDanmaku,
+    Charge,
+}
+
+impl TaskKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TaskKind::LoginCheck => "login_check",
+            TaskKind::Watch => "watch",
+            TaskKind::Share => "share",
+            TaskKind::Coin => "coin",
+            TaskKind::LiveMedal => "live_medal",
+            TaskKind::LiveSign => "live_sign",
+            TaskKind::VipSign => "vip_sign",
+            TaskKind::MangaSign => "manga_sign",
+            TaskKind::VipPrivilege => "vip_privilege",
+            TaskKind::Silver2Coin => "silver2coin",
+            TaskKind::Unfollow => "unfollow",
+            TaskKind::LiveDanmaku => "live_danmaku",
+            TaskKind::Charge => "charge",
+        }
+    }
+}
+
+/// 单步结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepOutcome {
+    Success,
+    Skipped,
+    Failed,
+}
+
+/// 一次运行的汇总。
+#[derive(Debug, Clone, Serialize)]
+pub struct RunSummary {
+    pub account_id: i64,
+    pub account_name: String,
+    pub status: AccountStatus,
+    pub results: Vec<(String, StepOutcome)>,
+    pub message: String,
+}
+
+impl RunSummary {
+    pub fn succeeded(&self) -> usize {
+        self.results
+            .iter()
+            .filter(|(_, o)| *o == StepOutcome::Success)
+            .count()
+    }
+
+    pub fn failed(&self) -> usize {
+        self.results
+            .iter()
+            .filter(|(_, o)| *o == StepOutcome::Failed)
+            .count()
+    }
+
+    pub fn outcome(&self, task: &str) -> Option<StepOutcome> {
+        self.results
+            .iter()
+            .find(|(name, _)| name == task)
+            .map(|(_, outcome)| *outcome)
+    }
+}
+
+/// 共享的任务执行上下文。
+#[derive(Clone)]
+pub struct TaskRunner {
+    pub store: Arc<Store>,
+    pub client: BiliClient,
+    pub crypto: Arc<CryptoKey>,
+    pub bus: EventBus,
+    semaphore: Arc<Semaphore>,
+}
+
+impl TaskRunner {
+    pub fn new(
+        store: Arc<Store>,
+        client: BiliClient,
+        crypto: Arc<CryptoKey>,
+        bus: EventBus,
+        max_concurrency: usize,
+    ) -> Self {
+        Self {
+            store,
+            client,
+            crypto,
+            bus,
+            semaphore: Arc::new(Semaphore::new(max_concurrency.max(1))),
+        }
+    }
+
+    /// 获取全局并发许可（多账号之间限流）。
+    pub async fn acquire(&self) -> AppResult<tokio::sync::OwnedSemaphorePermit> {
+        self.semaphore
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| AppError::Storage("并发控制已关闭".into()))
+    }
+
+    async fn sleep_step(&self, cfg: &RunConfig, cancelled: &AtomicBool) {
+        let mut left = cfg.sample_delay_ms();
+        while left > 0 {
+            if cancelled.load(Ordering::Relaxed) {
+                return;
+            }
+            let slice = left.min(200);
+            tokio::time::sleep(Duration::from_millis(slice)).await;
+            left -= slice;
+        }
+    }
+
+    /// 跑一个账号的全部任务。调用方负责先调用 [`TaskRunner::acquire`]。
+    pub async fn run_account(
+        &self,
+        account_id: i64,
+        cfg: &RunConfig,
+        trigger: RunTrigger,
+        cancelled: &AtomicBool,
+    ) -> AppResult<RunSummary> {
+        let secrets = account::load_secrets(&self.store, &self.crypto, account_id)?;
+        let Account { id, name, .. } = secrets.account.clone();
+        let cookie = secrets.cookie;
+        let run_id = logs::start_run(&self.store, id, trigger)?;
+        self.log(id, "run", LogLevel::Info, "开始运行");
+        let _ = self
+            .bus
+            .publish(EventKind::RunStarted, format!("{name} 开始运行"));
+
+        let mut results: Vec<(TaskKind, StepOutcome)> = Vec::new();
+        let mut fatal = None;
+
+        if cancelled.load(Ordering::Relaxed) {
+            return Ok(self.finish(
+                id,
+                run_id,
+                &name,
+                results,
+                Some(AppError::Conflict("已取消".into())),
+            ));
+        }
+
+        // 1) 登录检查，同时拿到硬币余额
+        let mut balance = 0.0_f64;
+        match self.client.require_login(&cookie).await {
+            Ok(nav) => {
+                balance = nav.money;
+                if cfg.tasks.login_check {
+                    self.log(
+                        id,
+                        TaskKind::LoginCheck.as_str(),
+                        LogLevel::Success,
+                        format!(
+                            "登录有效：Lv{}，硬币 {:.0}",
+                            nav.level_info.current_level, nav.money
+                        ),
+                    );
+                }
+                results.push((TaskKind::LoginCheck, StepOutcome::Success));
+            }
+            Err(err) => {
+                self.log(
+                    id,
+                    TaskKind::LoginCheck.as_str(),
+                    LogLevel::Failed,
+                    format!("登录检查失败：{err}"),
+                );
+                results.push((TaskKind::LoginCheck, StepOutcome::Failed));
+                fatal = Some(err);
+            }
+        }
+
+        // 2) 每日任务状态（先查后做的依据）
+        let mut reward_watch = false;
+        let mut reward_share = false;
+        let mut reward_coins = 0_i64;
+        if fatal.is_none() {
+            match self.client.reward_status(&cookie).await {
+                Ok(status) => {
+                    reward_watch = status.watch;
+                    reward_share = status.share;
+                    reward_coins = status.coins;
+                    self.log(
+                        id,
+                        "reward",
+                        LogLevel::Info,
+                        format!(
+                            "每日任务状态：观看 {}，分享 {}，投币经验 {}",
+                            done_label(status.watch),
+                            done_label(status.share),
+                            status.coins
+                        ),
+                    );
+                }
+                Err(err) => {
+                    self.log(
+                        id,
+                        "reward",
+                        LogLevel::Failed,
+                        format!("查询每日任务状态失败：{err}"),
+                    );
+                    if matches!(err, AppError::Relogin(_)) {
+                        fatal = Some(err);
+                    }
+                }
+            }
+        }
+
+        // 3) 观看
+        if fatal.is_none() && cfg.tasks.watch {
+            if reward_watch {
+                self.log(
+                    id,
+                    TaskKind::Watch.as_str(),
+                    LogLevel::Skipped,
+                    "今日观看任务已完成，跳过",
+                );
+                results.push((TaskKind::Watch, StepOutcome::Skipped));
+            } else {
+                self.sleep_step(cfg, cancelled).await;
+                match self.watch(&cookie, cfg).await {
+                    Ok(steps) => {
+                        self.log(
+                            id,
+                            TaskKind::Watch.as_str(),
+                            LogLevel::Success,
+                            format!("已上报观看 {steps} 次"),
+                        );
+                        results.push((TaskKind::Watch, StepOutcome::Success));
+                    }
+                    Err(err) => {
+                        self.log(
+                            id,
+                            TaskKind::Watch.as_str(),
+                            LogLevel::Failed,
+                            format!("观看失败：{err}"),
+                        );
+                        results.push((TaskKind::Watch, StepOutcome::Failed));
+                    }
+                }
+            }
+        }
+
+        // 4) 分享
+        if fatal.is_none() && cfg.tasks.share {
+            if reward_share {
+                self.log(
+                    id,
+                    TaskKind::Share.as_str(),
+                    LogLevel::Skipped,
+                    "今日分享任务已完成，跳过",
+                );
+                results.push((TaskKind::Share, StepOutcome::Skipped));
+            } else {
+                self.sleep_step(cfg, cancelled).await;
+                match self.client.share_video(&cookie, cfg.share_aid).await {
+                    Ok(_) => {
+                        self.log(
+                            id,
+                            TaskKind::Share.as_str(),
+                            LogLevel::Success,
+                            format!("已分享 av{}", cfg.share_aid),
+                        );
+                        results.push((TaskKind::Share, StepOutcome::Success));
+                    }
+                    Err(err) => {
+                        self.log(
+                            id,
+                            TaskKind::Share.as_str(),
+                            LogLevel::Failed,
+                            format!("分享失败：{err}"),
+                        );
+                        results.push((TaskKind::Share, StepOutcome::Failed));
+                    }
+                }
+            }
+        }
+
+        // 5) 投币
+        if fatal.is_none() && cfg.tasks.coin {
+            self.sleep_step(cfg, cancelled).await;
+            match self.coin(id, &cookie, cfg, balance, reward_coins).await {
+                Ok(outcome) => results.push((TaskKind::Coin, outcome)),
+                Err(err) => {
+                    self.log(
+                        id,
+                        TaskKind::Coin.as_str(),
+                        LogLevel::Failed,
+                        format!("投币失败：{err}"),
+                    );
+                    results.push((TaskKind::Coin, StepOutcome::Failed));
+                }
+            }
+        }
+
+        // 6) 直播：点亮粉丝勋章
+        if fatal.is_none() && cfg.tasks.live_medal {
+            self.sleep_step(cfg, cancelled).await;
+            match self.live_medal(id, &cookie, cfg).await {
+                Ok(outcome) => results.push((TaskKind::LiveMedal, outcome)),
+                Err(err) => {
+                    self.log(
+                        id,
+                        TaskKind::LiveMedal.as_str(),
+                        LogLevel::Failed,
+                        format!("点亮粉丝勋章失败：{err}"),
+                    );
+                    results.push((TaskKind::LiveMedal, StepOutcome::Failed));
+                }
+            }
+        }
+
+        // 7) 直播：每日签到（官方活动可能已下线，下线不算失败）
+        if fatal.is_none() && cfg.tasks.live_sign {
+            self.sleep_step(cfg, cancelled).await;
+            match self.live_sign(id, &cookie).await {
+                Ok(outcome) => results.push((TaskKind::LiveSign, outcome)),
+                Err(err) => {
+                    self.log(
+                        id,
+                        TaskKind::LiveSign.as_str(),
+                        LogLevel::Failed,
+                        format!("直播签到失败：{err}"),
+                    );
+                    results.push((TaskKind::LiveSign, StepOutcome::Failed));
+                }
+            }
+        }
+
+        // 8) 大会员：大积分签到
+        if fatal.is_none() && cfg.tasks.vip_sign {
+            self.sleep_step(cfg, cancelled).await;
+            match self.vip_sign(id, &cookie).await {
+                Ok(outcome) => results.push((TaskKind::VipSign, outcome)),
+                Err(err) => {
+                    self.log(
+                        id,
+                        TaskKind::VipSign.as_str(),
+                        LogLevel::Failed,
+                        format!("大会员签到失败：{err}"),
+                    );
+                    results.push((TaskKind::VipSign, StepOutcome::Failed));
+                }
+            }
+        }
+
+        // 9) 哔哩哔哩漫画：每日签到
+        if fatal.is_none() && cfg.tasks.manga_sign {
+            self.sleep_step(cfg, cancelled).await;
+            match self.manga_sign(id, &cookie).await {
+                Ok(outcome) => results.push((TaskKind::MangaSign, outcome)),
+                Err(err) => {
+                    self.log(
+                        id,
+                        TaskKind::MangaSign.as_str(),
+                        LogLevel::Failed,
+                        format!("漫画签到失败：{err}"),
+                    );
+                    results.push((TaskKind::MangaSign, StepOutcome::Failed));
+                }
+            }
+        }
+
+        // 10) 大会员：领取月度权益（B币券、漫画福利券等）
+        if fatal.is_none() && cfg.tasks.vip_privilege {
+            self.sleep_step(cfg, cancelled).await;
+            match self.vip_privilege(id, &cookie, cfg).await {
+                Ok(outcome) => results.push((TaskKind::VipPrivilege, outcome)),
+                Err(err) => {
+                    self.log(
+                        id,
+                        TaskKind::VipPrivilege.as_str(),
+                        LogLevel::Failed,
+                        format!("领取大会员权益失败：{err}"),
+                    );
+                    results.push((TaskKind::VipPrivilege, StepOutcome::Failed));
+                }
+            }
+        }
+
+        // 11) 银瓜子换硬币（默认关闭，且必须先查到余额）
+        if fatal.is_none() && cfg.tasks.silver2coin {
+            self.sleep_step(cfg, cancelled).await;
+            match self.silver2coin(id, &cookie).await {
+                Ok(outcome) => results.push((TaskKind::Silver2Coin, outcome)),
+                Err(err) => {
+                    self.log(
+                        id,
+                        TaskKind::Silver2Coin.as_str(),
+                        LogLevel::Failed,
+                        format!("银瓜子换硬币失败：{err}"),
+                    );
+                    results.push((TaskKind::Silver2Coin, StepOutcome::Failed));
+                }
+            }
+        }
+
+        // 12) 批量取关：只在手动运行时执行，且只动配置里显式列出的 mid
+        if fatal.is_none() && cfg.tasks.unfollow {
+            if trigger == RunTrigger::Manual {
+                self.sleep_step(cfg, cancelled).await;
+                match self.unfollow(id, &cookie, cfg).await {
+                    Ok(outcome) => results.push((TaskKind::Unfollow, outcome)),
+                    Err(err) => {
+                        self.log(
+                            id,
+                            TaskKind::Unfollow.as_str(),
+                            LogLevel::Failed,
+                            format!("批量取关失败：{err}"),
+                        );
+                        results.push((TaskKind::Unfollow, StepOutcome::Failed));
+                    }
+                }
+            } else {
+                self.log(
+                    id,
+                    TaskKind::Unfollow.as_str(),
+                    LogLevel::Skipped,
+                    "批量取关只在手动运行时执行，定时任务跳过",
+                );
+                results.push((TaskKind::Unfollow, StepOutcome::Skipped));
+            }
+        }
+
+        // 13) 粉丝牌：直播间发弹幕（默认关）
+        if fatal.is_none() && cfg.tasks.live_danmaku {
+            self.sleep_step(cfg, cancelled).await;
+            match self.live_danmaku(id, &cookie, cfg).await {
+                Ok(outcome) => results.push((TaskKind::LiveDanmaku, outcome)),
+                Err(err) => {
+                    self.log(
+                        id,
+                        TaskKind::LiveDanmaku.as_str(),
+                        LogLevel::Failed,
+                        format!("发送弹幕失败：{err}"),
+                    );
+                    results.push((TaskKind::LiveDanmaku, StepOutcome::Failed));
+                }
+            }
+        }
+
+        // 14) B 币券充电（默认关；没有可用券就跳过）
+        if fatal.is_none() && cfg.tasks.charge {
+            self.sleep_step(cfg, cancelled).await;
+            match self.charge(id, &cookie, cfg).await {
+                Ok(outcome) => results.push((TaskKind::Charge, outcome)),
+                Err(err) => {
+                    self.log(
+                        id,
+                        TaskKind::Charge.as_str(),
+                        LogLevel::Failed,
+                        format!("充电失败：{err}"),
+                    );
+                    results.push((TaskKind::Charge, StepOutcome::Failed));
+                }
+            }
+        }
+
+        Ok(self.finish(id, run_id, &name, results, fatal))
+    }
+
+    fn finish(
+        &self,
+        id: i64,
+        run_id: i64,
+        name: &str,
+        results: Vec<(TaskKind, StepOutcome)>,
+        fatal: Option<AppError>,
+    ) -> RunSummary {
+        let failed = results
+            .iter()
+            .filter(|(_, o)| *o == StepOutcome::Failed)
+            .count();
+        let succeeded = results
+            .iter()
+            .filter(|(_, o)| *o == StepOutcome::Success)
+            .count();
+        let cancelled = matches!(fatal, Some(AppError::Conflict(_)));
+        let status = if matches!(fatal, Some(AppError::Relogin(_))) {
+            AccountStatus::Relogin
+        } else if cancelled {
+            AccountStatus::Failed
+        } else if failed == 0 {
+            AccountStatus::Success
+        } else if succeeded > 0 {
+            AccountStatus::Partial
+        } else {
+            AccountStatus::Failed
+        };
+        let message = if cancelled {
+            "运行已取消".to_string()
+        } else {
+            match &fatal {
+                Some(err) => format!("失败：{err}"),
+                None if failed == 0 => format!("{succeeded} 项任务完成"),
+                None => format!("完成 {succeeded} 项，失败 {failed} 项"),
+            }
+        };
+
+        self.log(id, "run", LogLevel::Info, format!("运行结束：{message}"));
+        if let Err(err) = logs::finish_run(&self.store, run_id, status.as_str(), &message) {
+            tracing::warn!(error = %err, "写入运行记录失败");
+        }
+        if let Err(err) = account::record_run(&self.store, id, status, &message) {
+            tracing::warn!(error = %err, "更新账号状态失败");
+        }
+        let _ = self
+            .bus
+            .publish(EventKind::RunFinished, format!("{name}：{message}"));
+
+        RunSummary {
+            account_id: id,
+            account_name: name.to_string(),
+            status,
+            results: results
+                .into_iter()
+                .map(|(k, o)| (k.as_str().to_string(), o))
+                .collect(),
+            message,
+        }
+    }
+
+    async fn watch(&self, cookie: &CookieJar, cfg: &RunConfig) -> AppResult<u32> {
+        let step_secs = cfg.watch_step_secs.max(1);
+        let steps = cfg
+            .watch_max_steps
+            .min(cfg.watch_duration_secs.div_ceil(step_secs))
+            .max(1);
+        for idx in 0..steps {
+            let step = WatchStep::new(idx, step_secs, cfg.watch_duration_secs);
+            self.client
+                .send_heartbeat(cookie, DEFAULT_WATCH_AID, step)
+                .await?;
+            if idx + 1 < steps {
+                let base = u64::from(step_secs) * 1_000;
+                let jitter = rand::thread_rng().gen_range(base / 2..=base + base / 5);
+                tokio::time::sleep(Duration::from_millis(jitter)).await;
+            }
+        }
+        Ok(steps)
+    }
+
+    async fn coin(
+        &self,
+        account_id: i64,
+        cookie: &CookieJar,
+        cfg: &RunConfig,
+        balance: f64,
+        reward_coins: i64,
+    ) -> AppResult<StepOutcome> {
+        if reward_coins >= coin::DAILY_COIN_EXP_CAP {
+            self.log(
+                account_id,
+                TaskKind::Coin.as_str(),
+                LogLevel::Skipped,
+                "每日任务显示投币经验已满，跳过",
+            );
+            return Ok(StepOutcome::Skipped);
+        }
+        // 先查今日投币经验，再决定投几枚
+        let today = self.client.coin_today_exp(cookie).await?;
+        let needed = coins_to_send(today.exp, balance, cfg.coin_keep_count);
+        self.log(
+            account_id,
+            TaskKind::Coin.as_str(),
+            LogLevel::Info,
+            format!(
+                "今日投币经验 {}，余额 {:.0}，计划投 {} 枚",
+                today.exp, balance, needed
+            ),
+        );
+        if needed == 0 {
+            self.log(
+                account_id,
+                TaskKind::Coin.as_str(),
+                LogLevel::Skipped,
+                "无需投币（已拿满经验或余额不足）",
+            );
+            return Ok(StepOutcome::Skipped);
+        }
+
+        let mut sent = 0u8;
+        for batch in batch_sizes(needed) {
+            match self
+                .client
+                .add_coin(cookie, DEFAULT_WATCH_AID, batch, true)
+                .await
+            {
+                Ok(result) => {
+                    sent += batch;
+                    self.log(
+                        account_id,
+                        TaskKind::Coin.as_str(),
+                        LogLevel::Info,
+                        format!("已投 {batch} 枚（同时点赞：{}）", result.like),
+                    );
+                }
+                Err(err) if is_already_done(&err) => {
+                    self.log(
+                        account_id,
+                        TaskKind::Coin.as_str(),
+                        LogLevel::Skipped,
+                        "该视频今日不可再投币，按已完成处理",
+                    );
+                    return Ok(StepOutcome::Skipped);
+                }
+                Err(err) => return Err(err),
+            }
+            let backoff = rand::thread_rng().gen_range(800..=2_000);
+            tokio::time::sleep(Duration::from_millis(backoff)).await;
+        }
+        self.log(
+            account_id,
+            TaskKind::Coin.as_str(),
+            LogLevel::Success,
+            format!("共投 {sent} 枚硬币"),
+        );
+        Ok(StepOutcome::Success)
+    }
+
+    /// 点亮粉丝勋章：先拉全部牌子，只处理未点亮的，受 `live_medal_max` 限制。
+    async fn live_medal(
+        &self,
+        account_id: i64,
+        cookie: &CookieJar,
+        cfg: &RunConfig,
+    ) -> AppResult<StepOutcome> {
+        let medals = self.client.all_medals(cookie).await?;
+        if medals.is_empty() {
+            self.log(
+                account_id,
+                TaskKind::LiveMedal.as_str(),
+                LogLevel::Skipped,
+                "没有可用粉丝勋章",
+            );
+            return Ok(StepOutcome::Skipped);
+        }
+
+        let lit = lit_count(&medals);
+        let targets = medals_to_light(&medals, cfg.live_medal_max);
+        self.log(
+            account_id,
+            TaskKind::LiveMedal.as_str(),
+            LogLevel::Info,
+            format!(
+                "粉丝勋章共 {} 个，已点亮 {} 个，待点亮 {} 个",
+                medals.len(),
+                lit,
+                targets.len()
+            ),
+        );
+
+        if targets.is_empty() {
+            self.log(
+                account_id,
+                TaskKind::LiveMedal.as_str(),
+                LogLevel::Skipped,
+                "所有粉丝勋章已点亮，跳过",
+            );
+            return Ok(StepOutcome::Skipped);
+        }
+
+        let mut done = 0usize;
+        for (idx, medal_id) in targets.iter().enumerate() {
+            match self.client.wear_medal(cookie, *medal_id).await {
+                Ok(()) => {
+                    done += 1;
+                    let name = medals
+                        .iter()
+                        .find(|m| m.medal_id == *medal_id)
+                        .map(|m| m.medal_name.clone())
+                        .unwrap_or_default();
+                    self.log(
+                        account_id,
+                        TaskKind::LiveMedal.as_str(),
+                        LogLevel::Info,
+                        format!("已点亮粉丝勋章「{name}」（medal_id={medal_id}）"),
+                    );
+                }
+                Err(err) => {
+                    self.log(
+                        account_id,
+                        TaskKind::LiveMedal.as_str(),
+                        LogLevel::Failed,
+                        format!("点亮 medal_id={medal_id} 失败：{err}"),
+                    );
+                    return Err(err);
+                }
+            }
+            if idx + 1 < targets.len() {
+                // 点亮之间也插入延迟；这里不响应取消，单次点亮很快
+                let backoff = cfg.sample_delay_ms();
+                tokio::time::sleep(Duration::from_millis(backoff)).await;
+            }
+        }
+
+        self.log(
+            account_id,
+            TaskKind::LiveMedal.as_str(),
+            LogLevel::Success,
+            format!("共点亮 {done} 个粉丝勋章"),
+        );
+        Ok(StepOutcome::Success)
+    }
+
+    /// 直播签到：先查本月状态，已签到则跳过；活动下线按跳过处理。
+    async fn live_sign(&self, account_id: i64, cookie: &CookieJar) -> AppResult<StepOutcome> {
+        let info = self.client.live_sign_info(cookie).await?;
+        if info.signed() {
+            self.log(
+                account_id,
+                TaskKind::LiveSign.as_str(),
+                LogLevel::Skipped,
+                format!(
+                    "今日已签到（本月 {}/{} 天）",
+                    info.had_sign_days, info.all_days
+                ),
+            );
+            return Ok(StepOutcome::Skipped);
+        }
+
+        match self.client.live_do_sign(cookie).await {
+            Ok(()) => {
+                self.log(
+                    account_id,
+                    TaskKind::LiveSign.as_str(),
+                    LogLevel::Success,
+                    "直播签到成功",
+                );
+                Ok(StepOutcome::Success)
+            }
+            Err(AppError::Conflict(msg)) => {
+                // 官方已下线 / 已签到：不算失败
+                self.log(
+                    account_id,
+                    TaskKind::LiveSign.as_str(),
+                    LogLevel::Skipped,
+                    format!("直播签到跳过：{msg}"),
+                );
+                Ok(StepOutcome::Skipped)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// 大会员大积分签到：非大会员 / 已签到都按跳过处理。
+    async fn vip_sign(&self, account_id: i64, cookie: &CookieJar) -> AppResult<StepOutcome> {
+        match self.client.vip_score_sign(cookie).await {
+            Ok(true) => {
+                self.log(
+                    account_id,
+                    TaskKind::VipSign.as_str(),
+                    LogLevel::Success,
+                    "大会员大积分签到成功",
+                );
+                Ok(StepOutcome::Success)
+            }
+            Ok(false) => {
+                self.log(
+                    account_id,
+                    TaskKind::VipSign.as_str(),
+                    LogLevel::Skipped,
+                    "大会员签到跳过（已签到或非大会员）",
+                );
+                Ok(StepOutcome::Skipped)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// 漫画签到：先查状态，已签到则跳过。
+    async fn manga_sign(&self, account_id: i64, cookie: &CookieJar) -> AppResult<StepOutcome> {
+        let info = self.client.manga_clock_in_info(cookie).await?;
+        if info.signed() {
+            self.log(
+                account_id,
+                TaskKind::MangaSign.as_str(),
+                LogLevel::Skipped,
+                format!("漫画今日已签到（连续 {} 天）", info.day_count),
+            );
+            return Ok(StepOutcome::Skipped);
+        }
+        if self.client.manga_clock_in(cookie).await? {
+            self.log(
+                account_id,
+                TaskKind::MangaSign.as_str(),
+                LogLevel::Success,
+                format!("漫画签到成功（连续 {} 天将 +1）", info.day_count),
+            );
+            Ok(StepOutcome::Success)
+        } else {
+            self.log(
+                account_id,
+                TaskKind::MangaSign.as_str(),
+                LogLevel::Skipped,
+                "漫画签到跳过（今日已签到）",
+            );
+            Ok(StepOutcome::Skipped)
+        }
+    }
+
+    /// 领取大会员月度权益：先查 `privilege/my`，只领未兑换的 type 1..=7。
+    async fn vip_privilege(
+        &self,
+        account_id: i64,
+        cookie: &CookieJar,
+        cfg: &RunConfig,
+    ) -> AppResult<StepOutcome> {
+        let data = self.client.vip_privileges(cookie).await?;
+        if !data.is_vip {
+            self.log(
+                account_id,
+                TaskKind::VipPrivilege.as_str(),
+                LogLevel::Skipped,
+                "非大会员，跳过权益领取",
+            );
+            return Ok(StepOutcome::Skipped);
+        }
+        let kinds = privileges_to_claim(&data.list, cfg.vip_privilege_max);
+        if kinds.is_empty() {
+            self.log(
+                account_id,
+                TaskKind::VipPrivilege.as_str(),
+                LogLevel::Skipped,
+                "本月权益都已领取，跳过",
+            );
+            return Ok(StepOutcome::Skipped);
+        }
+
+        let mut claimed = 0usize;
+        for (idx, kind) in kinds.iter().enumerate() {
+            let label = data
+                .list
+                .iter()
+                .find(|i| i.kind == *kind)
+                .map(|i| i.label())
+                .unwrap_or("权益");
+            match self.client.vip_privilege_receive(cookie, *kind).await {
+                Ok(true) => {
+                    claimed += 1;
+                    self.log(
+                        account_id,
+                        TaskKind::VipPrivilege.as_str(),
+                        LogLevel::Success,
+                        format!("已领取「{label}」（type={kind}）"),
+                    );
+                }
+                Ok(false) => {
+                    self.log(
+                        account_id,
+                        TaskKind::VipPrivilege.as_str(),
+                        LogLevel::Info,
+                        format!("「{label}」此前已领取，跳过"),
+                    );
+                }
+                Err(err) => {
+                    self.log(
+                        account_id,
+                        TaskKind::VipPrivilege.as_str(),
+                        LogLevel::Failed,
+                        format!("领取「{label}」失败：{err}"),
+                    );
+                    return Err(err);
+                }
+            }
+            if idx + 1 < kinds.len() {
+                let backoff = cfg.sample_delay_ms();
+                tokio::time::sleep(Duration::from_millis(backoff)).await;
+            }
+        }
+
+        self.log(
+            account_id,
+            TaskKind::VipPrivilege.as_str(),
+            LogLevel::Success,
+            format!("本次领取 {claimed} 项大会员权益"),
+        );
+        Ok(StepOutcome::Success)
+    }
+
+    /// 银瓜子换硬币：先查钱包余额，够 700 才换。
+    ///
+    /// 这个端点不在公开文档里，所以默认关闭，并且查不到余额就中止。
+    async fn silver2coin(&self, account_id: i64, cookie: &CookieJar) -> AppResult<StepOutcome> {
+        let wallet = self.client.live_wallet(cookie).await?;
+        if wallet.silver < bilibili_silver_threshold() {
+            self.log(
+                account_id,
+                TaskKind::Silver2Coin.as_str(),
+                LogLevel::Skipped,
+                format!(
+                    "银瓜子不足（{} / 需要 {}），跳过",
+                    wallet.silver,
+                    bilibili_silver_threshold()
+                ),
+            );
+            return Ok(StepOutcome::Skipped);
+        }
+        let result = self.client.silver_to_coin(cookie).await?;
+        self.log(
+            account_id,
+            TaskKind::Silver2Coin.as_str(),
+            LogLevel::Success,
+            format!(
+                "银瓜子已换硬币（现有硬币 {}，银瓜子 {}）",
+                result.coin, result.silver
+            ),
+        );
+        Ok(StepOutcome::Success)
+    }
+
+    /// 批量取关：只处理 `unfollow_uids` 里显式列出的目标。
+    async fn unfollow(
+        &self,
+        account_id: i64,
+        cookie: &CookieJar,
+        cfg: &RunConfig,
+    ) -> AppResult<StepOutcome> {
+        let targets = crate::bilibili::relation::parse_unfollow_uids(&cfg.unfollow_uids)?;
+        if targets.is_empty() {
+            self.log(
+                account_id,
+                TaskKind::Unfollow.as_str(),
+                LogLevel::Skipped,
+                "未配置 UNFOLLOW_UIDS，跳过批量取关",
+            );
+            return Ok(StepOutcome::Skipped);
+        }
+        self.log(
+            account_id,
+            TaskKind::Unfollow.as_str(),
+            LogLevel::Info,
+            format!("准备取关 {} 个目标：{:?}", targets.len(), targets),
+        );
+
+        let mut done = 0usize;
+        for (idx, fid) in targets.iter().enumerate() {
+            match self.client.unfollow(cookie, *fid).await {
+                Ok(()) => {
+                    done += 1;
+                    self.log(
+                        account_id,
+                        TaskKind::Unfollow.as_str(),
+                        LogLevel::Success,
+                        format!("已取关 mid={fid}"),
+                    );
+                }
+                Err(err) => {
+                    // 单个失败不影响后续目标，但记录下来
+                    self.log(
+                        account_id,
+                        TaskKind::Unfollow.as_str(),
+                        LogLevel::Failed,
+                        format!("取关 mid={fid} 失败：{err}"),
+                    );
+                }
+            }
+            if idx + 1 < targets.len() {
+                let backoff = cfg.sample_delay_ms();
+                tokio::time::sleep(Duration::from_millis(backoff)).await;
+            }
+        }
+
+        if done == 0 {
+            return Ok(StepOutcome::Failed);
+        }
+        self.log(
+            account_id,
+            TaskKind::Unfollow.as_str(),
+            LogLevel::Success,
+            format!("共取关 {done} / {} 个目标", targets.len()),
+        );
+        Ok(StepOutcome::Success)
+    }
+
+    /// 直播间发一条弹幕。需要配置直播间号，否则跳过。
+    async fn live_danmaku(
+        &self,
+        account_id: i64,
+        cookie: &CookieJar,
+        cfg: &RunConfig,
+    ) -> AppResult<StepOutcome> {
+        if cfg.danmaku_room_id == 0 {
+            self.log(
+                account_id,
+                TaskKind::LiveDanmaku.as_str(),
+                LogLevel::Skipped,
+                "未配置 LIVE_DANMAKU_ROOM_ID，跳过发弹幕",
+            );
+            return Ok(StepOutcome::Skipped);
+        }
+        let text = if cfg.danmaku_text.trim().is_empty() {
+            "签到"
+        } else {
+            cfg.danmaku_text.trim()
+        };
+        self.client
+            .send_danmaku(cookie, cfg.danmaku_room_id, text)
+            .await?;
+        self.log(
+            account_id,
+            TaskKind::LiveDanmaku.as_str(),
+            LogLevel::Success,
+            format!("已在直播间 {} 发送弹幕", cfg.danmaku_room_id),
+        );
+        Ok(StepOutcome::Success)
+    }
+
+    /// B 币券充电：先确认本月 B 币券可用，没有就跳过（不动真实余额）。
+    async fn charge(
+        &self,
+        account_id: i64,
+        cookie: &CookieJar,
+        cfg: &RunConfig,
+    ) -> AppResult<StepOutcome> {
+        if cfg.charge_up_mid == 0 {
+            self.log(
+                account_id,
+                TaskKind::Charge.as_str(),
+                LogLevel::Skipped,
+                "未配置 CHARGE_UP_MID，跳过充电",
+            );
+            return Ok(StepOutcome::Skipped);
+        }
+
+        // 先查券：type=1 是 B 币券。state=1 表示本月已领取到账，
+        // state=0 表示还没领（交给权益任务去领，本次先跳过，下次运行再充）。
+        // 注意：该接口只反映“领没领”，不反映“用没用完”，所以真正的兜底是
+        // 上游返回 status=-4（B 币不足）——那种情况不会产生任何扣款。
+        let data = self.client.vip_privileges(cookie).await?;
+        if !data.is_vip {
+            self.log(
+                account_id,
+                TaskKind::Charge.as_str(),
+                LogLevel::Skipped,
+                "非大会员，没有 B 币券，跳过充电",
+            );
+            return Ok(StepOutcome::Skipped);
+        }
+        let coupon_ready = data
+            .list
+            .iter()
+            .any(|item| item.kind == 1 && item.state == 1);
+        if !coupon_ready {
+            self.log(
+                account_id,
+                TaskKind::Charge.as_str(),
+                LogLevel::Skipped,
+                "本月没有可用的 B 币券，跳过充电（不会动用真实余额）",
+            );
+            return Ok(StepOutcome::Skipped);
+        }
+
+        let outcome = self
+            .client
+            .charge_up(cookie, cfg.charge_up_mid, cfg.charge_bp_num)
+            .await?;
+        if outcome.succeeded() {
+            self.log(
+                account_id,
+                TaskKind::Charge.as_str(),
+                LogLevel::Success,
+                format!(
+                    "已向 UP {} 充电 {} 贝壳（+{} 经验）",
+                    cfg.charge_up_mid, cfg.charge_bp_num, outcome.exp
+                ),
+            );
+            return Ok(StepOutcome::Success);
+        }
+        if outcome.insufficient() {
+            self.log(
+                account_id,
+                TaskKind::Charge.as_str(),
+                LogLevel::Skipped,
+                format!("充电未执行：{}", outcome.msg),
+            );
+            return Ok(StepOutcome::Skipped);
+        }
+        self.log(
+            account_id,
+            TaskKind::Charge.as_str(),
+            LogLevel::Failed,
+            format!("充电失败：status={} {}", outcome.status, outcome.msg),
+        );
+        Ok(StepOutcome::Failed)
+    }
+
+    fn log(&self, account_id: i64, kind: &str, level: LogLevel, message: impl Into<String>) {
+        let message = message.into();
+        if let Err(err) = logs::insert(&self.store, Some(account_id), kind, level, &message) {
+            tracing::warn!(error = %err, "写入任务日志失败");
+        }
+        // 走脱敏函数后再进 tracing，双保险
+        tracing::info!(
+            account_id,
+            task = kind,
+            status = level.as_str(),
+            "任务步骤：{}",
+            crate::redact::scrub(&message)
+        );
+        let _ = self.bus.send_log(LogEvent {
+            account_id: Some(account_id),
+            task_type: kind.to_string(),
+            status: level.as_str().to_string(),
+            message,
+        });
+    }
+}
+
+/// 银瓜子换硬币的门槛（与 `bilibili::live::SILVER_PER_COIN` 保持一致）。
+fn bilibili_silver_threshold() -> i64 {
+    crate::bilibili::live::SILVER_PER_COIN
+}
+
+fn done_label(done: bool) -> &'static str {
+    if done {
+        "已完成"
+    } else {
+        "未完成"
+    }
+}
+
+fn is_already_done(err: &AppError) -> bool {
+    match err {
+        AppError::Upstream(msg) => msg.contains("34005") || msg.contains("86002"),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg() -> RunConfig {
+        RunConfig {
+            delay_min_ms: 0,
+            delay_max_ms: 0,
+            watch_duration_secs: 60,
+            watch_step_secs: 15,
+            watch_max_steps: 10,
+            share_aid: 1,
+            coin_keep_count: 1,
+            live_medal_max: 0,
+            vip_privilege_max: 0,
+            unfollow_uids: String::new(),
+            danmaku_room_id: 0,
+            danmaku_text: String::new(),
+            charge_up_mid: 0,
+            charge_bp_num: 5,
+            tasks: TaskSwitches {
+                login_check: true,
+                watch: true,
+                share: true,
+                coin: true,
+                live_medal: true,
+                live_sign: true,
+                vip_sign: true,
+                manga_sign: true,
+                vip_privilege: true,
+                silver2coin: true,
+                unfollow: false,
+                live_danmaku: false,
+                charge: false,
+            },
+        }
+    }
+
+    #[test]
+    fn delay_sampling_respects_bounds() {
+        let c = RunConfig {
+            delay_min_ms: 100,
+            delay_max_ms: 200,
+            ..cfg()
+        };
+        for _ in 0..32 {
+            let v = c.sample_delay_ms();
+            assert!((100..=200).contains(&v));
+        }
+    }
+
+    #[test]
+    fn already_done_detection() {
+        assert!(is_already_done(&AppError::Upstream(
+            "/x: 34005 超过限制".into()
+        )));
+        assert!(!is_already_done(&AppError::Upstream("/x: -101".into())));
+    }
+
+    #[test]
+    fn summary_helpers() {
+        let summary = RunSummary {
+            account_id: 1,
+            account_name: "a".into(),
+            status: AccountStatus::Partial,
+            results: vec![
+                ("watch".to_string(), StepOutcome::Success),
+                ("coin".to_string(), StepOutcome::Failed),
+                ("share".to_string(), StepOutcome::Skipped),
+            ],
+            message: "x".into(),
+        };
+        assert_eq!(summary.succeeded(), 1);
+        assert_eq!(summary.failed(), 1);
+        assert_eq!(summary.outcome("share"), Some(StepOutcome::Skipped));
+        assert_eq!(summary.outcome("login_check"), None);
+    }
+}

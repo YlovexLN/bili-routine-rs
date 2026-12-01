@@ -1,0 +1,50 @@
+# .agents — AI 代理资产索引
+
+本目录存放给 AI 编码代理（Codex / Claude Code / Cursor / Copilot 等）读的规则、提示词与自查清单。
+
+**工作流：** 开始任务前读 `rules/` 下全部文件 → 按 `prompts/` 执行 → 提交前过 `checklists/`。
+仓库级总说明在根目录 [AGENTS.md](../AGENTS.md)。
+
+## 目录
+
+| 路径 | 作用 | 何时读 |
+| --- | --- | --- |
+| [rules/rust.md](rules/rust.md) | Rust 编码规范、模块边界、依赖约束 | 写任何 `.rs` 之前 |
+| [rules/security.md](rules/security.md) | 凭据处理、认证、脱敏、危险操作 | 碰 Cookie / 配置 / API 响应 / 认证时 |
+| [rules/bilibili-api.md](rules/bilibili-api.md) | B 站接口使用规则、先查后做、禁止事项 | 新增或修改任务逻辑时 |
+| [rules/license.md](rules/license.md) | AGPL-3.0 合规要求 | 分发或部署前 |
+| [prompts/implement-task.md](prompts/implement-task.md) | 实现单个任务的提示词模板 | 开始一个具体功能 |
+| [checklists/security.md](checklists/security.md) | 安全检查清单 | 提交前 |
+| [checklists/release.md](checklists/release.md) | 发布检查清单 | 发版前 |
+
+## 快速事实
+
+**技术栈**
+- 后端 Rust + Axum + rusqlite，单二进制
+- 前端 React 18 + TS + Vite + Tailwind **v4** + shadcn/ui，产物提交在 `static/`
+- 端口 `23386`，配置 `config.toml`，密钥只走环境变量
+
+**三个最容易踩的坑**
+
+1. **Tailwind v4 没有 `tailwind.config.js`** —— 颜色在 `web/src/index.css` 的 `@theme inline` 里，
+   新增颜色要同时写 `:root` / `.dark` 并映射 `--color-*`，否则类名静默不生成。
+2. **改了前端必须重新 `cargo build`** —— 产物靠 `rust-embed` 编译期嵌入，只跑 `vite build` 不会生效。
+3. **本机构建要设 `TMP` / `TEMP`** —— 否则链接器报 `unable to make temporary file: Permission denied`。
+   详见 [docs/team-build.md](../docs/team-build.md)。
+
+**占位符约定**
+
+文档与示例里的凭据一律用占位符，不得出现真实值：
+
+```
+ENCRYPTION_KEY=<64 位十六进制，openssl rand -hex 32>
+WEBUI_TOKEN=<至少 8 字符，可选>
+Cookie: SESSDATA=***; bili_jct=***; DedeUserID=***
+```
+
+## 不做什么
+
+- 不绕过验证码、风控；不做付费任务、批量养号
+- 不承诺「保证不被风控」
+- 前端不虚构后端没有的能力（按钮必须真的能用）
+- 不提交真实密钥、Cookie、数据库文件

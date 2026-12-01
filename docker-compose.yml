@@ -1,0 +1,43 @@
+services:
+  bili-routine-rs:
+    image: ghcr.io/OWNER/bili-routine-rs:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: bili-routine-rs
+    restart: unless-stopped
+    # 端口可自定义：左边是宿主机端口，右边是容器内监听端口（= config.toml 的 [web] bind）。
+    # 改端口时两边一起改，或者只改宿主机侧，例如 "18080:23386"。
+    ports:
+      - "23386:23386"
+    volumes:
+      # 数据：SQLite 数据库落在宿主机 ./data
+      - ./data:/data
+      # 配置：把宿主机上的 config.toml 以只读方式挂进来（容器内路径 /data/config.toml）。
+      # 首次使用请先复制模板，否则本目录下没有 config.toml，Docker 会建出一个同名的空目录：
+      #   Windows: copy config.example.toml config.toml
+      #   Linux:   cp config.example.toml config.toml
+      - ./config.toml:/data/config.toml:ro
+    environment:
+      # 这 6 项是唯一需要通过环境变量注入的东西：
+      #   密钥只能走环境变量（不进配置文件）
+      #   WEBUI_TOKEN 可留空 = 免登录
+      #   其余配置项请在 config.toml 里改，不要加到这里
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?请在 .env 中设置 ENCRYPTION_KEY（openssl rand -hex 32）}
+      WEBUI_TOKEN: ${WEBUI_TOKEN:-}
+      PORT: ${PORT:-23386}
+      DB_PATH: ${DB_PATH:-/data/bili.db}
+      TZ: ${TZ:-Asia/Shanghai}
+      RUST_LOG: ${RUST_LOG:-info}
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

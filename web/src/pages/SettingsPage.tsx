@@ -1,0 +1,1406 @@
+/**
+ * 系统设置。
+ *
+ * 后端契约（`src/web/api/settings.rs`）：
+ * * `GET  /api/settings` → `{settings}`，7 个推送凭据与 `web.token` 被替换成 `__KEEP__`
+ * * `POST /api/settings` → **整份覆盖** `config.toml`，保存后热重载调度器
+ *   ⇒ 必须先 GET 再改再提交，否则没带的字段会被写成默认值
+ *
+ * 凭据占位符语义（`src/web/pages.rs` 的 `masked()` / `unmask()`）：
+ * * 已配置 → `__KEEP__`；提交 `__KEEP__` = 不修改，提交空串 = 清空
+ * * 所以占位符**绝不能**回填到输入框里当成真值显示
+ *
+ * 「语言」与「数据管理 → 导出」后端没有对应接口，规格明确禁止虚构能力：
+ * 这两处用 `EmptyState` 说明「后端暂未支持」，不放任何假按钮。
+ */
+
+import * as React from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  BellRing,
+  Check,
+  Cpu,
+  Database,
+  Download,
+  Eye,
+  EyeOff,
+  Globe2,
+  Info,
+  Languages,
+  Loader2,
+  Monitor,
+  Moon,
+  Palette,
+  RotateCcw,
+  Server,
+  Settings2,
+  ShieldCheck,
+  Sliders,
+  Sun,
+  TriangleAlert,
+  Upload,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+
+import { errorMessage } from '@/api/client';
+import { MASK_KEEP, settingsApi, systemApi } from '@/api/endpoints';
+import type { NotifyConfig, Settings } from '@/api/types';
+import { EmptyState } from '@/components/EmptyState';
+import { PageHeader } from '@/components/PageHeader';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Separator } from '@/components/ui/separator';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Switch } from '@/components/ui/switch';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useTheme } from '@/hooks/useTheme';
+import type { ThemeMode } from '@/hooks/useTheme';
+import { useToast } from '@/hooks/useToast';
+import { cn } from '@/lib/utils';
+
+// ------------------------------------------------------------------ 推送凭据
+//
+// 与后端 `mask_notify()` 的字段列表严格一一对应，多一个少一个都会导致
+// 「已配置」判断错位。
+
+type NotifyCredentialKey =
+  | 'telegram_bot_token'
+  | 'wecom_webhook'
+  | 'dingtalk_webhook'
+  | 'bark_url'
+  | 'pushplus_token'
+  | 'serverchan_sendkey'
+  | 'webhook_url';
+
+interface CredentialField {
+  key: NotifyCredentialKey;
+  label: string;
+  hint: string;
+  placeholder: string;
+  /** 该渠道名；用来自动勾选/取消 channels */
+  channel: string;
+}
+
+const CHANNEL_LABELS: Record<string, string> = {
+  telegram: 'Telegram',
+  wecom: '企业微信',
+  dingtalk: '钉钉',
+  bark: 'Bark',
+  pushplus: 'PushPlus',
+  serverchan: 'Server 酱',
+  webhook: '通用 Webhook',
+};
+
+const ALL_CHANNELS = Object.keys(CHANNEL_LABELS);
+
+const CREDENTIAL_FIELDS: readonly CredentialField[] = [
+  {
+    key: 'telegram_bot_token',
+    label: 'Telegram Bot Token',
+    hint: '从 @BotFather 获取',
+    placeholder: '123456:ABC-DEF…',
+    channel: 'telegram',
+  },
+  {
+    key: 'wecom_webhook',
+    label: '企业微信 Webhook',
+    hint: '群机器人地址',
+    placeholder: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…',
+    channel: 'wecom',
+  },
+  {
+    key: 'dingtalk_webhook',
+    label: '钉钉 Webhook',
+    hint: '群机器人地址',
+    placeholder: 'https://oapi.dingtalk.com/robot/send?access_token=…',
+    channel: 'dingtalk',
+  },
+  {
+    key: 'bark_url',
+    label: 'Bark 推送地址',
+    hint: 'iOS 推送，填完整 device key 地址',
+    placeholder: 'https://api.day.app/…',
+    channel: 'bark',
+  },
+  {
+    key: 'pushplus_token',
+    label: 'PushPlus Token',
+    hint: '微信推送',
+    placeholder: '32 位 token',
+    channel: 'pushplus',
+  },
+  {
+    key: 'serverchan_sendkey',
+    label: 'Server 酱 SendKey',
+    hint: '微信推送',
+    placeholder: 'SCT…',
+    channel: 'serverchan',
+  },
+  {
+    key: 'webhook_url',
+    label: '通用 Webhook URL',
+    hint: '任意 HTTP 端点，POST JSON',
+    placeholder: 'https://example.com/hook',
+    channel: 'webhook',
+  },
+];
+
+// ------------------------------------------------------------------ 工具
+
+function parseChannels(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter((item) => item.length > 0);
+}
+
+function joinChannels(list: string[]): string {
+  return Array.from(new Set(list)).join(',');
+}
+
+function isConfigured(value: string): boolean {
+  return value === MASK_KEEP;
+}
+
+/**
+ * 深拷贝 Settings。`structuredClone` 是 Chrome 98+ 才有的 API，
+ * 编译目标是 ES2020，这里逐层展开更稳。
+ */
+function cloneSettings(source: Settings): Settings {
+  const tasks: Record<string, Record<string, unknown>> = {};
+  for (const [id, value] of Object.entries(source.tasks)) {
+    tasks[id] = { ...(value as unknown as Record<string, unknown>) };
+  }
+  return {
+    ...source,
+    web: { ...source.web },
+    schedule: { ...source.schedule },
+    network: { ...source.network },
+    notify: { ...source.notify },
+    tasks: tasks as unknown as Settings['tasks'],
+  };
+}
+
+function formatUptime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '—';
+  const days = Math.floor(seconds / 86_400);
+  const hours = Math.floor((seconds % 86_400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  if (days > 0) return `${days} 天 ${hours} 小时`;
+  if (hours > 0) return `${hours} 小时 ${minutes} 分`;
+  return `${minutes} 分 ${seconds % 60} 秒`;
+}
+
+/** 表单字段错误集合：key = 字段路径。 */
+type FieldErrors = Record<string, string>;
+
+// ------------------------------------------------------------------ 表单零件
+
+function SectionCard({
+  title,
+  description,
+  icon: Icon,
+  children,
+  footer,
+}: {
+  title: string;
+  description?: React.ReactNode;
+  icon?: LucideIcon;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+}) {
+  return (
+    <section className="overflow-hidden rounded-lg border border-border bg-card">
+      <header className="flex items-start gap-2.5 border-b border-border px-4 py-3">
+        {Icon ? <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" /> : null}
+        <div className="min-w-0">
+          <h2 className="text-[14px] font-semibold text-foreground">{title}</h2>
+          {description ? (
+            <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">{description}</p>
+          ) : null}
+        </div>
+      </header>
+      <div className="px-4 py-3">{children}</div>
+      {footer ? <div className="border-t border-border px-4 py-2.5">{footer}</div> : null}
+    </section>
+  );
+}
+
+function FormRow({
+  label,
+  hint,
+  htmlFor,
+  error,
+  children,
+}: {
+  label: string;
+  hint?: React.ReactNode;
+  htmlFor: string;
+  error?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:items-start sm:gap-6">
+      <div className="shrink-0 sm:w-44">
+        <Label htmlFor={htmlFor} className="text-[13px] font-medium">
+          {label}
+        </Label>
+        {hint ? <p className="mt-0.5 text-[11.5px] leading-relaxed text-muted-foreground">{hint}</p> : null}
+      </div>
+      <div className="min-w-0 flex-1">
+        {children}
+        {error ? (
+          <p className="mt-1 flex items-center gap-1 text-[11.5px] text-destructive">
+            <TriangleAlert aria-hidden className="size-3" />
+            {error}
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function SwitchRow({
+  id,
+  label,
+  hint,
+  checked,
+  onCheckedChange,
+  disabled,
+}: {
+  id: string;
+  label: string;
+  hint?: React.ReactNode;
+  checked: boolean;
+  onCheckedChange: (value: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-4 py-2.5">
+      <div className="min-w-0">
+        <Label htmlFor={id} className="cursor-pointer text-[13px] font-medium">
+          {label}
+        </Label>
+        {hint ? <p className="mt-0.5 text-[11.5px] leading-relaxed text-muted-foreground">{hint}</p> : null}
+      </div>
+      <Switch id={id} checked={checked} onCheckedChange={onCheckedChange} disabled={disabled} />
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ 主题 Tab
+
+const THEME_OPTIONS: ReadonlyArray<{
+  value: ThemeMode;
+  label: string;
+  hint: string;
+  icon: LucideIcon;
+}> = [
+  { value: 'light', label: '亮色', hint: '始终使用浅色界面', icon: Sun },
+  { value: 'dark', label: '暗色', hint: '始终使用深色界面', icon: Moon },
+  { value: 'system', label: '跟随系统', hint: '随操作系统外观自动切换', icon: Monitor },
+];
+
+function ThemeTab() {
+  const { mode, resolved, setMode } = useTheme();
+
+  return (
+    <div className="flex flex-col gap-4">
+      <SectionCard
+        title="外观主题"
+        icon={Palette}
+        description="主题保存在浏览器本地，不会写入 config.toml，也不影响其他用户。"
+        footer={
+          <p className="text-[11.5px] text-muted-foreground">
+            当前实际生效：
+            <span className="ml-1 font-medium text-foreground">
+              {resolved === 'dark' ? '暗色' : '亮色'}
+            </span>
+            {mode === 'system' ? '（由系统设置决定）' : ''}
+          </p>
+        }
+      >
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {THEME_OPTIONS.map((option) => {
+            const Icon = option.icon;
+            const active = mode === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => setMode(option.value)}
+                aria-pressed={active}
+                className={cn(
+                  'flex flex-col items-start gap-1 rounded-lg border p-3 text-left',
+                  'transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  active
+                    ? 'border-brand bg-brand-muted'
+                    : 'border-border hover:border-border-hover hover:bg-secondary/60',
+                )}
+              >
+                <span className="flex w-full items-center gap-2">
+                  <Icon aria-hidden className={cn('size-4', active ? 'text-brand' : 'text-muted-foreground')} />
+                  <span className="text-[13px] font-medium text-foreground">{option.label}</span>
+                  {active ? <Check aria-hidden className="ml-auto size-3.5 text-brand" /> : null}
+                </span>
+                <span className="text-[11.5px] leading-relaxed text-muted-foreground">
+                  {option.hint}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </SectionCard>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ 页面
+
+export default function SettingsPage() {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+
+  const [draft, setDraft] = React.useState<Settings | null>(null);
+  const [dirty, setDirty] = React.useState(false);
+  const [saving, setSaving] = React.useState(false);
+  const [errors, setErrors] = React.useState<FieldErrors>({});
+  const [credentialDrafts, setCredentialDrafts] = React.useState<
+    Partial<Record<NotifyCredentialKey, string>>
+  >({});
+  const [tokenDraft, setTokenDraft] = React.useState<string | undefined>(undefined);
+  const [tokenEditing, setTokenEditing] = React.useState(false);
+  const [tokenVisible, setTokenVisible] = React.useState(false);
+  const [confirmClearToken, setConfirmClearToken] = React.useState(false);
+
+  const settingsQuery = useQuery({
+    queryKey: ['settings'],
+    queryFn: ({ signal }) => settingsApi.get(signal),
+  });
+
+  const versionQuery = useQuery({
+    queryKey: ['version'],
+    queryFn: ({ signal }) => systemApi.version(signal),
+    staleTime: 5 * 60_000,
+  });
+
+  const healthQuery = useQuery({
+    queryKey: ['health'],
+    queryFn: ({ signal }) => systemApi.health(signal),
+    refetchInterval: 30_000,
+  });
+
+  // 首次加载 / 放弃改动时把服务端值灌进草稿
+  const baseline = settingsQuery.data;
+  React.useEffect(() => {
+    if (!baseline) return;
+    setDraft(cloneSettings(baseline));
+    setCredentialDrafts({});
+    setTokenDraft(undefined);
+    setTokenEditing(false);
+    setDirty(false);
+    setErrors({});
+  }, [baseline]);
+
+  const draftRef = React.useRef<Settings | null>(null);
+  draftRef.current = draft;
+
+  /** 改非脱敏字段。 */
+  const patch = React.useCallback((mutate: (next: Settings) => void) => {
+    setDraft((previous) => {
+      if (!previous) return previous;
+      const next = cloneSettings(previous);
+      mutate(next);
+      return next;
+    });
+    setDirty(true);
+  }, []);
+
+  const setCredentialDraft = React.useCallback((key: NotifyCredentialKey, value: string) => {
+    setCredentialDrafts((previous) => ({ ...previous, [key]: value }));
+    setDirty(true);
+  }, []);
+
+  /** 勾选/取消推送渠道。 */
+  const toggleChannel = React.useCallback(
+    (channel: string) => {
+      const current = draftRef.current;
+      if (!current) return;
+      const list = parseChannels(current.notify.channels);
+      const next = list.includes(channel)
+        ? list.filter((item) => item !== channel)
+        : list.concat(channel);
+      patch((target) => {
+        target.notify.channels = joinChannels(next);
+      });
+    },
+    [patch],
+  );
+
+  // ---------------------------------------------------------------- 校验
+
+  /**
+   * 前端只挡「后端一定会拒」的组合，省一次往返。
+   * 规则与 `src/config.rs` 的 `Settings::validate()` 保持一致。
+   */
+  const validate = React.useCallback((payload: Settings): FieldErrors => {
+    const next: FieldErrors = {};
+
+    if (payload.schedule.cron.trim().split(/\s+/).filter(Boolean).length !== 5) {
+      next['schedule.cron'] = 'Cron 必须是 5 段：分 时 日 月 星期';
+    }
+    if (
+      !Number.isInteger(payload.schedule.max_concurrency) ||
+      payload.schedule.max_concurrency < 1 ||
+      payload.schedule.max_concurrency > 8
+    ) {
+      next['schedule.max_concurrency'] = '并发数必须是 1 到 8 之间的整数';
+    }
+    if (!payload.network.delay_min_secs || payload.network.delay_min_secs < 0) {
+      next['network.delay_min_secs'] = '最小延迟不能为负';
+    }
+    if (payload.network.delay_min_secs > payload.network.delay_max_secs) {
+      next['network.delay_max_secs'] = '最大延迟不能小于最小延迟';
+    }
+    for (const [key, value] of [
+      ['network.base_url', payload.network.base_url],
+      ['network.live_base_url', payload.network.live_base_url],
+      ['network.manga_base_url', payload.network.manga_base_url],
+    ] as const) {
+      if (!/^https?:\/\//.test(value.trim())) {
+        next[key] = '必须是 http(s) 地址';
+      }
+    }
+    if (!payload.timezone.trim()) {
+      next['timezone'] = '时区不能为空';
+    }
+    if (!payload.web.bind.includes(':')) {
+      next['web.bind'] = '必须是 host:port 形式，例如 0.0.0.0:23386';
+    }
+
+    const replacingToken =
+      tokenDraft !== undefined && tokenDraft !== '' && tokenDraft !== MASK_KEEP;
+    if (replacingToken && tokenDraft.trim().length < 8) {
+      next['web.token'] = '令牌至少 8 个字符；留空表示关闭校验';
+    }
+
+    return next;
+  }, [tokenDraft]);
+
+  const errorCount = Object.keys(errors).length;
+
+  // ---------------------------------------------------------------- 保存
+
+  const buildPayload = React.useCallback((): Settings | null => {
+    const current = draftRef.current;
+    if (!current) return null;
+    const payload = cloneSettings(current);
+
+    // 凭据取值：输入了新值 → 用新值；点了清空 → 空串；没动 → 原样回传（可能是 __KEEP__）
+    for (const field of CREDENTIAL_FIELDS) {
+      const draftValue = credentialDrafts[field.key];
+      if (draftValue === undefined) continue;
+      payload.notify[field.key] = draftValue;
+    }
+    if (tokenDraft !== undefined) payload.web.token = tokenDraft;
+
+    return payload;
+  }, [credentialDrafts, tokenDraft]);
+
+  const handleSave = React.useCallback(async () => {
+    if (saving) return;
+    const payload = buildPayload();
+    if (!payload) return;
+
+    const found = validate(payload);
+    setErrors(found);
+    if (Object.keys(found).length > 0) {
+      toast.error('还有字段填写不正确', {
+        description: `请修正 ${Object.keys(found).length} 处后再保存`,
+      });
+      return;
+    }
+
+    setSaving(true);
+    const id = toast.loading('正在保存配置…');
+    try {
+      const saved = await settingsApi.save(payload);
+      // 后端返回值才是事实来源
+      setDraft(cloneSettings(saved.settings));
+      setCredentialDrafts({});
+      setTokenDraft(undefined);
+      setTokenEditing(false);
+      setDirty(false);
+      setErrors({});
+      queryClient.setQueryData(['settings'], saved.settings);
+      toast.update(id, {
+        variant: 'success',
+        title: '设置已保存并热生效',
+        description: `Cron ${saved.settings.schedule.cron}（${saved.settings.timezone}）· 无需重启进程`,
+      });
+      void queryClient.invalidateQueries({ queryKey: ['tasks', 'status'] });
+      void queryClient.invalidateQueries({ queryKey: ['health'] });
+    } catch (error) {
+      toast.update(id, { variant: 'error', title: '保存失败', description: errorMessage(error) });
+    } finally {
+      setSaving(false);
+    }
+  }, [buildPayload, queryClient, saving, toast, validate]);
+
+  const handleDiscard = React.useCallback(() => {
+    if (!baseline) return;
+    setDraft(cloneSettings(baseline));
+    setCredentialDrafts({});
+    setTokenDraft(undefined);
+    setTokenEditing(false);
+    setDirty(false);
+    setErrors({});
+    toast.info('已放弃未保存的改动');
+  }, [baseline, toast]);
+
+  // ---------------------------------------------------------------- 加载 / 失败
+
+  if (settingsQuery.isPending) {
+    return (
+      <div className="flex flex-col gap-5">
+        <PageHeader title="系统设置" description="主题、默认参数、通知与系统信息" />
+        <Skeleton className="h-9 w-full max-w-2xl" />
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {Array.from({ length: 2 }, (_, index) => (
+            <div key={index} className="rounded-lg border border-border bg-card p-4">
+              <Skeleton className="h-3.5 w-28" />
+              <Skeleton className="mt-4 h-8 w-full" />
+              <Skeleton className="mt-2 h-8 w-full" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (settingsQuery.error || !draft) {
+    return (
+      <div className="flex flex-col gap-5">
+        <PageHeader title="系统设置" description="主题、默认参数、通知与系统信息" />
+        <EmptyState
+          tone="error"
+          icon={TriangleAlert}
+          title="读取配置失败"
+          description={
+            settingsQuery.error
+              ? errorMessage(settingsQuery.error)
+              : '后端返回了空配置，可能是 config.toml 无法读取。'
+          }
+          action={
+            <Button onClick={() => void settingsQuery.refetch()} loading={settingsQuery.isFetching}>
+              <RotateCcw aria-hidden />
+              重试
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  const settings = draft;
+  const notify: NotifyConfig = settings.notify;
+  const activeChannels = parseChannels(notify.channels);
+
+  // WebUI 令牌展示态：已配置时后端只给 __KEEP__，不能回填成密码框
+  const storedToken = settings.web.token;
+  const tokenConfigured = isConfigured(storedToken);
+  const tokenCleared = tokenDraft === '';
+  const tokenValue = tokenDraft !== undefined ? tokenDraft : '';
+
+  const saveBar = (
+    <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-4 py-2.5">
+      <span
+        className={cn(
+          'flex items-center gap-1.5 text-[12.5px]',
+          dirty ? 'text-warning' : 'text-muted-foreground',
+        )}
+      >
+        <span
+          aria-hidden
+          className={cn('size-1.5 rounded-full', dirty ? 'bg-warning' : 'bg-success')}
+        />
+        {dirty ? '有未保存的改动' : '配置已同步'}
+      </span>
+      {errorCount > 0 ? (
+        <span className="flex items-center gap-1 text-[12px] text-destructive">
+          <TriangleAlert aria-hidden className="size-3.5" />
+          {errorCount} 处待修正
+        </span>
+      ) : null}
+      <div className="ml-auto flex items-center gap-2">
+        <Button variant="ghost" size="sm" onClick={handleDiscard} disabled={saving || !dirty}>
+          <RotateCcw aria-hidden />
+          放弃改动
+        </Button>
+        <Button size="sm" onClick={() => void handleSave()} loading={saving} disabled={!dirty}>
+          <Check aria-hidden />
+          保存设置
+        </Button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex flex-col gap-4">
+      <PageHeader
+        title="系统设置"
+        description="保存后写入 config.toml 并热重载调度器，无需重启进程"
+        badge={
+          dirty ? (
+            <Badge variant="warning" className="gap-1">
+              <TriangleAlert aria-hidden className="size-3" />
+              未保存
+            </Badge>
+          ) : null
+        }
+        actions={
+          <Button variant="outline" onClick={() => void settingsQuery.refetch()} disabled={saving}>
+            <RotateCcw aria-hidden />
+            重新读取
+          </Button>
+        }
+      />
+
+      <Tabs defaultValue="theme">
+        <TabsList className="h-auto flex-wrap justify-start">
+          <TabsTrigger value="theme">
+            <Palette aria-hidden />
+            主题
+          </TabsTrigger>
+          <TabsTrigger value="language">
+            <Languages aria-hidden />
+            语言
+          </TabsTrigger>
+          <TabsTrigger value="defaults">
+            <Sliders aria-hidden />
+            默认参数
+          </TabsTrigger>
+          <TabsTrigger value="notify">
+            <BellRing aria-hidden />
+            通知
+          </TabsTrigger>
+          <TabsTrigger value="data">
+            <Database aria-hidden />
+            数据管理
+          </TabsTrigger>
+          <TabsTrigger value="system">
+            <Cpu aria-hidden />
+            系统信息
+          </TabsTrigger>
+        </TabsList>
+
+        {/* -------------------------------------------------- 主题 */}
+        <TabsContent value="theme" className="flex flex-col gap-4">
+          <ThemeTab />
+        </TabsContent>
+
+        {/* -------------------------------------------------- 语言 */}
+        <TabsContent value="language">
+          <SectionCard
+            title="界面语言"
+            icon={Globe2}
+            description="bili-routine-rs 目前只有简体中文界面，语言切换需要后端与前端同时支持。"
+          >
+            <EmptyState
+              size="compact"
+              icon={Languages}
+              title="语言切换后端暂未支持"
+              description="后端没有多语言资源，config.toml 里也没有 language 配置项。现在使用简体中文（zh-CN）。"
+            />
+          </SectionCard>
+        </TabsContent>
+
+        {/* -------------------------------------------------- 默认参数 */}
+        <TabsContent value="defaults" className="flex flex-col gap-4">
+          <SectionCard
+            title="调度"
+            icon={Settings2}
+            description="定时任务何时跑、同时跑几个账号。"
+          >
+            <SwitchRow
+              id="schedule-enabled"
+              label="启用定时调度"
+              hint="关闭后只能用总览页的「立即执行」手动触发"
+              checked={settings.schedule.enabled}
+              onCheckedChange={(value) =>
+                patch((next) => {
+                  next.schedule.enabled = value;
+                })
+              }
+            />
+            <Separator />
+            <FormRow
+              label="Cron 表达式"
+              htmlFor="schedule-cron"
+              hint="5 段：分 时 日 月 星期"
+              error={errors['schedule.cron']}
+            >
+              <Input
+                id="schedule-cron"
+                value={settings.schedule.cron}
+                onChange={(event) =>
+                  patch((next) => {
+                    next.schedule.cron = event.target.value;
+                  })
+                }
+                placeholder="0 9 * * *"
+                spellCheck={false}
+                aria-invalid={Boolean(errors['schedule.cron'])}
+                className="max-w-[14rem] font-mono"
+              />
+              <p className="mt-1.5 text-[11.5px] text-muted-foreground">
+                例：<code className="text-foreground">0 9 * * *</code> 每天 9:00；
+                <code className="ml-1 text-foreground">30 7 * * 1-5</code> 工作日 7:30。
+              </p>
+            </FormRow>
+            <Separator />
+            <FormRow
+              label="时区"
+              htmlFor="timezone"
+              hint="IANA 名称，决定 Cron 按哪个时区触发"
+              error={errors['timezone']}
+            >
+              <Input
+                id="timezone"
+                value={settings.timezone}
+                onChange={(event) =>
+                  patch((next) => {
+                    next.timezone = event.target.value;
+                  })
+                }
+                placeholder="Asia/Shanghai"
+                spellCheck={false}
+                aria-invalid={Boolean(errors['timezone'])}
+                className="max-w-[14rem] font-mono"
+              />
+            </FormRow>
+            <Separator />
+            <FormRow
+              label="并发账号数"
+              htmlFor="schedule-concurrency"
+              hint="1–8；单账号内部的任务始终串行"
+              error={errors['schedule.max_concurrency']}
+            >
+              <Input
+                id="schedule-concurrency"
+                type="number"
+                min={1}
+                max={8}
+                value={String(settings.schedule.max_concurrency)}
+                onChange={(event) => {
+                  const value = Number(event.target.value);
+                  if (!Number.isFinite(value)) return;
+                  patch((next) => {
+                    next.schedule.max_concurrency = Math.trunc(value);
+                  });
+                }}
+                aria-invalid={Boolean(errors['schedule.max_concurrency'])}
+                className="max-w-[8rem] font-mono"
+              />
+            </FormRow>
+          </SectionCard>
+
+          <SectionCard
+            title="网络节奏"
+            icon={Server}
+            description="任务之间插入区间内的随机延迟；请求过于规律容易触发风控。"
+          >
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <FormRow
+                label="最小延迟（秒）"
+                htmlFor="delay-min"
+                error={errors['network.delay_min_secs']}
+              >
+                <Input
+                  id="delay-min"
+                  type="number"
+                  min={0}
+                  value={String(settings.network.delay_min_secs)}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (!Number.isFinite(value)) return;
+                    patch((next) => {
+                      next.network.delay_min_secs = Math.max(0, Math.trunc(value));
+                    });
+                  }}
+                  aria-invalid={Boolean(errors['network.delay_min_secs'])}
+                  className="max-w-[8rem] font-mono"
+                />
+              </FormRow>
+              <FormRow
+                label="最大延迟（秒）"
+                htmlFor="delay-max"
+                error={errors['network.delay_max_secs']}
+              >
+                <Input
+                  id="delay-max"
+                  type="number"
+                  min={0}
+                  value={String(settings.network.delay_max_secs)}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (!Number.isFinite(value)) return;
+                    patch((next) => {
+                      next.network.delay_max_secs = Math.max(0, Math.trunc(value));
+                    });
+                  }}
+                  aria-invalid={Boolean(errors['network.delay_max_secs'])}
+                  className="max-w-[8rem] font-mono"
+                />
+              </FormRow>
+            </div>
+            <Separator />
+            <FormRow
+              label="主站 API"
+              htmlFor="base-url"
+              hint="一般不需要改"
+              error={errors['network.base_url']}
+            >
+              <Input
+                id="base-url"
+                value={settings.network.base_url}
+                onChange={(event) =>
+                  patch((next) => {
+                    next.network.base_url = event.target.value;
+                  })
+                }
+                spellCheck={false}
+                aria-invalid={Boolean(errors['network.base_url'])}
+                className="font-mono text-[12px]"
+              />
+            </FormRow>
+            <Separator />
+            <FormRow
+              label="直播 API"
+              htmlFor="live-base-url"
+              hint="一般不需要改"
+              error={errors['network.live_base_url']}
+            >
+              <Input
+                id="live-base-url"
+                value={settings.network.live_base_url}
+                onChange={(event) =>
+                  patch((next) => {
+                    next.network.live_base_url = event.target.value;
+                  })
+                }
+                spellCheck={false}
+                aria-invalid={Boolean(errors['network.live_base_url'])}
+                className="font-mono text-[12px]"
+              />
+            </FormRow>
+            <Separator />
+            <FormRow
+              label="漫画 API"
+              htmlFor="manga-base-url"
+              hint="一般不需要改"
+              error={errors['network.manga_base_url']}
+            >
+              <Input
+                id="manga-base-url"
+                value={settings.network.manga_base_url}
+                onChange={(event) =>
+                  patch((next) => {
+                    next.network.manga_base_url = event.target.value;
+                  })
+                }
+                spellCheck={false}
+                aria-invalid={Boolean(errors['network.manga_base_url'])}
+                className="font-mono text-[12px]"
+              />
+            </FormRow>
+          </SectionCard>
+
+          <SectionCard
+            title="WebUI 访问"
+            icon={ShieldCheck}
+            description="监听地址修改后需要重启进程；访问令牌保存后立即生效。"
+          >
+            <FormRow
+              label="监听地址"
+              htmlFor="web-bind"
+              hint="host:port"
+              error={errors['web.bind']}
+            >
+              <Input
+                id="web-bind"
+                value={settings.web.bind}
+                onChange={(event) =>
+                  patch((next) => {
+                    next.web.bind = event.target.value;
+                  })
+                }
+                placeholder="0.0.0.0:23386"
+                spellCheck={false}
+                aria-invalid={Boolean(errors['web.bind'])}
+                className="max-w-[14rem] font-mono text-[12px]"
+              />
+            </FormRow>
+            <Separator />
+            <FormRow
+              label="访问令牌"
+              htmlFor="web-token"
+              hint="留空 = 免登录；填写后至少 8 个字符"
+              error={errors['web.token']}
+            >
+              {tokenConfigured && !tokenEditing ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="success" className="gap-1">
+                    <ShieldCheck aria-hidden className="size-3" />
+                    已设置
+                  </Badge>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setTokenEditing(true);
+                      setTokenDraft(undefined);
+                    }}
+                  >
+                    修改令牌
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-destructive hover:text-destructive"
+                    onClick={() => setConfirmClearToken(true)}
+                  >
+                    清空
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative min-w-[14rem] flex-1 sm:max-w-[20rem]">
+                    <Input
+                      id="web-token"
+                      type={tokenVisible ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      value={tokenValue}
+                      onChange={(event) => {
+                        setTokenDraft(event.target.value);
+                        setDirty(true);
+                      }}
+                      placeholder={
+                        tokenCleared
+                          ? '保存后将清空（改为免登录）'
+                          : tokenConfigured
+                            ? '输入新令牌；留空表示不修改'
+                            : '留空表示不校验'
+                      }
+                      className="pr-9 font-mono text-[12px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setTokenVisible((value) => !value)}
+                      aria-label={tokenVisible ? '隐藏令牌' : '显示令牌'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
+                    >
+                      {tokenVisible ? (
+                        <EyeOff aria-hidden className="size-3.5" />
+                      ) : (
+                        <Eye aria-hidden className="size-3.5" />
+                      )}
+                    </button>
+                  </div>
+                  {tokenConfigured ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setTokenEditing(false);
+                        setTokenDraft(undefined);
+                      }}
+                    >
+                      取消
+                    </Button>
+                  ) : null}
+                </div>
+              )}
+              <p className="mt-1.5 text-[11.5px] text-muted-foreground">
+                已配置的令牌不会回传明文，页面只显示「已设置」。清空并保存会取消校验，WebUI 变为免登录。
+              </p>
+              {tokenCleared ? (
+                <div className="mt-2 flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2">
+                  <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warning" />
+                  <p className="text-[11.5px] leading-relaxed text-foreground">
+                    保存后将关闭令牌校验：任何能访问该端口的人都能操作本实例。
+                    请只在本机或可信内网使用，不要把免登录实例暴露到公网。
+                  </p>
+                </div>
+              ) : null}
+            </FormRow>
+            <Separator />
+            <FormRow label="数据库路径" htmlFor="db-path" hint="只读，改请编辑 config.toml">
+              <Input
+                id="db-path"
+                value={settings.db_path}
+                readOnly
+                disabled
+                className="max-w-[20rem] font-mono text-[12px]"
+              />
+            </FormRow>
+          </SectionCard>
+        </TabsContent>
+
+        {/* -------------------------------------------------- 通知 */}
+        <TabsContent value="notify" className="flex flex-col gap-4">
+          <SectionCard
+            title="推送渠道"
+            icon={BellRing}
+            description="只有勾选的渠道会收到运行结果推送；未勾选任何渠道等于不推送。"
+            footer={
+              <p className="text-[11.5px] text-muted-foreground">
+                当前已选：
+                <span className="ml-1 font-medium text-foreground">
+                  {activeChannels.length === 0
+                    ? '无（不推送）'
+                    : activeChannels.map((item) => CHANNEL_LABELS[item] ?? item).join('、')}
+                </span>
+              </p>
+            }
+          >
+            <div className="flex flex-wrap gap-2">
+              {ALL_CHANNELS.map((channel) => {
+                const active = activeChannels.includes(channel);
+                return (
+                  <button
+                    key={channel}
+                    type="button"
+                    onClick={() => toggleChannel(channel)}
+                    aria-pressed={active}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12.5px] font-medium',
+                      'transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      active
+                        ? 'border-brand bg-brand-muted text-brand'
+                        : 'border-border text-muted-foreground hover:border-border-hover hover:bg-secondary',
+                    )}
+                  >
+                    {active ? <Check aria-hidden className="size-3" /> : null}
+                    {CHANNEL_LABELS[channel] ?? channel}
+                  </button>
+                );
+              })}
+            </div>
+          </SectionCard>
+
+          <SectionCard
+            title="推送凭据"
+            icon={ShieldCheck}
+            description="已配置的凭据后端不回传明文，只显示「已配置」。留空表示不修改，点「清空」才会删除。"
+          >
+            {CREDENTIAL_FIELDS.map((field, index) => {
+              const stored = notify[field.key];
+              const draftValue = credentialDrafts[field.key];
+              const configured = isConfigured(stored);
+              const cleared = draftValue === '';
+              const inputValue = draftValue ?? '';
+              return (
+                <div key={field.key}>
+                  {index > 0 ? <Separator /> : null}
+                  <FormRow
+                    label={field.label}
+                    htmlFor={`notify-${field.key}`}
+                    hint={field.hint}
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Input
+                        id={`notify-${field.key}`}
+                        type="password"
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={inputValue}
+                        onChange={(event) => setCredentialDraft(field.key, event.target.value)}
+                        placeholder={
+                          cleared
+                            ? '保存后将清空'
+                            : configured
+                              ? '已配置，留空表示不修改'
+                              : field.placeholder
+                        }
+                        className="min-w-[12rem] flex-1 font-mono text-[12px] sm:max-w-[22rem]"
+                      />
+                      {cleared ? (
+                        <Badge variant="warning">将清空</Badge>
+                      ) : configured ? (
+                        <Badge variant="success">已配置</Badge>
+                      ) : (
+                        <Badge variant="secondary">未配置</Badge>
+                      )}
+                      {configured && !cleared ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setCredentialDraft(field.key, '')}
+                        >
+                          清空
+                        </Button>
+                      ) : null}
+                    </div>
+                  </FormRow>
+                </div>
+              );
+            })}
+            <Separator />
+            <FormRow
+              label="Telegram Chat ID"
+              htmlFor="telegram-chat-id"
+              hint="接收消息的会话 ID，不是秘密"
+            >
+              <Input
+                id="telegram-chat-id"
+                value={notify.telegram_chat_id}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  patch((next) => {
+                    next.notify.telegram_chat_id = value;
+                  });
+                }}
+                className="max-w-[16rem] font-mono text-[12px]"
+                spellCheck={false}
+              />
+            </FormRow>
+          </SectionCard>
+        </TabsContent>
+
+        {/* -------------------------------------------------- 数据管理 */}
+        <TabsContent value="data" className="flex flex-col gap-4">
+          <SectionCard
+            title="数据导出"
+            icon={Download}
+            description="导出账号、日志与配置的完整备份。"
+          >
+            <EmptyState
+              size="compact"
+              icon={Download}
+              title="数据导出后端暂未支持"
+              description="后端没有导出接口。需要备份时可以直接复制 data/ 目录（含 bili.db）与 config.toml，凭据在数据库中是加密存储的。"
+            />
+          </SectionCard>
+
+          <SectionCard
+            title="数据导入"
+            icon={Upload}
+            description="从备份文件恢复账号与配置。"
+          >
+            <EmptyState
+              size="compact"
+              icon={Upload}
+              title="数据导入后端暂未支持"
+              description="后端没有导入接口。恢复备份请停止服务后替换 data/bili.db 与 config.toml，再重新启动。"
+            />
+          </SectionCard>
+
+          <SectionCard
+            title="日志与账号清理"
+            icon={Database}
+            description="删除历史日志或账号数据。"
+          >
+            <EmptyState
+              size="compact"
+              icon={Database}
+              title="批量清理后端暂未支持"
+              description="后端没有清理接口。单个账号可以在「账号管理」里删除；执行日志会随数据库保留，暂不提供批量清除。"
+            />
+          </SectionCard>
+        </TabsContent>
+
+        {/* -------------------------------------------------- 系统信息 */}
+        <TabsContent value="system" className="flex flex-col gap-4">
+          <SectionCard title="运行状态" icon={Info} description="来自 /api/health 与 /api/version。">
+            {healthQuery.isPending && versionQuery.isPending ? (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {Array.from({ length: 6 }, (_, index) => (
+                  <Skeleton key={index} className="h-10 w-full" />
+                ))}
+              </div>
+            ) : healthQuery.error && versionQuery.error ? (
+              <EmptyState
+                tone="error"
+                size="compact"
+                title="系统信息读取失败"
+                description={errorMessage(healthQuery.error ?? versionQuery.error)}
+                action={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      void healthQuery.refetch();
+                      void versionQuery.refetch();
+                    }}
+                  >
+                    重试
+                  </Button>
+                }
+              />
+            ) : (
+              <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
+                {[
+                  {
+                    label: '版本',
+                    value: healthQuery.data?.version ?? versionQuery.data?.version ?? '—',
+                    mono: true,
+                  },
+                  {
+                    label: '许可证',
+                    value: versionQuery.data?.license ?? '—',
+                    mono: true,
+                  },
+                  {
+                    label: '运行时长',
+                    value: healthQuery.data ? formatUptime(healthQuery.data.uptime_secs) : '—',
+                  },
+                  {
+                    label: '数据库',
+                    value: healthQuery.data
+                      ? healthQuery.data.db.ok
+                        ? `正常（schema v${healthQuery.data.db.schema_version}）`
+                        : `异常：${healthQuery.data.db.error ?? '未知错误'}`
+                      : '—',
+                    tone:
+                      healthQuery.data && !healthQuery.data.db.ok
+                        ? ('destructive' as const)
+                        : ('success' as const),
+                  },
+                  {
+                    label: '调度器',
+                    value: healthQuery.data
+                      ? healthQuery.data.scheduler.enabled
+                        ? '运行中'
+                        : '已停用'
+                      : '—',
+                    tone:
+                      healthQuery.data && !healthQuery.data.scheduler.enabled
+                        ? ('warning' as const)
+                        : ('success' as const),
+                  },
+                  {
+                    label: '正在执行',
+                    value: healthQuery.data
+                      ? `${healthQuery.data.scheduler.running_accounts} 个账号`
+                      : '—',
+                  },
+                ].map((item) => (
+                  <div key={item.label} className="flex items-baseline justify-between gap-3">
+                    <dt className="text-[12.5px] text-muted-foreground">{item.label}</dt>
+                    <dd
+                      className={cn(
+                        'min-w-0 truncate text-right text-[12.5px]',
+                        item.mono && 'font-mono',
+                        item.tone === 'destructive'
+                          ? 'text-destructive'
+                          : item.tone === 'warning'
+                            ? 'text-warning'
+                            : item.tone === 'success'
+                              ? 'text-success'
+                              : 'text-foreground',
+                      )}
+                      title={item.value}
+                    >
+                      {item.value}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+          </SectionCard>
+
+          <SectionCard
+            title="关于"
+            icon={Info}
+            description="bili-routine-rs 是非官方项目，使用风险自负。"
+          >
+            <div className="flex flex-col gap-2 text-[12.5px] leading-relaxed text-muted-foreground">
+              <p>
+                本工具只调用 B 站官方 Web API，不绕过验证码、不提供「保证不被风控」的承诺；
+                任务之间保留随机延迟，用于降低请求规律性。
+              </p>
+              <p>
+                凭据以 AEAD 加密存储在本地 SQLite 中，页面与日志都不会显示 Cookie / Token 明文。
+              </p>
+              <p className="flex flex-wrap items-center gap-2">
+                <span>开源协议：</span>
+                <Badge variant="outline" className="font-mono">
+                  {versionQuery.data?.license ?? 'AGPL-3.0-only'}
+                </Badge>
+                <span>通过网络提供服务时，需按 AGPL 第 13 条提供完整对应源码。</span>
+              </p>
+              {versionQuery.data?.source ? (
+                <p className="flex flex-wrap items-center gap-1.5">
+                  <span>源码：</span>
+                  <code className="break-all font-mono text-[11.5px] text-foreground">
+                    {versionQuery.data.source}
+                  </code>
+                </p>
+              ) : null}
+            </div>
+          </SectionCard>
+        </TabsContent>
+      </Tabs>
+
+      {saveBar}
+
+      {/* 清空令牌二次确认 */}
+      <Dialog open={confirmClearToken} onOpenChange={setConfirmClearToken}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-warning">
+              <TriangleAlert aria-hidden className="size-4" />
+              清空访问令牌
+            </DialogTitle>
+            <DialogDescription>
+              保存后 WebUI 将不再校验访问令牌，任何能访问该端口的人都可以查看账号、修改配置并执行任务。
+              这个操作不会立刻生效——需要先点「保存设置」。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmClearToken(false)}>
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setTokenDraft('');
+                setTokenEditing(true);
+                setConfirmClearToken(false);
+                toast.info('令牌已标记为清空，点「保存设置」后生效');
+              }}
+            >
+              确认清空
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 保存中的遮罩提示（长配置写盘 + 调度重载需要一点时间） */}
+      {saving ? (
+        <div
+          className="pointer-events-none fixed inset-x-0 bottom-16 z-20 flex justify-center"
+          role="status"
+          aria-live="polite"
+        >
+          <span className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-[12px] text-muted-foreground shadow-lg">
+            <Loader2 aria-hidden className="size-3.5 animate-spin" />
+            正在写入 config.toml 并重载调度器…
+          </span>
+        </div>
+      ) : null}
+    </div>
+  );
+}

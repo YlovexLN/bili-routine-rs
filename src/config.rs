@@ -1,0 +1,783 @@
+//! 运行期配置：以 `config.toml` 为唯一真实来源。
+//!
+//! 优先级（后者覆盖前者）：
+//! 1. 内置默认值（端口 23386、DB 相对路径等）
+//! 2. `config.toml`（WebUI 设置页写入的也是它）
+//! 3. 环境变量（仅用于 Docker 部署覆盖，见 [`Settings::from_env_overrides`]）
+//!
+//! `ENCRYPTION_KEY` 是唯一不写进 `config.toml` 的秘密：留在环境变量里，
+//! 避免明文密钥随配置文件一起被提交。
+
+use std::path::PathBuf;
+
+use chrono_tz::Tz;
+use serde::{Deserialize, Serialize};
+
+use crate::error::{AppError, AppResult};
+
+pub const DEFAULT_DB_PATH: &str = "data/bili.db";
+pub const DEFAULT_PORT: u16 = 23386;
+pub const DEFAULT_CONFIG_FILE: &str = "config.toml";
+
+/// 每日任务内各步骤的随机延迟区间（毫秒）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DelayRange {
+    pub min_ms: u64,
+    pub max_ms: u64,
+}
+
+impl DelayRange {
+    pub fn from_secs(min: u64, max: u64) -> Self {
+        let (lo, hi) = if min <= max { (min, max) } else { (max, min) };
+        Self {
+            min_ms: lo * 1_000,
+            max_ms: hi * 1_000,
+        }
+    }
+
+    pub fn min_secs(&self) -> u64 {
+        self.min_ms / 1_000
+    }
+
+    pub fn max_secs(&self) -> u64 {
+        self.max_ms / 1_000
+    }
+
+    /// 在区间内均匀取一个延迟时长（毫秒）。
+    pub fn sample_ms(&self) -> u64 {
+        if self.max_ms <= self.min_ms {
+            self.min_ms
+        } else {
+            rand::Rng::gen_range(&mut rand::thread_rng(), self.min_ms..=self.max_ms)
+        }
+    }
+}
+
+impl Default for DelayRange {
+    fn default() -> Self {
+        Self::from_secs(3, 10)
+    }
+}
+
+/// 单个任务的配置：开关 + 该任务专属的参数。
+///
+/// 每个任务在 WebUI 有独立页面（`/tasks/<id>`），表单直接映射到这里的字段。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskSettings {
+    pub enabled: bool,
+}
+
+/// 每日任务（看视频 / 分享 / 投币 / 登录检查）的专属参数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DailyTaskSettings {
+    pub enabled: bool,
+    pub login_check: bool,
+    pub watch: bool,
+    pub share: bool,
+    pub coin: bool,
+    pub watch_duration_secs: u32,
+    pub watch_step_secs: u32,
+    pub watch_max_steps: u32,
+    pub share_aid: u64,
+    pub coin_keep_count: u32,
+}
+
+impl Default for DailyTaskSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            login_check: true,
+            watch: true,
+            share: true,
+            coin: true,
+            watch_duration_secs: 300,
+            watch_step_secs: 15,
+            watch_max_steps: 20,
+            share_aid: 1_705_676_063,
+            coin_keep_count: 1,
+        }
+    }
+}
+
+/// 直播粉丝牌任务的专属参数。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LiveMedalTaskSettings {
+    pub enabled: bool,
+    /// 单次最多点亮几个（0 = 全部）
+    pub max_light: u32,
+}
+
+impl Default for LiveMedalTaskSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_light: 0,
+        }
+    }
+}
+
+/// 直播签到任务。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LiveSignTaskSettings {
+    pub enabled: bool,
+}
+
+impl Default for LiveSignTaskSettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+/// 直播间发弹幕任务。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DanmakuTaskSettings {
+    pub enabled: bool,
+    pub room_id: u64,
+    pub text: String,
+}
+
+impl Default for DanmakuTaskSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            room_id: 0,
+            text: "签到".to_string(),
+        }
+    }
+}
+
+/// 大会员大积分签到任务。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VipSignTaskSettings {
+    pub enabled: bool,
+}
+
+impl Default for VipSignTaskSettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+/// 大会员权益领取任务。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VipPrivilegeTaskSettings {
+    pub enabled: bool,
+    /// 单次最多领几项（0 = 全部）
+    pub max_claim: u32,
+}
+
+impl Default for VipPrivilegeTaskSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_claim: 0,
+        }
+    }
+}
+
+/// 漫画签到任务。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MangaTaskSettings {
+    pub enabled: bool,
+}
+
+impl Default for MangaTaskSettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+/// 银瓜子换硬币任务。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Silver2CoinTaskSettings {
+    pub enabled: bool,
+}
+
+impl Default for Silver2CoinTaskSettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+/// 批量取关任务（默认关，仅手动运行）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UnfollowTaskSettings {
+    pub enabled: bool,
+    /// 逗号分隔的 mid 列表；留空则永不执行
+    pub uids: String,
+}
+
+impl Default for UnfollowTaskSettings {
+    /// 注意：`enabled` 默认为 `false`（破坏性任务），不能 derive。
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            uids: String::new(),
+        }
+    }
+}
+
+/// B 币券充电任务（默认关；没有可用券就跳过）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChargeTaskSettings {
+    pub enabled: bool,
+    /// 充电对象 UP 主 mid；0 表示不执行
+    pub up_mid: u64,
+    /// 每次充电贝壳数（2..=9999）
+    pub bp_num: u32,
+}
+
+impl Default for ChargeTaskSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            up_mid: 0,
+            bp_num: 5,
+        }
+    }
+}
+
+/// 所有任务的设置集合。每个字段对应一个独立的任务页面。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TasksConfig {
+    pub daily: DailyTaskSettings,
+    pub live_medal: LiveMedalTaskSettings,
+    pub live_sign: LiveSignTaskSettings,
+    pub live_danmaku: DanmakuTaskSettings,
+    pub vip_sign: VipSignTaskSettings,
+    pub vip_privilege: VipPrivilegeTaskSettings,
+    pub manga: MangaTaskSettings,
+    pub silver2coin: Silver2CoinTaskSettings,
+    pub unfollow: UnfollowTaskSettings,
+    pub charge: ChargeTaskSettings,
+}
+
+impl TasksConfig {
+    /// 兼容旧调用方的扁平视图（调度器构造 RunConfig 时使用）。
+    /// 这是「把嵌套结构压平」，不是 Default 语义，因此不能用 derive。
+    #[allow(clippy::derivable_impls)]
+    pub fn switches(&self) -> crate::config::TaskSwitches {
+        TaskSwitches {
+            login_check: self.daily.login_check,
+            watch: self.daily.watch,
+            share: self.daily.share,
+            coin: self.daily.coin,
+            live_medal: self.live_medal.enabled,
+            live_sign: self.live_sign.enabled,
+            vip_sign: self.vip_sign.enabled,
+            manga_sign: self.manga.enabled,
+            vip_privilege: self.vip_privilege.enabled,
+            silver2coin: self.silver2coin.enabled,
+            unfollow: self.unfollow.enabled,
+            live_danmaku: self.live_danmaku.enabled,
+            charge: self.charge.enabled,
+        }
+    }
+}
+
+/// 扁平任务开关（内部使用，保持执行器签名稳定）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskSwitches {
+    pub login_check: bool,
+    pub watch: bool,
+    pub share: bool,
+    pub coin: bool,
+    pub live_medal: bool,
+    pub live_sign: bool,
+    pub vip_sign: bool,
+    pub manga_sign: bool,
+    pub vip_privilege: bool,
+    pub silver2coin: bool,
+    pub unfollow: bool,
+    pub live_danmaku: bool,
+    pub charge: bool,
+}
+
+/// WebUI 相关设置。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WebConfig {
+    /// 监听地址（host:port）
+    pub bind: String,
+    /// 可选的 WebUI 访问令牌；留空表示不校验（仅建议本机使用）
+    pub token: String,
+}
+
+impl Default for WebConfig {
+    fn default() -> Self {
+        Self {
+            bind: format!("0.0.0.0:{DEFAULT_PORT}"),
+            token: String::new(),
+        }
+    }
+}
+
+/// 调度设置。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScheduleConfig {
+    pub enabled: bool,
+    pub cron: String,
+    pub max_concurrency: u32,
+    /// 账号整体失败后最多重试几次（0 = 不重试，上限见 [`MAX_RETRIES_LIMIT`]）。
+    /// 只对 `failed` 生效：`relogin` 重试没有意义，直接返回。
+    pub max_retries: u32,
+}
+
+/// `schedule.max_retries` 的上限。重试是给偶发网络抖动用的，
+/// 不允许调大到这里之外——否则一次定时任务可能拖很久，还会加重风控风险。
+pub const MAX_RETRIES_LIMIT: u32 = 3;
+
+impl Default for ScheduleConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            cron: "0 9 * * *".to_string(),
+            max_concurrency: 1,
+            max_retries: 0,
+        }
+    }
+}
+
+/// 网络 / 请求节奏设置。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NetworkConfig {
+    pub delay_min_secs: u64,
+    pub delay_max_secs: u64,
+    pub base_url: String,
+    pub live_base_url: String,
+    pub manga_base_url: String,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self {
+            delay_min_secs: 3,
+            delay_max_secs: 10,
+            base_url: "https://api.bilibili.com".to_string(),
+            live_base_url: crate::bilibili::DEFAULT_LIVE_BASE_URL.to_string(),
+            manga_base_url: crate::bilibili::DEFAULT_MANGA_BASE_URL.to_string(),
+        }
+    }
+}
+
+/// 推送设置。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotifyConfig {
+    /// 逗号分隔的渠道名
+    pub channels: String,
+    pub telegram_bot_token: String,
+    pub telegram_chat_id: String,
+    pub wecom_webhook: String,
+    pub dingtalk_webhook: String,
+    pub bark_url: String,
+    pub pushplus_token: String,
+    pub serverchan_sendkey: String,
+    pub webhook_url: String,
+}
+
+/// 完整配置（= `config.toml` 的内容）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub db_path: PathBuf,
+    pub timezone: String,
+    pub web: WebConfig,
+    pub schedule: ScheduleConfig,
+    pub network: NetworkConfig,
+    pub tasks: TasksConfig,
+    pub notify: NotifyConfig,
+    /// 由环境变量注入，不写回 `config.toml`
+    #[serde(skip)]
+    pub encryption_key_hex: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            db_path: PathBuf::from(DEFAULT_DB_PATH),
+            timezone: "Asia/Shanghai".to_string(),
+            web: WebConfig::default(),
+            schedule: ScheduleConfig::default(),
+            network: NetworkConfig::default(),
+            tasks: TasksConfig::default(),
+            notify: NotifyConfig::default(),
+            encryption_key_hex: String::new(),
+        }
+    }
+}
+
+const MIN_WEBUI_TOKEN_LEN: usize = 8;
+
+impl Settings {
+    /// 读取配置：`config.toml`（不存在则用默认值）+ 环境变量覆盖。
+    pub fn load() -> AppResult<Self> {
+        let path = config_path();
+        let mut settings = if path.exists() {
+            let raw = std::fs::read_to_string(&path).map_err(|e| {
+                AppError::Config(format!("读取配置文件 {} 失败：{e}", path.display()))
+            })?;
+            toml::from_str(&raw).map_err(|e| {
+                AppError::Config(format!("配置文件 {} 格式错误：{e}", path.display()))
+            })?
+        } else {
+            Settings::default()
+        };
+        settings.apply_env_overrides()?;
+        settings.validate()?;
+        Ok(settings)
+    }
+
+    /// 从环境变量构造（测试与容器内使用）。不读文件。
+    pub fn from_env() -> AppResult<Self> {
+        let mut settings = Settings::default();
+        settings.apply_env_overrides()?;
+        settings.validate()?;
+        Ok(settings)
+    }
+
+    /// 环境变量覆盖：只覆盖 Docker 部署真正需要的少数几项。
+    fn apply_env_overrides(&mut self) -> AppResult<()> {
+        if let Some(v) = env_str("ENCRYPTION_KEY")? {
+            self.encryption_key_hex = v;
+        }
+        if let Some(v) = env_str("WEBUI_TOKEN")? {
+            self.web.token = v;
+        }
+        if let Some(v) = env_str("BIND_ADDR")? {
+            self.web.bind = v;
+        }
+        if let Some(v) = env_u64("PORT")? {
+            let host = self
+                .web
+                .bind
+                .rsplit_once(':')
+                .map(|(h, _)| h.to_string())
+                .unwrap_or_else(|| "0.0.0.0".to_string());
+            self.web.bind = format!("{host}:{v}");
+        }
+        if let Some(v) = env_str("DB_PATH")? {
+            self.db_path = PathBuf::from(v);
+        }
+        if let Some(v) = env_str("TZ")? {
+            self.timezone = v;
+        }
+        // 注意：CONFIG_FILE 决定配置文件位置，由 config_path() 统一处理，
+        // 不能放在这里被覆盖逻辑吞掉，否则「读 A 写 B」。
+        Ok(())
+    }
+
+    /// 写回 `config.toml`（WebUI 设置页保存时调用）。不含密钥。
+    pub fn save(&self) -> AppResult<()> {
+        let path = config_path();
+        let body = toml::to_string_pretty(self)
+            .map_err(|e| AppError::Config(format!("序列化配置失败：{e}")))?;
+        let header = "# bili-routine-rs 配置文件（WebUI 保存会覆盖本文件）\n\
+                      # 注意：ENCRYPTION_KEY 不在这里，请用环境变量提供。\n\n";
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).ok();
+            }
+        }
+        std::fs::write(&path, format!("{header}{body}"))
+            .map_err(|e| AppError::Config(format!("写入 {} 失败：{e}", path.display())))
+    }
+
+    pub fn tz(&self) -> AppResult<Tz> {
+        parse_tz(&self.timezone)
+    }
+
+    pub fn delay(&self) -> DelayRange {
+        DelayRange::from_secs(self.network.delay_min_secs, self.network.delay_max_secs)
+    }
+
+    pub fn db_path_display(&self) -> String {
+        self.db_path.display().to_string()
+    }
+
+    /// 是否启用了 WebUI 令牌校验。
+    pub fn token_required(&self) -> bool {
+        !self.web.token.trim().is_empty()
+    }
+
+    pub fn validate(&self) -> AppResult<()> {
+        if self.encryption_key_hex.trim().is_empty() {
+            return Err(AppError::Config(
+                "缺少加密密钥，拒绝启动。请设置环境变量 ENCRYPTION_KEY（openssl rand -hex 32）"
+                    .into(),
+            ));
+        }
+        crate::crypto::CryptoKey::from_hex(&self.encryption_key_hex)?;
+
+        if self.token_required() && self.web.token.trim().len() < MIN_WEBUI_TOKEN_LEN {
+            return Err(AppError::Config(format!(
+                "WEBUI_TOKEN 太短，至少需要 {MIN_WEBUI_TOKEN_LEN} 个字符（不配置则关闭校验）"
+            )));
+        }
+        if !self.web.bind.contains(':') {
+            return Err(AppError::Config(
+                "web.bind 必须是 host:port 形式，如 0.0.0.0:23386".into(),
+            ));
+        }
+        if let Some(port) = self.web.bind.rsplit_once(':').map(|(_, p)| p) {
+            if port.parse::<u16>().is_err() {
+                return Err(AppError::Config(format!("web.bind 端口无效：{port}")));
+            }
+        }
+        if self.schedule.cron.split_whitespace().count() != 5 {
+            return Err(AppError::Config(
+                "schedule.cron 必须是 5 段 Cron 表达式（分 时 日 月 星期）".into(),
+            ));
+        }
+        if !(1..=8).contains(&self.schedule.max_concurrency) {
+            return Err(AppError::Config(
+                "schedule.max_concurrency 必须在 1..=8 之间".into(),
+            ));
+        }
+        if self.schedule.max_retries > MAX_RETRIES_LIMIT {
+            return Err(AppError::Config(format!(
+                "schedule.max_retries 必须在 0..={MAX_RETRIES_LIMIT} 之间"
+            )));
+        }
+        if self.network.delay_min_secs > self.network.delay_max_secs {
+            return Err(AppError::Config(
+                "network.delay_min_secs 不能大于 delay_max_secs".into(),
+            ));
+        }
+        for (label, url) in [
+            ("network.base_url", &self.network.base_url),
+            ("network.live_base_url", &self.network.live_base_url),
+            ("network.manga_base_url", &self.network.manga_base_url),
+        ] {
+            if !url.starts_with("http") {
+                return Err(AppError::Config(format!("{label} 必须是 http(s) 地址")));
+            }
+        }
+        if self.tasks.charge.bp_num < 2 || self.tasks.charge.bp_num > 9999 {
+            return Err(AppError::Config(
+                "tasks.charge.bp_num 必须在 2..=9999 之间".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// 配置文件路径：`CONFIG_FILE` 环境变量优先，否则当前目录的 `config.toml`。
+pub fn config_path() -> PathBuf {
+    match std::env::var("CONFIG_FILE") {
+        Ok(v) if !v.trim().is_empty() => PathBuf::from(v),
+        _ => PathBuf::from(DEFAULT_CONFIG_FILE),
+    }
+}
+
+pub fn parse_tz(value: &str) -> AppResult<Tz> {
+    value.trim().parse::<Tz>().map_err(|_| {
+        AppError::Config(format!(
+            "无法识别时区 `{value}`，请使用 IANA 名称，如 Asia/Shanghai"
+        ))
+    })
+}
+
+fn env_str(name: &str) -> AppResult<Option<String>> {
+    match std::env::var(name) {
+        Ok(v) if v.trim().is_empty() => Ok(None),
+        Ok(v) => Ok(Some(v.trim().to_string())),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err(AppError::Config(format!("环境变量 {name} 不是合法 UTF-8")))
+        }
+    }
+}
+
+fn env_u64(name: &str) -> AppResult<Option<u64>> {
+    match env_str(name)? {
+        None => Ok(None),
+        Some(raw) => raw
+            .parse::<u64>()
+            .map(Some)
+            .map_err(|_| AppError::Config(format!("环境变量 {name} 必须是正整数"))),
+    }
+}
+
+/// 供测试使用：把一份配置序列化成 TOML 再解析回来，验证往返一致。
+pub fn roundtrip_toml(settings: &Settings) -> AppResult<Settings> {
+    let body = toml::to_string_pretty(settings)
+        .map_err(|e| AppError::Config(format!("序列化失败：{e}")))?;
+    toml::from_str(&body).map_err(|e| AppError::Config(format!("解析失败：{e}")))
+}
+
+/// 供测试使用：从 TOML 文本解析。
+pub fn parse_toml(raw: &str) -> AppResult<Settings> {
+    toml::from_str(raw).map_err(|e| AppError::Config(format!("配置格式错误：{e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid() -> Settings {
+        Settings {
+            encryption_key_hex: "ab".repeat(32),
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn defaults_use_port_23386_and_no_token() {
+        let s = Settings::default();
+        assert_eq!(s.web.bind, "0.0.0.0:23386");
+        assert!(s.web.token.is_empty());
+        assert!(!s.token_required());
+        assert_eq!(s.db_path, PathBuf::from("data/bili.db"));
+    }
+
+    #[test]
+    fn token_is_optional_but_validated_when_set() {
+        let mut s = valid();
+        assert!(s.validate().is_ok(), "不配 token 应允许启动");
+
+        s.web.token = "short".into();
+        assert!(s.validate().is_err(), "过短的 token 应拒绝");
+
+        s.web.token = "long-enough-token".into();
+        assert!(s.validate().is_ok());
+        assert!(s.token_required());
+    }
+
+    #[test]
+    fn requires_encryption_key() {
+        let s = Settings::default();
+        assert!(s.validate().is_err());
+        assert!(valid().validate().is_ok());
+    }
+
+    #[test]
+    fn port_is_customizable() {
+        let mut s = valid();
+        s.web.bind = "127.0.0.1:18080".into();
+        assert!(s.validate().is_ok());
+
+        s.web.bind = "no-port".into();
+        assert!(s.validate().is_err());
+    }
+
+    #[test]
+    fn toml_roundtrip_preserves_everything() {
+        let mut s = valid();
+        s.tasks.charge.enabled = true;
+        s.tasks.charge.up_mid = 42;
+        s.tasks.unfollow.uids = "1,2,3".into();
+        s.web.token = "custom-token-value".into();
+        s.schedule.cron = "30 7 * * *".into();
+
+        let back = roundtrip_toml(&s).expect("roundtrip");
+        assert_eq!(back.web.token, "custom-token-value");
+        assert_eq!(back.schedule.cron, "30 7 * * *");
+        assert!(back.tasks.charge.enabled);
+        assert_eq!(back.tasks.charge.up_mid, 42);
+        assert_eq!(back.tasks.unfollow.uids, "1,2,3");
+        // 密钥不参与序列化
+        assert!(back.encryption_key_hex.is_empty());
+    }
+
+    #[test]
+    fn parses_partial_toml_with_defaults() {
+        let raw = r#"
+[web]
+bind = "127.0.0.1:24000"
+token = "my-secret-token"
+
+[tasks.daily]
+watch_duration_secs = 600
+"#;
+        let s = parse_toml(raw).expect("parse");
+        assert_eq!(s.web.bind, "127.0.0.1:24000");
+        assert_eq!(s.web.token, "my-secret-token");
+        assert_eq!(s.tasks.daily.watch_duration_secs, 600);
+        // 未写的字段走默认
+        assert_eq!(s.tasks.daily.watch_step_secs, 15);
+        assert!(s.tasks.manga.enabled);
+        assert!(!s.tasks.charge.enabled);
+    }
+
+    #[test]
+    fn delay_range_normalizes_and_samples() {
+        let r = DelayRange::from_secs(10, 3);
+        assert_eq!(r, DelayRange::from_secs(3, 10));
+        for _ in 0..64 {
+            let v = r.sample_ms();
+            assert!((3_000..=10_000).contains(&v));
+        }
+        assert_eq!(DelayRange::from_secs(5, 5).sample_ms(), 5_000);
+    }
+
+    #[test]
+    fn rejects_bad_values() {
+        let mut s = valid();
+        s.schedule.cron = "0 9 * *".into();
+        assert!(s.validate().is_err());
+
+        let mut s = valid();
+        s.schedule.max_concurrency = 0;
+        assert!(s.validate().is_err());
+
+        let mut s = valid();
+        s.schedule.max_retries = MAX_RETRIES_LIMIT + 1;
+        assert!(s.validate().is_err());
+
+        let mut s = valid();
+        s.network.delay_min_secs = 20;
+        s.network.delay_max_secs = 10;
+        assert!(s.validate().is_err());
+
+        let mut s = valid();
+        s.tasks.charge.bp_num = 1;
+        assert!(s.validate().is_err());
+    }
+
+    #[test]
+    fn max_retries_defaults_to_zero_and_accepts_the_whole_range() {
+        assert_eq!(ScheduleConfig::default().max_retries, 0);
+        for value in 0..=MAX_RETRIES_LIMIT {
+            let mut s = valid();
+            s.schedule.max_retries = value;
+            assert!(s.validate().is_ok(), "max_retries={value} 应合法");
+        }
+    }
+
+    #[test]
+    fn max_retries_survives_toml_roundtrip_and_old_files_use_default() {
+        let mut s = valid();
+        s.schedule.max_retries = 2;
+        let back = roundtrip_toml(&s).expect("roundtrip");
+        assert_eq!(back.schedule.max_retries, 2);
+
+        // 老配置里没有这个键时回落默认值 0，不影响已有部署
+        let raw = "[schedule]\ncron = \"0 9 * * *\"\nmax_concurrency = 2\n";
+        let parsed = parse_toml(raw).expect("parse legacy");
+        assert_eq!(parsed.schedule.max_retries, 0);
+        assert_eq!(parsed.schedule.max_concurrency, 2);
+    }
+
+    #[test]
+    fn parses_timezone() {
+        assert_eq!(
+            parse_tz("Asia/Shanghai").unwrap(),
+            chrono_tz::Asia::Shanghai
+        );
+        assert!(parse_tz("Mars/Olympus").is_err());
+    }
+}

@@ -1,0 +1,63 @@
+[workspace]
+# Backend lives in src/, integration tests in tests/ (separate crates so that
+# `cargo test --workspace` runs unit tests and mock integration tests together).
+members = ["src", "tests"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "AGPL-3.0-only"
+authors = ["bili-routine-rs contributors"]
+repository = "https://github.com/OWNER/bili-routine-rs"
+
+[workspace.dependencies]
+# 依赖尽量精简：不为“以后可能用到”引入额外功能或重型运行时。
+anyhow = "1"
+toml = { version = "0.8", features = ["preserve_order"] }
+async-trait = "0.1"
+axum = { version = "0.7", default-features = false, features = ["http1", "json", "macros", "query", "tokio"] }
+base64 = "0.22"
+bytes = "1"
+chacha20poly1305 = { version = "0.10", features = ["std"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "now", "serde", "std"] }
+chrono-tz = "0.10"
+dotenvy = "0.15"
+envy = "0.4"
+futures-core = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+hex = "0.4"
+libsqlite3-sys = { version = "0.30", features = ["bundled"] }
+percent-encoding = "2"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["gzip", "json", "rustls-tls-webpki-roots"] }
+rusqlite = { version = "0.32", features = ["bundled", "chrono", "serde_json"] }
+rust-embed = { version = "8", features = ["interpolate-folder-path"] }
+scheduled-thread-pool = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-cron-scheduler = { version = "0.13", default-features = false }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tower = "0.5"
+tower-http = { version = "0.6", default-features = false, features = ["compression-gzip", "request-id", "set-header", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+urlencoding = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev]
+# Tests need unwinding; dev profile keeps defaults.
+debug = 1
+

@@ -1,0 +1,59 @@
+//! `/api/tasks/status`：调度状态 + 每个账号今日任务完成情况。
+
+use axum::extract::State;
+use axum::Json;
+use chrono::Utc;
+use serde::Serialize;
+
+use crate::error::AppResult;
+use crate::store::{account, logs};
+use crate::web::api::{ok, ApiOk};
+use crate::web::AppState;
+
+#[derive(Debug, Serialize)]
+pub struct AccountTaskStatus {
+    pub account_id: i64,
+    pub name: String,
+    pub enabled: bool,
+    pub running: bool,
+    pub login_check: bool,
+    pub watch: bool,
+    pub share: bool,
+    pub coin: bool,
+    pub live_medal: bool,
+    pub live_sign: bool,
+    pub last_status: Option<String>,
+    pub last_run_at: Option<String>,
+}
+
+/// `GET /api/tasks/status`
+pub async fn status(State(state): State<AppState>) -> AppResult<Json<ApiOk<serde_json::Value>>> {
+    let scheduler = state.scheduler.status().await;
+    let accounts = account::list(&state.store)?;
+    let running = state.scheduler.running().snapshot();
+    let day_prefix = Utc::now().format("%Y-%m-%d").to_string();
+
+    let mut items = Vec::with_capacity(accounts.len());
+    for a in accounts {
+        let done = logs::completed_today(&state.store, a.id, &day_prefix)?;
+        items.push(AccountTaskStatus {
+            account_id: a.id,
+            name: a.name,
+            enabled: a.enabled,
+            running: running.contains(&a.id),
+            login_check: done.iter().any(|t| t == "login_check"),
+            watch: done.iter().any(|t| t == "watch"),
+            share: done.iter().any(|t| t == "share"),
+            coin: done.iter().any(|t| t == "coin"),
+            live_medal: done.iter().any(|t| t == "live_medal"),
+            live_sign: done.iter().any(|t| t == "live_sign"),
+            last_status: a.last_status.map(|s| s.as_str().to_string()),
+            last_run_at: a.last_run_at.map(|t| t.to_rfc3339()),
+        });
+    }
+
+    Ok(ok(serde_json::json!({
+        "scheduler": scheduler,
+        "accounts": items,
+    })))
+}

@@ -1,0 +1,30 @@
+# bili-routine-rs Docker 构建配置
+# 构建：docker build -t bili-routine-rs .
+# .agents/ 与 docs/ 不参与镜像构建，避免把 Agent 资产与本地杂项塞进镜像层。
+
+target
+data
+data/
+
+# 前端依赖：镜像构建只需要已提交的产物（static/app.css 等），
+# 不需要 web/node_modules（200MB+）也不跑 Node。重新生成产物见 README「前端开发」。
+web/node_modules
+web/.pnpm-store
+web/dist
+
+.env
+.env.*
+!.env.example
+# 真实配置不打包进镜像（首次启动会自动生成默认 config.toml）
+config.toml
+.agents
+docs
+.git
+.github
+.tools
+.vscode
+.idea
+*.db
+*.db-shm
+*.db-wal
+**/*.log

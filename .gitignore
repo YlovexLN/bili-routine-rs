@@ -1,0 +1,43 @@
+# Rust
+/target
+crates.io-index
+
+# 运行期数据（含加密后的 Cookie 数据库）
+/data
+*.db
+*.db-shm
+*.db-wal
+
+# 本地配置：真实密钥一律放这里，不要提交
+config.toml
+.env
+.env.*
+!.env.example
+
+# 本地工具链缓存（本机验证代码时放在项目内的 rustup / cargo / llvm-mingw）
+.tools/
+
+# 前端工程（web/）：只忽略依赖与本地缓存，**构建产物要提交**。
+web/node_modules/
+web/.pnpm-store/
+web/dist/
+
+# 注意：static/ 是 web/ 构建出来的产物（vite build 输出，base=/assets/），
+# 但它**必须提交**——项目主打「单二进制、Rust 构建不依赖 Node」：
+# rust-embed 直接把 static/ 编进二进制，cargo build 与 Docker 构建都不装 Node。
+# 代价：改了 web/src/ 后必须 `cd web && pnpm exec vite build` 再 `cargo build`，
+# 否则嵌入的还是旧资产。不要给 static/ 加忽略规则。
+
+# 编辑器 / 系统
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# 日志
+*.log

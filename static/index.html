@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#fb7299" />
+    <meta name="description" content="bili-routine-rs —— B 站每日任务自动化的 WebUI" />
+    <title>bili-routine-rs</title>
+    <script>
+      /*
+       * 首屏主题：必须在 React 挂载、CSS 加载之前同步执行，否则暗色用户会看到一帧白屏。
+       * 逻辑与 web/src/hooks/useTheme.ts 的 parseStored / resolve 保持一致：
+       * 存储值缺失或非法时按系统偏好（prefers-color-scheme）决定。
+       */
+      (function () {
+        var STORAGE_KEY = 'bilitask-theme';
+        try {
+          var stored = localStorage.getItem(STORAGE_KEY);
+          var mode = stored === 'light' || stored === 'dark' || stored === 'system' ? stored : 'system';
+          var prefersDark =
+            window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var dark = mode === 'dark' || (mode === 'system' && prefersDark);
+          var root = document.documentElement;
+          root.classList.toggle('dark', dark);
+          root.style.colorScheme = dark ? 'dark' : 'light';
+        } catch (_) {
+          /* localStorage 被禁用（隐私模式）时按亮色渲染，不抛错影响后续脚本 */
+        }
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/app-da_XWjzf.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/app-Ftd08WJi.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

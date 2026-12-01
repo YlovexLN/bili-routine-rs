@@ -1,0 +1,145 @@
+# bili-routine-rs 配置文件示例
+#
+# 用法：复制本文件为 config.toml，按需修改。
+#   Windows:  copy config.example.toml config.toml
+#   Linux:    cp config.example.toml config.toml
+#
+# 注意：
+#   1. 加密密钥 ENCRYPTION_KEY 不在本文件里，必须用环境变量提供（这是刻意设计：
+#      密钥不进配置文件，避免被误提交进 git）。
+#   2. 在 WebUI 里改设置（设置页 / 各任务页 / API）会直接覆盖 config.toml，本文件只作为初始模板；
+#      覆盖后注释会丢失，这是正常的。
+#   3. 所有字段都可以省略，省略时使用下面的默认值。
+#   4. 字段名与 src/config.rs 的 serde 结构体一一对应，改动以该文件为准。
+#   5. 容器部署时本文件挂载为 /data/config.toml；此时 db_path 由 DB_PATH 环境变量覆盖成绝对路径。
+
+# SQLite 数据库路径（相对路径按启动时的工作目录解析；Docker 里由 DB_PATH 覆盖为 /data/bili.db）
+db_path = "data/bili.db"
+
+# 时区（IANA 名称）。决定 Cron 按哪个时区解释。
+# 容器里通常由 TZ 环境变量覆盖。
+timezone = "Asia/Shanghai"
+
+# ---------------------------------------------------------------- WebUI
+[web]
+# 监听地址，必须是 host:port 形式。端口可自定义（默认 23386）。
+bind = "0.0.0.0:23386"
+# 访问令牌，可留空。
+#   留空  = 免登录，打开即用（仅建议本机/局域网可信环境）
+#   填写  = 必须输入令牌才能使用 WebUI，且 API 需要 Bearer 令牌；至少 8 个字符，否则拒绝启动
+# 改为只用 127.0.0.1 监听可以进一步收敛暴露面（容器内需配合端口映射）。
+token = ""
+
+# ---------------------------------------------------------------- 调度
+[schedule]
+# 是否启用定时任务
+enabled = true
+# 5 段 Cron：分 时 日 月 星期
+cron = "0 9 * * *"
+# 多账号并发数（1–8）。单账号内部始终串行。
+max_concurrency = 1
+# 账号整体失败后最多重试几次（0–3）。0 表示不重试。
+# 只对「失败」重试；「需要重新扫码登录」不会重试（重试也没用）。
+max_retries = 0
+
+# ---------------------------------------------------------------- 网络与节奏
+[network]
+# 任务之间的随机延迟区间（秒）
+delay_min_secs = 3
+delay_max_secs = 10
+# B 站接口地址（一般不用改，除非自测/走代理）
+base_url = "https://api.bilibili.com"
+live_base_url = "https://api.live.bilibili.com"
+manga_base_url = "https://manga.bilibili.com"
+
+# ---------------------------------------------------------------- 任务
+# 每个任务都可以单独开关，也可以在 WebUI 的 /tasks/<id> 页里改（保存后立即生效）。
+# 下面列出的都是默认值。10 个任务 id：
+#   daily / live_medal / live_sign / live_danmaku / vip_sign /
+#   vip_privilege / manga / silver2coin / unfollow / charge
+
+[tasks.daily]
+# 登录检查 / 模拟观看 / 分享视频 / 投币。全部先查后做，不会重复投币。
+enabled = true
+login_check = true
+watch = true
+share = true
+coin = true
+# 模拟观看：总时长（秒）、单次上报（秒）、最多上报次数
+watch_duration_secs = 300
+watch_step_secs = 15
+watch_max_steps = 20
+# 分享/观看使用的视频 av 号
+share_aid = 1705676063
+# 投币后至少保留的硬币数（防止把硬币花光；0 表示不保留）
+coin_keep_count = 1
+
+[tasks.live_medal]
+# 点亮未点亮的直播粉丝牌（不送礼物、无消费）
+enabled = true
+# 单次最多点亮几个，0 = 全部
+max_light = 0
+
+[tasks.live_sign]
+# 直播每日签到（活动下线会自动跳过）
+enabled = true
+
+[tasks.live_danmaku]
+# 在指定直播间发一条弹幕。默认关闭，需显式填写直播间号。
+enabled = false
+# 0 表示不执行
+room_id = 0
+# 弹幕内容（最多 100 字）
+text = "签到"
+
+[tasks.vip_sign]
+# 大会员大积分签到（非大会员自动跳过）
+enabled = true
+
+[tasks.vip_privilege]
+# 领取本月大会员权益（B 币券 / 漫读券等），只领未兑换的
+enabled = true
+# 单次最多领几项，0 = 全部
+max_claim = 0
+
+[tasks.manga]
+# 哔哩哔哩漫画每日签到
+enabled = true
+
+[tasks.silver2coin]
+# 银瓜子换硬币，先查余额，不足 700 银瓜子自动跳过
+enabled = true
+
+[tasks.unfollow]
+# 批量取关。默认关闭，只在手动运行时执行，且只处理下面列出的 mid。取关不可撤销。
+enabled = false
+# 逗号分隔的 mid 列表；留空则永不执行
+uids = ""
+
+[tasks.charge]
+# B 币券充电。默认关闭；会先查本月 B 币券，没有可用券就跳过整个任务。
+enabled = false
+# 充电对象 UP 主 mid，0 = 不执行
+up_mid = 0
+# 每次充电贝壳数（2–9999）
+bp_num = 5
+
+# ---------------------------------------------------------------- 推送
+# 每次都跑完推送一条汇总。渠道凭据放这里（不进 git），模板里一律留空。
+[notify]
+# 逗号分隔的渠道名，留空表示不推送。
+# 可选：telegram / wecom / dingtalk / bark / pushplus / serverchan / webhook
+channels = ""
+telegram_bot_token = ""
+telegram_chat_id = ""
+# 企业微信群机器人地址
+wecom_webhook = ""
+# 钉钉群机器人地址
+dingtalk_webhook = ""
+# 形如 https://api.day.app/你的key
+bark_url = ""
+pushplus_token = ""
+# sctp 开头会自动走 sctapi.ftqq.com
+serverchan_sendkey = ""
+# 自定义 Webhook，POST JSON {title, body, source}
+webhook_url = ""

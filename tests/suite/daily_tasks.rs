@@ -1,0 +1,936 @@
+//! 姣忔棩浠诲姟娴佺▼鐨勯泦鎴愭祴璇曪細鍏ㄩ儴鎵撳埌鏈湴 mock锛屼笉璁块棶鐪熷疄 B 绔欍€?
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::Duration;
+
+use bili_routine_rs::config::TaskSwitches;
+use bili_routine_rs::crypto::CryptoKey;
+use bili_routine_rs::scheduler::EventBus;
+use bili_routine_rs::store::{account, logs, LogLevel, RunTrigger, Store};
+use bili_routine_rs::tasks::{RunConfig, StepOutcome, TaskRunner};
+use bili_routine_rs_tests::support::*;
+
+fn run_config() -> RunConfig {
+    RunConfig {
+        // 测试里把延迟压到 0，否则一次运行要几十秒
+        delay_min_ms: 0,
+        delay_max_ms: 0,
+        watch_duration_secs: 30,
+        watch_step_secs: 15,
+        watch_max_steps: 2,
+        share_aid: 2,
+        coin_keep_count: 1,
+        live_medal_max: 0,
+        vip_privilege_max: 0,
+        unfollow_uids: String::new(),
+        danmaku_room_id: 0,
+        danmaku_text: String::new(),
+        charge_up_mid: 0,
+        charge_bp_num: 5,
+        tasks: TaskSwitches {
+            login_check: true,
+            watch: true,
+            share: true,
+            coin: true,
+            live_medal: true,
+            live_sign: true,
+            vip_sign: true,
+            manga_sign: true,
+            vip_privilege: true,
+            silver2coin: true,
+            unfollow: false,
+            live_danmaku: false,
+            charge: false,
+        },
+    }
+}
+
+struct Harness {
+    store: Arc<Store>,
+    runner: TaskRunner,
+    account_id: i64,
+    _dir: tempfile::TempDir,
+}
+
+async fn harness(mock: &MockServer) -> Harness {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = Arc::new(Store::open(dir.path().join("bili.db")).expect("store"));
+    let crypto = Arc::new(CryptoKey::from_bytes(&[5u8; 32]).expect("key"));
+    let jar = bili_routine_rs::bilibili::CookieJar::parse_cookie_header(&test_cookie());
+    let account =
+        account::insert_with_cookie(&store, &crypto, "娴嬭瘯璐﹀彿", &jar, None).expect("insert");
+    let runner = TaskRunner::new(store.clone(), mock.client(), crypto, EventBus::default(), 1);
+    Harness {
+        store,
+        runner,
+        account_id: account.id,
+        _dir: dir,
+    }
+}
+
+fn outcome_of(summary: &bili_routine_rs::tasks::RunSummary, task: &str) -> Option<StepOutcome> {
+    summary.outcome(task)
+}
+
+#[tokio::test]
+async fn full_run_sends_heartbeats_shares_and_coins() {
+    let mock = MockServer::start().await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(summary.status.as_str(), "success");
+    assert_eq!(
+        outcome_of(&summary, "login_check"),
+        Some(StepOutcome::Success)
+    );
+    assert_eq!(outcome_of(&summary, "watch"), Some(StepOutcome::Success));
+    assert_eq!(outcome_of(&summary, "share"), Some(StepOutcome::Success));
+    assert_eq!(outcome_of(&summary, "coin"), Some(StepOutcome::Success));
+
+    // 鍏堟煡鍚庡仛锛氱姸鎬佹煡璇㈠繀椤诲彂鐢熷湪鍔ㄤ綔涔嬪墠
+    let paths = mock.paths();
+    let pos = |p: &str| paths.iter().position(|x| x == p).expect("path missing");
+    assert!(pos("/x/web-interface/nav") < pos("/x/click-interface/web/heartbeat"));
+    assert!(pos("/x/member/web/exp/reward") < pos("/x/web-interface/share/add"));
+    assert!(pos("/x/web-interface/coin/today/exp") < pos("/x/web-interface/coin/add"));
+
+    assert_eq!(mock.count("/x/click-interface/web/heartbeat"), 2);
+    assert_eq!(mock.count("/x/web-interface/share/add"), 1);
+    assert_eq!(mock.count("/x/web-interface/coin/add"), 1);
+
+    // 璇锋眰閮藉甫浜?Cookie锛屼笖 CSRF 鍙傛暟鏉ヨ嚜 bili_jct
+    let coin_req = mock
+        .requests
+        .lock()
+        .expect("requests")
+        .iter()
+        .find(|r| r.path == "/x/web-interface/coin/add")
+        .cloned()
+        .expect("coin request");
+    let cookie = coin_req
+        .headers
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    assert!(cookie.contains("bili_jct=test-jct-placeholder"));
+    assert_eq!(coin_req.method, "POST");
+
+    // 库里留下了任务日志与账号状态
+    let recent = logs::recent(&h.store, 50).expect("logs");
+    assert!(recent
+        .iter()
+        .any(|l| l.task_type == "watch" && l.status == "success"));
+    assert!(recent
+        .iter()
+        .any(|l| l.task_type == "coin" && l.status == "success"));
+    let stored = account::get(&h.store, h.account_id)
+        .expect("get")
+        .expect("account");
+    assert!(stored.last_run_at.is_some());
+}
+
+#[tokio::test]
+async fn coins_are_skipped_when_daily_exp_full() {
+    let mock = MockServer::start_with(MockState {
+        coin_exp: 50,
+        reward_watch: true,
+        reward_share: true,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(
+            h.account_id,
+            &run_config(),
+            RunTrigger::Schedule,
+            &cancelled,
+        )
+        .await
+        .expect("run");
+
+    assert_eq!(outcome_of(&summary, "coin"), Some(StepOutcome::Skipped));
+    assert_eq!(outcome_of(&summary, "watch"), Some(StepOutcome::Skipped));
+    assert_eq!(outcome_of(&summary, "share"), Some(StepOutcome::Skipped));
+    // 宸插畬鎴愮殑浠诲姟涓嶅簲浜х敓浠讳綍鍔ㄤ綔璇锋眰
+    assert_eq!(mock.count("/x/web-interface/coin/add"), 0);
+    assert_eq!(mock.count("/x/click-interface/web/heartbeat"), 0);
+    assert_eq!(mock.count("/x/web-interface/share/add"), 0);
+    assert_eq!(mock.snapshot().coin_add_calls, 0);
+}
+
+#[tokio::test]
+async fn coin_amount_is_minimal_and_never_drains_balance() {
+    // 今日已得 30 经验（还差 2 枚），余额 2 枚且保留 1 枚，因此只能投 1 枚
+    let mock = MockServer::start_with(MockState {
+        coin_exp: 30,
+        money: 2.0,
+        reward_watch: true,
+        reward_share: true,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.coin_keep_count = 1;
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(outcome_of(&summary, "coin"), Some(StepOutcome::Success));
+    let coin_calls = mock.count("/x/web-interface/coin/add");
+    assert_eq!(coin_calls, 1);
+    let text = logs::recent(&h.store, 50)
+        .expect("logs")
+        .into_iter()
+        .map(|l| l.message)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("计划投"), "实际日志：{text}");
+    assert!(text.contains("共投 1 枚"), "实际日志：{text}");
+}
+
+#[tokio::test]
+async fn coin_limit_response_marks_task_done() {
+    let mock = MockServer::start_with(MockState {
+        coin_limit_reached: true,
+        reward_watch: true,
+        reward_share: true,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(outcome_of(&summary, "coin"), Some(StepOutcome::Skipped));
+    assert_eq!(summary.status.as_str(), "success");
+}
+
+#[tokio::test]
+async fn expired_login_marks_account_relogin() {
+    let mock = MockServer::start_with(MockState {
+        logged_in: false,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(summary.status.as_str(), "relogin");
+    assert_eq!(
+        outcome_of(&summary, "login_check"),
+        Some(StepOutcome::Failed)
+    );
+    // 登录失效后不应再发任何动作请求
+    assert_eq!(mock.count("/x/web-interface/coin/add"), 0);
+    assert_eq!(mock.count("/x/click-interface/web/heartbeat"), 0);
+}
+
+#[tokio::test]
+async fn cancelled_run_stops_early() {
+    let mock = MockServer::start().await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(true);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(summary.status.as_str(), "failed");
+    assert!(summary.results.is_empty());
+    assert_eq!(mock.count("/x/web-interface/nav"), 0);
+}
+
+#[tokio::test]
+async fn qr_login_flow_yields_cookie() {
+    let mock = MockServer::start().await;
+    let client = mock.client();
+    let session = client.generate_qr().await.expect("generate");
+    assert_eq!(session.qrcode_key, "testqrcodekeyplaceholdervalue0");
+
+    let outcome = client.poll_qr(&session.qrcode_key).await.expect("poll");
+    assert!(matches!(
+        outcome.state,
+        bili_routine_rs::bilibili::login::LoginState::Success
+    ));
+    let cookie = outcome.cookie.expect("cookie");
+    assert_eq!(cookie.dede_user_id, "10086");
+    // 瑙ｅ嚭鐨?Cookie 鑳界洿鎺ョ敤浜?nav
+    let nav = client.require_login(&cookie).await.expect("nav");
+    assert_eq!(nav.mid, 10086);
+}
+
+#[tokio::test]
+async fn logs_are_written_without_secrets() {
+    let mock = MockServer::start().await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let _ = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    let text = logs::recent(&h.store, 200)
+        .expect("logs")
+        .into_iter()
+        .map(|l| l.message)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!text.contains("test-sessdata-placeholder"));
+    assert!(!text.contains("test-jct-placeholder"));
+    // 至少有一条成功日志
+    let has_success = logs::recent(&h.store, 200)
+        .expect("logs")
+        .iter()
+        .any(|l| l.status == LogLevel::Success.as_str());
+    assert!(has_success);
+}
+
+#[tokio::test]
+async fn run_is_recorded_in_runs_table() {
+    let mock = MockServer::start().await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let _ = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let latest = logs::latest_run_for(&h.store, h.account_id)
+        .expect("latest")
+        .expect("run row");
+    assert_eq!(latest.trigger, "manual");
+    assert_eq!(latest.status, "success");
+    assert!(latest.finished_at.is_some());
+}
+
+#[tokio::test]
+async fn live_medal_lights_only_unlit_ones() {
+    // 3 个牌子：1 已点亮，2/3 未点亮 → 只应 wear 2 次，且是 2 和 3
+    let mock = MockServer::start_with(MockState {
+        medals: vec![(1, 1), (2, 0), (3, 0)],
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(
+        outcome_of(&summary, "live_medal"),
+        Some(StepOutcome::Success)
+    );
+    let wear = mock.snapshot().wear_calls;
+    assert_eq!(wear, vec![2, 3], "只应点亮未点亮的牌子，实际：{wear:?}");
+    assert_eq!(mock.count("/xlive/web-room/v1/fansMedal/wear"), 2);
+    // 勋章查询发生在 wear 之前（先查后做）
+    let paths = mock.paths();
+    let first_medals = paths
+        .iter()
+        .position(|p| p == "/xlive/app-ucenter/v1/user/GetMyMedals")
+        .expect("medals query");
+    let first_wear = paths
+        .iter()
+        .position(|p| p == "/xlive/web-room/v1/fansMedal/wear")
+        .expect("wear");
+    assert!(first_medals < first_wear);
+}
+
+#[tokio::test]
+async fn live_medal_all_lit_is_skipped() {
+    let mock = MockServer::start_with(MockState {
+        medals: vec![(1, 1), (2, 1)],
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(
+        outcome_of(&summary, "live_medal"),
+        Some(StepOutcome::Skipped)
+    );
+    assert_eq!(mock.count("/xlive/web-room/v1/fansMedal/wear"), 0);
+}
+
+#[tokio::test]
+async fn live_medal_respects_max_limit() {
+    let mock = MockServer::start_with(MockState {
+        medals: vec![(10, 0), (11, 0), (12, 0)],
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.live_medal_max = 2;
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(
+        outcome_of(&summary, "live_medal"),
+        Some(StepOutcome::Success)
+    );
+    assert_eq!(mock.snapshot().wear_calls, vec![10, 11]);
+}
+
+#[tokio::test]
+async fn live_sign_skips_when_already_signed() {
+    let mock = MockServer::start_with(MockState {
+        live_sign_status: 1,
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(
+        outcome_of(&summary, "live_sign"),
+        Some(StepOutcome::Skipped)
+    );
+    assert_eq!(mock.count("/xlive/web-ucenter/v1/sign/DoSign"), 0);
+}
+
+#[tokio::test]
+async fn live_sign_offline_is_not_a_failure() {
+    let mock = MockServer::start_with(MockState {
+        live_sign_status: 0,
+        live_sign_offline: true,
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    // 官方已下线 → 跳过而不是失败，整体仍是 success
+    assert_eq!(
+        outcome_of(&summary, "live_sign"),
+        Some(StepOutcome::Skipped)
+    );
+    assert_eq!(summary.status.as_str(), "success");
+    assert_eq!(mock.count("/xlive/web-ucenter/v1/sign/DoSign"), 1);
+}
+
+#[tokio::test]
+async fn live_tasks_can_be_disabled() {
+    let mock = MockServer::start_with(MockState {
+        medals: vec![(1, 0)],
+        live_sign_status: 0,
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.tasks.live_medal = false;
+    cfg.tasks.live_sign = false;
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(outcome_of(&summary, "live_medal"), None);
+    assert_eq!(outcome_of(&summary, "live_sign"), None);
+    assert_eq!(mock.count("/xlive/app-ucenter/v1/user/GetMyMedals"), 0);
+    assert_eq!(mock.count("/xlive/web-ucenter/v1/sign/WebGetSignInfo"), 0);
+}
+
+#[tokio::test]
+async fn vip_sign_success_then_already_signed() {
+    let mock = MockServer::start().await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+    assert_eq!(outcome_of(&summary, "vip_sign"), Some(StepOutcome::Success));
+    assert_eq!(mock.count("/pgc/activity/score/task/sign"), 1);
+
+    // 第二次运行时上游返回“已签到” → 记为跳过而不是失败
+    mock.set(|s| s.vip_already_signed = true);
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+    assert_eq!(outcome_of(&summary, "vip_sign"), Some(StepOutcome::Skipped));
+}
+
+#[tokio::test]
+async fn manga_sign_skips_when_already_signed() {
+    let mock = MockServer::start_with(MockState {
+        manga_status: 1,
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(
+        outcome_of(&summary, "manga_sign"),
+        Some(StepOutcome::Skipped)
+    );
+    assert_eq!(mock.count("/twirp/activity.v1.Activity/GetClockInInfo"), 1);
+    // 已签到不应再发签到请求
+    assert_eq!(mock.count("/twirp/activity.v1.Activity/ClockIn"), 0);
+}
+
+#[tokio::test]
+async fn manga_sign_does_clock_in_when_needed() {
+    let mock = MockServer::start_with(MockState {
+        manga_status: 0,
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(
+        outcome_of(&summary, "manga_sign"),
+        Some(StepOutcome::Success)
+    );
+    assert_eq!(mock.count("/twirp/activity.v1.Activity/ClockIn"), 1);
+    // 签到后 mock 状态变为已签到，重复运行应跳过
+    assert_eq!(mock.snapshot().manga_status, 1);
+}
+
+#[tokio::test]
+async fn vip_privilege_claims_only_unclaimed() {
+    let mock = MockServer::start_with(MockState {
+        vip_privileges: vec![(1, 0), (3, 0), (2, 1), (9, 0)],
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(
+        outcome_of(&summary, "vip_privilege"),
+        Some(StepOutcome::Success)
+    );
+    // 已兑换的 type=2 与每日经验 type=9 都不领
+    assert_eq!(mock.snapshot().privilege_claims, vec![1, 3]);
+    assert_eq!(mock.count("/x/vip/privilege/receive"), 2);
+}
+
+#[tokio::test]
+async fn vip_privilege_skipped_for_non_vip() {
+    let mock = MockServer::start_with(MockState {
+        vip_is_vip: false,
+        vip_privileges: vec![(1, 0)],
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(
+        outcome_of(&summary, "vip_privilege"),
+        Some(StepOutcome::Skipped)
+    );
+    assert_eq!(mock.count("/x/vip/privilege/receive"), 0);
+}
+
+#[tokio::test]
+async fn vip_privilege_all_claimed_is_skipped() {
+    let mock = MockServer::start_with(MockState {
+        vip_privileges: vec![(1, 1), (2, 1), (3, 1)],
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(
+        outcome_of(&summary, "vip_privilege"),
+        Some(StepOutcome::Skipped)
+    );
+    assert_eq!(mock.count("/x/vip/privilege/receive"), 0);
+}
+
+#[tokio::test]
+async fn silver2coin_skipped_without_enough_silver() {
+    let mock = MockServer::start_with(MockState {
+        silver: 699,
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.tasks.silver2coin = true;
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(
+        outcome_of(&summary, "silver2coin"),
+        Some(StepOutcome::Skipped)
+    );
+    // 余额不足时绝不能调用兑换接口
+    assert_eq!(mock.snapshot().silver_convert_calls, 0);
+    assert_eq!(mock.count("/xlive/revenue/v1/wallet"), 1);
+}
+
+#[tokio::test]
+async fn silver2coin_converts_when_balance_enough() {
+    let mock = MockServer::start_with(MockState {
+        silver: 1400,
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.tasks.silver2coin = true;
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(
+        outcome_of(&summary, "silver2coin"),
+        Some(StepOutcome::Success)
+    );
+    assert_eq!(mock.snapshot().silver_convert_calls, 1);
+    assert_eq!(mock.snapshot().silver, 700);
+}
+
+#[tokio::test]
+async fn unfollow_only_runs_on_manual_and_only_listed_uids() {
+    let mock = MockServer::start_with(MockState {
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.tasks.unfollow = true;
+    cfg.unfollow_uids = "22, 11".to_string();
+
+    // 1) 定时运行：跳过，不发任何取关请求
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Schedule, &cancelled)
+        .await
+        .expect("run");
+    assert_eq!(outcome_of(&summary, "unfollow"), Some(StepOutcome::Skipped));
+    assert!(mock.snapshot().unfollowed.is_empty());
+
+    // 2) 手动运行：按排序后的列表取关
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+    assert_eq!(outcome_of(&summary, "unfollow"), Some(StepOutcome::Success));
+    assert_eq!(mock.snapshot().unfollowed, vec![11, 22]);
+}
+
+#[tokio::test]
+async fn unfollow_skips_when_uids_empty() {
+    let mock = MockServer::start_with(MockState {
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.tasks.unfollow = true;
+    // 只开开关不给名单 → 绝不能“取关全部”
+    cfg.unfollow_uids = String::new();
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+    assert_eq!(outcome_of(&summary, "unfollow"), Some(StepOutcome::Skipped));
+    assert_eq!(mock.count("/x/relation/modify"), 0);
+}
+
+#[tokio::test]
+async fn danmaku_sent_when_room_configured() {
+    let mock = MockServer::start_with(MockState {
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.tasks.live_danmaku = true;
+    cfg.danmaku_room_id = 777;
+    cfg.danmaku_text = "test-danmaku".to_string();
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(
+        outcome_of(&summary, "live_danmaku"),
+        Some(StepOutcome::Success)
+    );
+    assert_eq!(
+        mock.snapshot().danmaku_sent,
+        vec![(777u64, "test-danmaku".to_string())]
+    );
+}
+
+#[tokio::test]
+async fn danmaku_skipped_without_room() {
+    let mock = MockServer::start_with(MockState {
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.tasks.live_danmaku = true;
+    cfg.danmaku_room_id = 0;
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(
+        outcome_of(&summary, "live_danmaku"),
+        Some(StepOutcome::Skipped)
+    );
+    assert_eq!(mock.count("/msg/send"), 0);
+}
+
+#[tokio::test]
+async fn charge_skipped_without_coupon() {
+    // 是大会员，但权益列表里根本没有 B 币券（type=1）→ 必须跳过
+    let mock = MockServer::start_with(MockState {
+        vip_privileges: vec![(2, 1), (3, 1)],
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.tasks.charge = true;
+    cfg.tasks.vip_privilege = false;
+    cfg.charge_up_mid = 90001;
+    cfg.charge_bp_num = 5;
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(outcome_of(&summary, "charge"), Some(StepOutcome::Skipped));
+    assert!(mock.snapshot().charge_calls.is_empty());
+}
+
+#[tokio::test]
+async fn charge_runs_when_coupon_ready() {
+    let mock = MockServer::start_with(MockState {
+        vip_privileges: vec![(1, 1), (2, 1)],
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.tasks.charge = true;
+    cfg.charge_up_mid = 90001;
+    cfg.charge_bp_num = 5;
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(outcome_of(&summary, "charge"), Some(StepOutcome::Success));
+    assert_eq!(mock.snapshot().charge_calls, vec![(90001u64, 5u32)]);
+}
+
+#[tokio::test]
+async fn charge_insufficient_is_skipped_not_failed() {
+    let mock = MockServer::start_with(MockState {
+        vip_privileges: vec![(1, 1)],
+        charge_status: -4,
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.tasks.charge = true;
+    cfg.charge_up_mid = 90001;
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    // status=-4（B币不足）属于“没做成”，记 skipped 而不是 failed
+    assert_eq!(outcome_of(&summary, "charge"), Some(StepOutcome::Skipped));
+}

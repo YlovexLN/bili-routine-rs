@@ -1,0 +1,435 @@
+//! 调度器：按 Cron 触发所有启用账号，支持运行中抑制重复触发、手动运行不排队。
+
+use std::collections::HashSet;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+
+use serde::Serialize;
+use tokio::sync::Mutex as AsyncMutex;
+use tokio_cron_scheduler::{Job, JobScheduler};
+
+use crate::config::{Settings, MAX_RETRIES_LIMIT};
+use crate::error::{AppError, AppResult};
+use crate::scheduler::{to_six_field, EventBus, EventKind};
+use crate::store::{self, AccountStatus, RunTrigger};
+use crate::tasks::{RunConfig, RunSummary, TaskRunner};
+
+/// 运行中的账号集合：防止手动与定时任务同时跑同一个账号。
+#[derive(Default)]
+pub struct RunningSet {
+    inner: Mutex<HashSet<i64>>,
+}
+
+impl RunningSet {
+    pub fn try_begin(&self, id: i64) -> bool {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.insert(id)
+    }
+
+    pub fn end(&self, id: i64) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.remove(&id);
+    }
+
+    pub fn contains(&self, id: i64) -> bool {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.contains(&id)
+    }
+
+    pub fn snapshot(&self) -> Vec<i64> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ids: Vec<i64> = guard.iter().copied().collect();
+        ids.sort_unstable();
+        ids
+    }
+}
+
+/// 一次手动/定时运行的句柄。
+#[derive(Debug, Clone, Serialize)]
+pub struct RunHandle {
+    pub account_id: i64,
+    pub accepted: bool,
+    pub message: String,
+}
+
+/// 调度器状态快照，供 `/api/tasks/status` 与页面展示。
+#[derive(Debug, Clone, Serialize)]
+pub struct SchedulerStatus {
+    pub enabled: bool,
+    pub cron: String,
+    pub timezone: String,
+    pub next_run: Option<String>,
+    pub running_accounts: Vec<i64>,
+}
+
+#[derive(Clone)]
+pub struct Scheduler {
+    runner: TaskRunner,
+    store: Arc<store::Store>,
+    bus: EventBus,
+    running: Arc<RunningSet>,
+    state: Arc<AsyncMutex<Option<JobScheduler>>>,
+    job_id: Arc<AsyncMutex<Option<uuid::Uuid>>>,
+    cron: Arc<AsyncMutex<String>>,
+    tz: chrono_tz::Tz,
+    concurrency: usize,
+    notifier: Option<crate::notify::Notifier>,
+}
+
+impl Scheduler {
+    pub fn new(
+        runner: TaskRunner,
+        store: Arc<store::Store>,
+        bus: EventBus,
+        tz: chrono_tz::Tz,
+        concurrency: usize,
+        notifier: Option<crate::notify::Notifier>,
+    ) -> Self {
+        Self {
+            runner,
+            store,
+            bus,
+            running: Arc::new(RunningSet::default()),
+            state: Arc::new(AsyncMutex::new(None)),
+            job_id: Arc::new(AsyncMutex::new(None)),
+            cron: Arc::new(AsyncMutex::new(String::new())),
+            tz,
+            concurrency: concurrency.max(1),
+            notifier,
+        }
+    }
+
+    /// 推送一次运行汇总（未配置任何渠道时是空操作）。
+    async fn notify_summary(&self, trigger: RunTrigger, summaries: &[RunSummary]) {
+        let Some(notifier) = &self.notifier else {
+            return;
+        };
+        if summaries.is_empty() {
+            return;
+        }
+        let mut body = String::new();
+        for summary in summaries {
+            body.push_str(&format!(
+                "· {}：{}（{}）\n",
+                summary.account_name,
+                status_label(summary.status),
+                summary.message
+            ));
+        }
+        let title = format!(
+            "哔哩日常 · {} · {} 个账号",
+            match trigger {
+                RunTrigger::Manual => "手动运行",
+                RunTrigger::Schedule => "定时运行",
+            },
+            summaries.len()
+        );
+        let notice = crate::notify::Notice::new(title, body.trim_end().to_string());
+        for result in notifier.send(&notice).await {
+            if result.ok {
+                tracing::info!(channel = result.channel, "推送成功");
+            } else {
+                tracing::warn!(channel = result.channel, detail = %result.detail, "推送未成功");
+            }
+        }
+    }
+
+    pub fn running(&self) -> &Arc<RunningSet> {
+        &self.running
+    }
+
+    pub async fn status(&self) -> SchedulerStatus {
+        let cron = self.cron.lock().await.clone();
+        let job_id = *self.job_id.lock().await;
+        let mut guard = self.state.lock().await;
+        let enabled = guard.is_some();
+        let next_run = match (guard.as_mut(), job_id) {
+            (Some(sched), Some(id)) => sched
+                .next_tick_for_job(id)
+                .await
+                .ok()
+                .flatten()
+                .map(|t| t.to_rfc3339()),
+            _ => None,
+        };
+        SchedulerStatus {
+            enabled,
+            cron,
+            timezone: self.tz.name().to_string(),
+            next_run,
+            running_accounts: self.running.snapshot(),
+        }
+    }
+
+    /// 启动或重载调度。`enabled=false` 时只停掉定时任务。
+    pub async fn reload(&self, enabled: bool, cron: &str) -> AppResult<()> {
+        {
+            let mut guard = self.state.lock().await;
+            if let Some(mut sched) = guard.take() {
+                sched.shutdown().await.ok();
+            }
+            *self.cron.lock().await = cron.to_string();
+        }
+
+        if !enabled {
+            self.bus
+                .publish(EventKind::SchedulerChanged, "定时调度已停用".to_string());
+            return Ok(());
+        }
+
+        let six = to_six_field(cron)?;
+        let sched = JobScheduler::new()
+            .await
+            .map_err(|e| AppError::Config(format!("初始化调度器失败：{e}")))?;
+        let this = self.clone();
+        let job = Job::new_async_tz(&six, self.tz, move |_uuid, _lock| {
+            let this = this.clone();
+            Box::pin(async move {
+                this.run_all(RunTrigger::Schedule).await;
+            })
+        })
+        .map_err(|e| AppError::BadRequest(format!("Cron 表达式无效：{e}")))?;
+        let job_id = sched
+            .add(job)
+            .await
+            .map_err(|e| AppError::Config(format!("注册定时任务失败：{e}")))?;
+        sched
+            .start()
+            .await
+            .map_err(|e| AppError::Config(format!("启动调度器失败：{e}")))?;
+
+        *self.job_id.lock().await = Some(job_id);
+        *self.state.lock().await = Some(sched);
+        self.bus.publish(
+            EventKind::SchedulerChanged,
+            format!("定时调度已启用（{cron}，时区 {}）", self.tz.name()),
+        );
+        Ok(())
+    }
+
+    pub async fn shutdown(&self) {
+        let mut guard = self.state.lock().await;
+        if let Some(mut sched) = guard.take() {
+            sched.shutdown().await.ok();
+        }
+    }
+
+    /// 每次运行都重新读配置，保证 WebUI 上改完立刻生效。
+    /// 返回值带 `max_retries`：重试策略同样随配置热生效。
+    fn run_config(&self) -> AppResult<(RunConfig, u32)> {
+        let settings = Settings::load()?;
+        let max_retries = settings.schedule.max_retries.min(MAX_RETRIES_LIMIT);
+        Ok((run_config_from(&settings), max_retries))
+    }
+
+    /// 串行跑所有启用账号（受全局并发信号量限制）。失败不 panic。
+    pub async fn run_all(&self, trigger: RunTrigger) {
+        let accounts = match store::account::enabled(&self.store) {
+            Ok(list) => list,
+            Err(err) => {
+                tracing::warn!(error = %err, "读取账号列表失败");
+                self.bus
+                    .publish(EventKind::Error, format!("读取账号列表失败：{err}"));
+                return;
+            }
+        };
+        if accounts.is_empty() {
+            self.bus
+                .publish(EventKind::TaskLog, "没有启用的账号".to_string());
+            return;
+        }
+        let (cfg, max_retries) = match self.run_config() {
+            Ok(pair) => pair,
+            Err(err) => {
+                self.bus
+                    .publish(EventKind::Error, format!("读取设置失败：{err}"));
+                return;
+            }
+        };
+        self.bus.publish(
+            EventKind::TaskLog,
+            format!("开始 {} 个账号的每日任务", accounts.len()),
+        );
+
+        let mut joins = Vec::new();
+        let limiter = Arc::new(tokio::sync::Semaphore::new(self.concurrency));
+        for account in accounts {
+            if !self.running.try_begin(account.id) {
+                continue;
+            }
+            let this = self.clone();
+            let cfg = cfg.clone();
+            let permit = match limiter.clone().acquire_owned().await {
+                Ok(permit) => permit,
+                Err(_) => {
+                    this.running.end(account.id);
+                    break;
+                }
+            };
+            joins.push(tokio::spawn(async move {
+                let _permit = permit;
+                let result = this.run_one(account.id, cfg, trigger, max_retries).await;
+                this.running.end(account.id);
+                result
+            }));
+        }
+        let mut summaries = Vec::new();
+        for join in joins {
+            match join.await {
+                Ok(Ok(summary)) => summaries.push(summary),
+                Ok(Err(err)) => tracing::warn!(error = %err, "任务执行失败"),
+                Err(err) => tracing::warn!(error = %err, "任务线程异常"),
+            }
+        }
+        self.notify_summary(trigger, &summaries).await;
+    }
+
+    /// 触发单个账号。已在运行则拒绝（返回 accepted=false），避免重复投币等浪费。
+    pub async fn run_now(&self, account_id: i64, trigger: RunTrigger) -> AppResult<RunHandle> {
+        let account = store::account::get(&self.store, account_id)?
+            .ok_or_else(|| AppError::NotFound("账号不存在".into()))?;
+        if !account.enabled {
+            return Ok(RunHandle {
+                account_id,
+                accepted: false,
+                message: "账号已禁用，未运行".to_string(),
+            });
+        }
+        if !self.running.try_begin(account_id) {
+            return Ok(RunHandle {
+                account_id,
+                accepted: false,
+                message: "该账号正在运行中".to_string(),
+            });
+        }
+        let (cfg, max_retries) = match self.run_config() {
+            Ok(pair) => pair,
+            Err(err) => {
+                self.running.end(account_id);
+                return Err(err);
+            }
+        };
+        let this = self.clone();
+        tokio::spawn(async move {
+            let result = this.run_one(account_id, cfg, trigger, max_retries).await;
+            this.running.end(account_id);
+            match result {
+                Ok(summary) => this.notify_summary(trigger, &[summary]).await,
+                Err(err) => tracing::warn!(error = %err, account_id, "手动运行失败"),
+            }
+        });
+        Ok(RunHandle {
+            account_id,
+            accepted: true,
+            message: "已开始运行".to_string(),
+        })
+    }
+
+    async fn run_one(
+        &self,
+        account_id: i64,
+        cfg: RunConfig,
+        trigger: RunTrigger,
+        max_retries: u32,
+    ) -> AppResult<RunSummary> {
+        let mut summary = self.run_attempt(account_id, &cfg, trigger).await?;
+        let mut attempt = 0;
+        // 只有「整体失败」才重试：partial 说明已经做成了事，再跑一遍意义不大且可能重复请求；
+        // relogin 说明 Cookie 已失效，重试也只会再失败一次。
+        while summary.status == AccountStatus::Failed && attempt < max_retries {
+            attempt += 1;
+            let current = store::account::get(&self.store, account_id)?
+                .ok_or_else(|| AppError::NotFound("账号不存在".into()))?;
+            let message = format!(
+                "{} 第 {}/{} 次重试（上次：{}）",
+                current.name, attempt, max_retries, summary.message
+            );
+            store::logs::insert(
+                &self.store,
+                Some(account_id),
+                "run",
+                store::LogLevel::Info,
+                &message,
+            )?;
+            self.bus.publish(EventKind::TaskLog, message);
+            summary = self.run_attempt(account_id, &cfg, trigger).await?;
+        }
+        Ok(summary)
+    }
+
+    async fn run_attempt(
+        &self,
+        account_id: i64,
+        cfg: &RunConfig,
+        trigger: RunTrigger,
+    ) -> AppResult<RunSummary> {
+        let _permit = self.runner.acquire().await?;
+        let cancelled = AtomicBool::new(false);
+        let summary = self
+            .runner
+            .run_account(account_id, cfg, trigger, &cancelled)
+            .await?;
+        if summary.status == AccountStatus::Relogin {
+            self.bus.publish(
+                EventKind::Error,
+                format!("{} 的登录已失效，请重新扫码", summary.account_name),
+            );
+        }
+        Ok(summary)
+    }
+
+    /// 用于进程启动时读取当前设置并启动调度。
+    /// 启动时按当前配置起调度。
+    pub async fn bootstrap(&self, settings: &Settings) -> AppResult<()> {
+        self.reload(settings.schedule.enabled, &settings.schedule.cron)
+            .await
+    }
+}
+
+/// 账号状态的中文标签，用于推送正文。
+fn status_label(status: AccountStatus) -> &'static str {
+    match status {
+        AccountStatus::Success => "全部完成",
+        AccountStatus::Partial => "部分完成",
+        AccountStatus::Failed => "失败",
+        AccountStatus::Relogin => "需要重新登录",
+    }
+}
+
+/// 把 `config.toml` 里的任务分组展开成执行器需要的扁平参数。
+pub fn run_config_from(settings: &Settings) -> RunConfig {
+    let t = &settings.tasks;
+    RunConfig {
+        delay_min_ms: settings.network.delay_min_secs * 1_000,
+        delay_max_ms: settings.network.delay_max_secs * 1_000,
+        watch_duration_secs: t.daily.watch_duration_secs,
+        watch_step_secs: t.daily.watch_step_secs,
+        watch_max_steps: t.daily.watch_max_steps,
+        share_aid: t.daily.share_aid,
+        coin_keep_count: t.daily.coin_keep_count,
+        live_medal_max: t.live_medal.max_light,
+        vip_privilege_max: t.vip_privilege.max_claim,
+        unfollow_uids: t.unfollow.uids.clone(),
+        danmaku_room_id: t.live_danmaku.room_id,
+        danmaku_text: t.live_danmaku.text.clone(),
+        charge_up_mid: t.charge.up_mid,
+        charge_bp_num: t.charge.bp_num,
+        tasks: t.switches(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn running_set_prevents_duplicates() {
+        let set = RunningSet::default();
+        assert!(set.try_begin(1));
+        assert!(!set.try_begin(1));
+        assert!(set.contains(1));
+        set.end(1);
+        assert!(!set.contains(1));
+        assert_eq!(set.snapshot(), Vec::<i64>::new());
+    }
+}

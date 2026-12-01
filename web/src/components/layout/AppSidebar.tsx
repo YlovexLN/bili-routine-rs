@@ -1,0 +1,325 @@
+/**
+ * 应用侧边栏：品牌标识 + 分组导航 + 底部版本与运行状态。
+ *
+ * 三种形态：
+ * * 桌面展开（≥ lg）：固定宽 240px，常驻。
+ * * 桌面折叠：宽 64px，只留图标 + Tooltip，状态存 `bilitask-sidebar-collapsed`。
+ * * 移动端（< lg）：从左侧滑出的抽屉 + 遮罩，Esc / 点遮罩 / 点导航关闭。
+ *
+ * 选中态是「二级背景 + 左侧 2px 品牌粉竖条 + 图标变粉」，不是整块粉底。
+ */
+
+import * as React from 'react';
+import { ChevronLeft, ChevronRight, Github } from 'lucide-react';
+
+import { findActiveNav, NAV_SECTIONS } from '@/components/layout/navigation';
+import { usePathname, useNavigate } from '@/components/layout/router';
+import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import type { NavItem } from '@/components/layout/navigation';
+import { cn } from '@/lib/utils';
+
+/** 运行状态摘要，由 `AppShell` 从 `/api/tasks/status` 算好后传进来。 */
+export interface RuntimeSummary {
+  /** 正在运行的账号数。 */
+  running: number;
+  /** 调度器是否启用。 */
+  schedulerEnabled: boolean;
+  /** 版本号，拿不到时为 `null`。 */
+  version: string | null;
+}
+
+interface NavButtonProps {
+  item: NavItem;
+  active: boolean;
+  collapsed: boolean;
+  onNavigate?: () => void;
+}
+
+function NavButton({ item, active, collapsed, onNavigate }: NavButtonProps) {
+  const nav = useNavigate();
+  const Icon = item.icon;
+
+  const button = (
+    <button
+      type="button"
+      onClick={() => {
+        nav(item.to);
+        onNavigate?.();
+      }}
+      aria-current={active ? 'page' : undefined}
+      aria-label={collapsed ? item.label : undefined}
+      className={cn(
+        'group relative flex h-9 w-full items-center gap-2.5 rounded-md text-[13px] font-medium',
+        'transition-colors duration-150 outline-none',
+        'focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar',
+        collapsed ? 'justify-center px-0' : 'px-2.5',
+        active
+          ? 'bg-secondary text-foreground'
+          : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
+      )}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          'absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-r-full bg-brand transition-opacity duration-150',
+          active ? 'opacity-100' : 'opacity-0',
+        )}
+      />
+      <Icon
+        aria-hidden
+        className={cn(
+          'size-4 shrink-0 transition-colors duration-150',
+          active ? 'text-brand' : 'text-subtle-foreground group-hover:text-muted-foreground',
+        )}
+      />
+      {collapsed ? null : <span className="truncate">{item.label}</span>}
+    </button>
+  );
+
+  if (!collapsed) return button;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      <TooltipContent side="right">{item.label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function Brand({ collapsed }: { collapsed: boolean }) {
+  return (
+    <div
+      className={cn(
+        'flex h-14 shrink-0 items-center gap-2.5 border-b border-border',
+        collapsed ? 'justify-center px-0' : 'px-4',
+      )}
+    >
+      <span
+        aria-hidden
+        className="grid size-7 shrink-0 place-items-center rounded-md bg-brand text-[13px] font-bold text-white"
+      >
+        B
+      </span>
+      {collapsed ? null : (
+        <span className="min-w-0">
+          <span className="block truncate text-[13.5px] font-semibold leading-tight tracking-tight text-foreground">
+            bili-routine-rs
+          </span>
+          <span className="block truncate text-[11px] leading-tight text-subtle-foreground">
+            bili-routine-rs
+          </span>
+        </span>
+      )}
+    </div>
+  );
+}
+
+function NavList({
+  collapsed,
+  onNavigate,
+}: {
+  collapsed: boolean;
+  onNavigate?: () => void;
+}) {
+  const pathname = usePathname();
+  const active = findActiveNav(pathname);
+
+  return (
+    <nav aria-label="主导航" className="flex flex-1 flex-col gap-5 overflow-y-auto px-2 py-3">
+      {NAV_SECTIONS.map((section, index) => (
+        <div key={section.title ?? `section-${index}`} className="flex flex-col gap-0.5">
+          {section.title && !collapsed ? (
+            <p className="mb-1 px-2.5 text-[11px] font-medium uppercase tracking-wider text-subtle-foreground">
+              {section.title}
+            </p>
+          ) : null}
+          {section.items.map((item) => (
+            <NavButton
+              key={item.to}
+              item={item}
+              active={item === active}
+              collapsed={collapsed}
+              onNavigate={onNavigate}
+            />
+          ))}
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+function RuntimeFooter({
+  collapsed,
+  runtime,
+}: {
+  collapsed: boolean;
+  runtime: RuntimeSummary;
+}) {
+  const { running, schedulerEnabled, version } = runtime;
+  const dotClass = running > 0 ? 'bg-info' : schedulerEnabled ? 'bg-success' : 'bg-subtle-foreground';
+  const statusText =
+    running > 0 ? `${running} 个账号运行中` : schedulerEnabled ? '调度已启用' : '调度已暂停';
+
+  if (collapsed) {
+    return (
+      <div className="flex flex-col items-center gap-2 border-t border-border py-3">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="grid size-6 place-items-center" aria-label={statusText}>
+              <span
+                aria-hidden
+                className={cn('size-2 rounded-full', dotClass, running > 0 && 'animate-pulse')}
+              />
+            </span>
+          </TooltipTrigger>
+          <TooltipContent side="right">{statusText}</TooltipContent>
+        </Tooltip>
+        {version ? (
+          <span className="font-mono text-[10px] text-subtle-foreground">{version}</span>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-2 border-t border-border px-4 py-3">
+      <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
+        <span
+          aria-hidden
+          className={cn('size-1.5 shrink-0 rounded-full', dotClass, running > 0 && 'animate-pulse')}
+        />
+        <span className="truncate">{statusText}</span>
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-mono text-[11px] text-subtle-foreground">
+          {version ? `v${version.replace(/^v/, '')}` : '—'}
+        </span>
+        <span className="text-[11px] text-subtle-foreground">AGPL-3.0</span>
+      </div>
+    </div>
+  );
+}
+
+export interface SidebarProps {
+  /** 桌面端是否折叠。 */
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  /** 移动端抽屉是否打开。 */
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+  runtime: RuntimeSummary;
+}
+
+export function Sidebar({
+  collapsed,
+  onToggleCollapse,
+  mobileOpen,
+  onCloseMobile,
+  runtime,
+}: SidebarProps) {
+  const desktopToggleRef = React.useRef<HTMLButtonElement>(null);
+  const mobileCloseRef = React.useRef<HTMLButtonElement>(null);
+
+  // 抽屉打开时把焦点移进去，关闭时还给触发按钮；否则 Tab 会跑到遮罩后面的内容上
+  React.useEffect(() => {
+    if (mobileOpen) {
+      mobileCloseRef.current?.focus();
+      return;
+    }
+    if (document.activeElement === document.body) return;
+    desktopToggleRef.current?.blur();
+  }, [mobileOpen]);
+
+  return (
+    <>
+      {/* 桌面：固定侧栏 */}
+      <aside
+        className={cn(
+          'fixed inset-y-0 left-0 z-40 hidden flex-col border-r border-border bg-sidebar lg:flex',
+          'transition-[width] duration-200',
+          collapsed ? 'w-16' : 'w-60',
+        )}
+      >
+        <Brand collapsed={collapsed} />
+        <NavList collapsed={collapsed} />
+
+        <div className={cn('px-2', collapsed ? 'hidden' : 'block')}>
+          <a
+            href="https://github.com/"
+            target="_blank"
+            rel="noreferrer noopener"
+            className="flex h-8 items-center gap-2 rounded-md px-2.5 text-[12px] text-muted-foreground transition-colors duration-150 hover:bg-secondary/60 hover:text-foreground"
+          >
+            <Github aria-hidden className="size-3.5 shrink-0" />
+            <span className="truncate">源码与文档</span>
+          </a>
+        </div>
+
+        <RuntimeFooter collapsed={collapsed} runtime={runtime} />
+
+        <div className="border-t border-border p-2">
+          <Button
+            ref={desktopToggleRef}
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={onToggleCollapse}
+            aria-label={collapsed ? '展开侧边栏' : '折叠侧边栏'}
+            className={cn(
+              'w-full text-subtle-foreground hover:text-foreground',
+              collapsed ? 'justify-center' : 'justify-end',
+            )}
+          >
+            {collapsed ? (
+              <ChevronRight className="size-4" />
+            ) : (
+              <ChevronLeft className="size-4" />
+            )}
+          </Button>
+        </div>
+      </aside>
+
+      {/* 移动端：抽屉 + 遮罩 */}
+      <div
+        className={cn('fixed inset-0 z-50 lg:hidden', mobileOpen ? '' : 'pointer-events-none')}
+        aria-hidden={!mobileOpen}
+      >
+        <div
+          onClick={onCloseMobile}
+          className={cn(
+            'absolute inset-0 bg-black/50 transition-opacity duration-200',
+            mobileOpen ? 'opacity-100' : 'opacity-0',
+          )}
+        />
+        <aside
+          role="dialog"
+          aria-modal="true"
+          aria-label="导航菜单"
+          className={cn(
+            'absolute inset-y-0 left-0 flex w-60 flex-col border-r border-border bg-sidebar shadow-xl',
+            'transition-transform duration-200',
+            mobileOpen ? 'translate-x-0' : '-translate-x-full',
+          )}
+        >
+          <div className="relative">
+            <Brand collapsed={false} />
+            <Button
+              ref={mobileCloseRef}
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={onCloseMobile}
+              aria-label="关闭菜单"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-subtle-foreground"
+            >
+              <ChevronLeft className="size-4" />
+            </Button>
+          </div>
+          <NavList collapsed={false} onNavigate={onCloseMobile} />
+          <RuntimeFooter collapsed={false} runtime={runtime} />
+        </aside>
+      </div>
+    </>
+  );
+}

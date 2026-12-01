@@ -1,0 +1,44 @@
+[package]
+name = "bili-routine-rs-tests"
+description = "Integration tests for bili-routine-rs (mock Bilibili HTTP server, no real API calls)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[[test]]
+name = "daily_tasks"
+path = "suite/daily_tasks.rs"
+
+[[test]]
+name = "web_api"
+path = "suite/web_api.rs"
+
+[[test]]
+name = "notify"
+path = "suite/notify.rs"
+
+[[test]]
+name = "web_features"
+path = "suite/web_features.rs"
+
+[dependencies]
+bili-routine-rs = { path = "../src" }
+anyhow.workspace = true
+axum.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+http-body-util = "0.1"
+rusqlite.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+tokio.workspace = true
+tower = { workspace = true, features = ["util"] }
+
+
