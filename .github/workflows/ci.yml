@@ -117,7 +117,7 @@ jobs:
 
           data = tomllib.load(open("config.example.toml", "rb"))
           expected = [
-              "daily", "live_medal", "live_sign", "live_danmaku", "vip_sign",
+              "daily", "live_medal", "vip_sign",
               "vip_privilege", "manga", "silver2coin", "unfollow", "charge",
           ]
           tasks = data.get("tasks", {})

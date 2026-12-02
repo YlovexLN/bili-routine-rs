@@ -52,12 +52,11 @@
 | 大会员漫画权益：漫读券 | **开** | ✅ | `[tasks.vip_privilege]` | 走权益接口 `type=3`（漫画福利券） |
 | 银瓜子换硬币：每天一次 | **开** | ✅ | `[tasks.silver2coin]` | 先查钱包，< 700 跳过；端点未收录于公开文档，见下 |
 | 直播粉丝牌：点亮 | **开** | ✅ | `[tasks.live_medal]` | 只点亮未点亮的，受 `max_light` 限制 |
-| 直播：每日签到 | **开** | ✅ | `[tasks.live_sign]` | 已签到 / 活动下线都记为跳过 |
+| 直播粉丝牌：发弹幕 | **关** | ✅ | `[tasks.live_medal]` `danmaku` | 直播间取自账号已有粉丝牌，`POST /msg/send`；被禁言/拉黑/隐藏/未开播的牌子跳过 |
 | 运行结果推送（7 渠道） | 按配置 | ✅ | `[notify]` | 见「推送」一节 |
 | 批量取关 | **关** | ✅ | `[tasks.unfollow]` | 仅手动运行、仅处理 `uids` 列出的 mid |
 | B 币券充电 | **关** | ✅ | `[tasks.charge]` | 先查权益列表，没有可用 B 币券就跳过整项任务 |
-| 粉丝牌：发弹幕 | **关** | ✅ | `[tasks.live_danmaku]` | `POST /msg/send`，需配置直播间号，默认关 |
-| 粉丝牌：点赞 | **关** | ⛔ | — | 点赞接口未收录于文档，未实现 |
+| 直播粉丝牌：点赞 | **关** | ⚠️ | `[tasks.live_medal]` `like` | 路径 `likeReportV3` 已实测存在，但**无官方文档**（bilibili-API-collect 已关停），失败一律按跳过处理 |
 | 粉丝牌：挂时长 | **关** | ⛔ | — | 需要长连接心跳刷观看时长，属刷量，未实现 |
 | 天选时刻抽奖 | **关** | ⛔ | — | 抽奖接口未收录于文档，未实现 |
 
@@ -240,14 +239,12 @@ WebUI 提供了图形化入口：
 | `/tasks/<id>` | 单个任务的设置页：开关 + 该任务专属参数（如观看时长、投币保留数、直播间号） |
 | `/settings` | 全局设置：监听地址、Cron、并发数、请求延迟、时区、当前配置文件路径、推送渠道名 |
 
-10 个任务 id（= `config.toml` 里的段名 = 页面 URL 的最后一段）：
+8 个任务 id（= `config.toml` 里的段名 = 页面 URL 的最后一段）：
 
 | id | 名称 | 页面 | 默认 |
 | --- | --- | --- | --- |
 | `daily` | 每日任务 | `/tasks/daily` | 开 |
-| `live_medal` | 直播粉丝牌 | `/tasks/live_medal` | 开 |
-| `live_sign` | 直播签到 | `/tasks/live_sign` | 开 |
-| `live_danmaku` | 直播间弹幕 | `/tasks/live_danmaku` | **关** |
+| `live_medal` | 直播粉丝牌（点亮 / 弹幕 / 点赞） | `/tasks/live_medal` | 开（弹幕与点赞默认关） |
 | `vip_sign` | 大会员大积分签到 | `/tasks/vip_sign` | 开 |
 | `vip_privilege` | 大会员权益领取 | `/tasks/vip_privilege` | 开 |
 | `manga` | 漫画签到 | `/tasks/manga` | 开 |
@@ -326,12 +323,12 @@ WebUI 提供了图形化入口：
 | `tasks.daily.watch_max_steps` | int | `20` | 最多上报次数 |
 | `tasks.daily.share_aid` | int | `1705676063` | 分享/观看使用的视频 av 号 |
 | `tasks.daily.coin_keep_count` | int | `1` | 投币后至少保留的硬币数（0 = 不保留） |
-| `tasks.live_medal.enabled` | bool | `true` | 点亮未点亮的粉丝牌 |
+| `tasks.live_medal.enabled` | bool | `true` | 点亮未点亮的粉丝牌（弹幕/点赞也受此开关控制） |
 | `tasks.live_medal.max_light` | int | `0` | 单次最多点亮几个，0 = 全部 |
-| `tasks.live_sign.enabled` | bool | `true` | 直播签到 |
-| `tasks.live_danmaku.enabled` | bool | `false` | 直播间发弹幕 |
-| `tasks.live_danmaku.room_id` | int | `0` | 直播间号，0 表示不执行 |
-| `tasks.live_danmaku.text` | string | `"签到"` | 弹幕内容，最多 100 字 |
+| `tasks.live_medal.danmaku` | bool | `false` | 给每个牌子对应的直播间发弹幕 |
+| `tasks.live_medal.danmaku_text` | string | `"签到"` | 弹幕内容，最多 100 字，留空用「签到」 |
+| `tasks.live_medal.like` | bool | `false` | 给每个牌子对应的直播间点赞（无官方文档，失败跳过） |
+| `tasks.live_medal.room_interval_ms` | int | `800` | 每个直播间请求之间的额外等待（毫秒） |
 | `tasks.vip_sign.enabled` | bool | `true` | 大会员大积分签到 |
 | `tasks.vip_privilege.enabled` | bool | `true` | 大会员权益领取 |
 | `tasks.vip_privilege.max_claim` | int | `0` | 单次最多领几项，0 = 全部 |
