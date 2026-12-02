@@ -143,6 +143,10 @@ pub struct MockState {
     pub unfollowed: Vec<u64>,
     /// 收到的弹幕 `(roomid, msg)`
     pub danmaku_sent: Vec<(u64, String)>,
+    /// 该房间号发弹幕时返回「禁言」（验证单房间被拒绝只跳过）
+    pub danmaku_reject_room: u64,
+    /// 点赞接口是否一律返回错误（该接口文档缺失，失败必须按跳过处理）
+    pub like_reject: bool,
     /// 收到的充电请求 `(up_mid, bp_num)`
     pub charge_calls: Vec<(u64, u32)>,
     /// 充电返回的 status（4 成功 / -4 B币不足 / -2 低于下限）
@@ -175,6 +179,8 @@ impl Default for MockState {
             privilege_claims: Vec::new(),
             unfollowed: Vec::new(),
             danmaku_sent: Vec::new(),
+            danmaku_reject_room: 0,
+            like_reject: false,
             charge_calls: Vec::new(),
             charge_status: 4,
             nav_relogin_cookies: Vec::new(),
@@ -227,6 +233,10 @@ impl MockServer {
             .route("/xlive/web-ucenter/v1/sign/DoSign", get(live_do_sign))
             .route("/x/relation/modify", post(relation_modify))
             .route("/msg/send", post(live_send_danmaku))
+            .route(
+                "/xlive/app-ucenter/v1/like_info_v3/like/likeReportV3",
+                post(live_like_report),
+            )
             .route("/x/ugcpay/web/v2/trade/elec/pay/quick", post(charge_up))
             .route("/x/vip/privilege/my", get(vip_privilege_my))
             .route("/x/vip/privilege/receive", post(vip_privilege_receive))
@@ -766,8 +776,33 @@ async fn live_send_danmaku(
         .unwrap_or(0);
     let msg = form.get("msg").cloned().unwrap_or_default();
     let mut s = shared.0.lock().expect("state");
+    if s.danmaku_reject_room != 0 && s.danmaku_reject_room == room {
+        return Json(json!({ "code": 10031, "message": "你被禁言了", "ttl": 1 }));
+    }
     s.danmaku_sent.push((room, msg));
     Json(json!({ "code": 0, "message": "", "msg": "", "data": { "mode_info": {}, "dm_v2": null } }))
+}
+
+async fn live_like_report(
+    State(shared): State<Shared>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: String,
+) -> Json<Value> {
+    record(&shared, "POST", &uri, &headers);
+    let form: std::collections::HashMap<String, String> = body
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (percent_decode(k), percent_decode(v)))
+        .collect();
+    if form.get("csrf").map(|v| v.as_str()) != Some("test-jct-placeholder") {
+        return Json(json!({ "code": -111, "message": "csrf failed", "ttl": 1 }));
+    }
+    if shared.0.lock().expect("state").like_reject {
+        // 真实网页端裸请求就是 -352 风控校验
+        return Json(json!({ "code": -352, "message": "风控校验失败", "ttl": 1 }));
+    }
+    Json(json!({ "code": 0, "message": "0", "ttl": 1, "data": {} }))
 }
 
 async fn charge_up(

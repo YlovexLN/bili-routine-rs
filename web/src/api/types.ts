@@ -249,7 +249,6 @@ export interface AccountTaskStatus {
   share: boolean;
   coin: boolean;
   live_medal: boolean;
-  live_sign: boolean;
   last_status: AccountStatus | null;
   last_run_at: string | null;
 }
@@ -266,8 +265,6 @@ export interface TasksStatusData {
 export const TASK_IDS = [
   'daily',
   'live_medal',
-  'live_sign',
-  'live_danmaku',
   'vip_sign',
   'vip_privilege',
   'manga',
@@ -292,25 +289,24 @@ export interface DailyTaskSettings {
   coin_keep_count: number;
 }
 
-/** `src/config.rs` 的 `LiveMedalTaskSettings`（`max_light` 为 0 表示全部）。 */
+/**
+ * `src/config.rs` 的 `LiveMedalTaskSettings`。
+ *
+ * 签到与弹幕不是独立任务：要操作的直播间就是账号已有粉丝牌对应的那些，
+ * 所以点亮 / 弹幕 / 点赞共用一个开关与同一份粉丝牌列表。
+ */
 export interface LiveMedalTaskSettings {
   enabled: boolean;
+  /** 0 表示全部点亮 */
   max_light: number;
-}
-
-/** `src/config.rs` 的 `LiveSignTaskSettings`。 */
-export interface LiveSignTaskSettings {
-  enabled: boolean;
-}
-
-/** `src/config.rs` 的 `LiveSignTaskSettings` 的别名，便于页面按任务 id 取名。 */
-export type LiveSignTaskConfig = LiveSignTaskSettings;
-
-/** `src/config.rs` 的 `DanmakuTaskSettings`。 */
-export interface DanmakuTaskSettings {
-  enabled: boolean;
-  room_id: number;
-  text: string;
+  /** 是否给每个牌子对应的直播间发弹幕 */
+  danmaku: boolean;
+  /** 弹幕内容，留空用「签到」 */
+  danmaku_text: string;
+  /** 是否给每个牌子对应的直播间点赞（接口文档缺失，失败按跳过处理） */
+  like: boolean;
+  /** 每个直播间请求之间的额外等待（毫秒） */
+  room_interval_ms: number;
 }
 
 /** `src/config.rs` 的 `VipSignTaskSettings`。 */
@@ -351,8 +347,6 @@ export interface ChargeTaskSettings {
 export interface TasksConfig {
   daily: DailyTaskSettings;
   live_medal: LiveMedalTaskSettings;
-  live_sign: LiveSignTaskSettings;
-  live_danmaku: DanmakuTaskSettings;
   vip_sign: VipSignTaskSettings;
   vip_privilege: VipPrivilegeTaskSettings;
   manga: MangaTaskSettings;
@@ -365,8 +359,6 @@ export interface TasksConfig {
 export interface TaskConfigMap {
   daily: DailyTaskSettings;
   live_medal: LiveMedalTaskSettings;
-  live_sign: LiveSignTaskSettings;
-  live_danmaku: DanmakuTaskSettings;
   vip_sign: VipSignTaskSettings;
   vip_privilege: VipPrivilegeTaskSettings;
   manga: MangaTaskSettings;

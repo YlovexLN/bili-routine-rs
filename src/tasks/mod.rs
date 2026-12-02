@@ -18,6 +18,8 @@ use rand::Rng;
 use serde::Serialize;
 use tokio::sync::Semaphore;
 
+use crate::bilibili::live::danmaku_skip_reason;
+use crate::bilibili::model::LiveMedalItem;
 use crate::bilibili::tasks::{WatchStep, DEFAULT_WATCH_AID};
 use crate::bilibili::{BiliClient, CookieJar};
 use crate::config::TaskSwitches;
@@ -42,10 +44,14 @@ pub struct RunConfig {
     pub vip_privilege_max: u32,
     /// 批量取关的目标 mid 列表（逗号分隔，仅 ENABLE_UNFOLLOW 打开且手动运行时生效）
     pub unfollow_uids: String,
-    /// 发弹幕的直播间号（0 = 不执行）
-    pub danmaku_room_id: u64,
+    /// 是否给每个粉丝牌对应的直播间发弹幕
+    pub danmaku_enabled: bool,
     /// 弹幕文本
     pub danmaku_text: String,
+    /// 是否给每个粉丝牌对应的直播间点赞
+    pub live_like_enabled: bool,
+    /// 每个直播间请求之间的额外等待（毫秒）
+    pub room_interval_ms: u64,
     /// 充电对象 UP 主 mid（0 = 不执行）
     pub charge_up_mid: u64,
     /// 每次充电的贝壳数
@@ -71,13 +77,11 @@ pub enum TaskKind {
     Share,
     Coin,
     LiveMedal,
-    LiveSign,
     VipSign,
     MangaSign,
     VipPrivilege,
     Silver2Coin,
     Unfollow,
-    LiveDanmaku,
     Charge,
 }
 
@@ -89,13 +93,11 @@ impl TaskKind {
             TaskKind::Share => "share",
             TaskKind::Coin => "coin",
             TaskKind::LiveMedal => "live_medal",
-            TaskKind::LiveSign => "live_sign",
             TaskKind::VipSign => "vip_sign",
             TaskKind::MangaSign => "manga_sign",
             TaskKind::VipPrivilege => "vip_privilege",
             TaskKind::Silver2Coin => "silver2coin",
             TaskKind::Unfollow => "unfollow",
-            TaskKind::LiveDanmaku => "live_danmaku",
             TaskKind::Charge => "charge",
         }
     }
@@ -374,7 +376,7 @@ impl TaskRunner {
             }
         }
 
-        // 6) 直播：点亮粉丝勋章
+        // 6) 直播粉丝牌：点亮 / 弹幕 / 点赞（直播间来自账号已有粉丝牌）
         if fatal.is_none() && cfg.tasks.live_medal {
             self.sleep_step(cfg, cancelled).await;
             match self.live_medal(id, &cookie, cfg).await {
@@ -391,24 +393,7 @@ impl TaskRunner {
             }
         }
 
-        // 7) 直播：每日签到（官方活动可能已下线，下线不算失败）
-        if fatal.is_none() && cfg.tasks.live_sign {
-            self.sleep_step(cfg, cancelled).await;
-            match self.live_sign(id, &cookie).await {
-                Ok(outcome) => results.push((TaskKind::LiveSign, outcome)),
-                Err(err) => {
-                    self.log(
-                        id,
-                        TaskKind::LiveSign.as_str(),
-                        LogLevel::Failed,
-                        format!("直播签到失败：{err}"),
-                    );
-                    results.push((TaskKind::LiveSign, StepOutcome::Failed));
-                }
-            }
-        }
-
-        // 8) 大会员：大积分签到
+        // 7) 大会员：大积分签到
         if fatal.is_none() && cfg.tasks.vip_sign {
             self.sleep_step(cfg, cancelled).await;
             match self.vip_sign(id, &cookie).await {
@@ -425,7 +410,7 @@ impl TaskRunner {
             }
         }
 
-        // 9) 哔哩哔哩漫画：每日签到
+        // 8) 哔哩哔哩漫画：每日签到
         if fatal.is_none() && cfg.tasks.manga_sign {
             self.sleep_step(cfg, cancelled).await;
             match self.manga_sign(id, &cookie).await {
@@ -442,7 +427,7 @@ impl TaskRunner {
             }
         }
 
-        // 10) 大会员：领取月度权益（B币券、漫画福利券等）
+        // 9) 大会员：领取月度权益（B币券、漫画福利券等）
         if fatal.is_none() && cfg.tasks.vip_privilege {
             self.sleep_step(cfg, cancelled).await;
             match self.vip_privilege(id, &cookie, cfg).await {
@@ -459,7 +444,7 @@ impl TaskRunner {
             }
         }
 
-        // 11) 银瓜子换硬币（默认关闭，且必须先查到余额）
+        // 10) 银瓜子换硬币（默认关闭，且必须先查到余额）
         if fatal.is_none() && cfg.tasks.silver2coin {
             self.sleep_step(cfg, cancelled).await;
             match self.silver2coin(id, &cookie).await {
@@ -476,7 +461,7 @@ impl TaskRunner {
             }
         }
 
-        // 12) 批量取关：只在手动运行时执行，且只动配置里显式列出的 mid
+        // 11) 批量取关：只在手动运行时执行，且只动配置里显式列出的 mid
         if fatal.is_none() && cfg.tasks.unfollow {
             if trigger == RunTrigger::Manual {
                 self.sleep_step(cfg, cancelled).await;
@@ -503,24 +488,7 @@ impl TaskRunner {
             }
         }
 
-        // 13) 粉丝牌：直播间发弹幕（默认关）
-        if fatal.is_none() && cfg.tasks.live_danmaku {
-            self.sleep_step(cfg, cancelled).await;
-            match self.live_danmaku(id, &cookie, cfg).await {
-                Ok(outcome) => results.push((TaskKind::LiveDanmaku, outcome)),
-                Err(err) => {
-                    self.log(
-                        id,
-                        TaskKind::LiveDanmaku.as_str(),
-                        LogLevel::Failed,
-                        format!("发送弹幕失败：{err}"),
-                    );
-                    results.push((TaskKind::LiveDanmaku, StepOutcome::Failed));
-                }
-            }
-        }
-
-        // 14) B 币券充电（默认关；没有可用券就跳过）
+        // 12) B 币券充电（默认关；没有可用券就跳过）
         if fatal.is_none() && cfg.tasks.charge {
             self.sleep_step(cfg, cancelled).await;
             match self.charge(id, &cookie, cfg).await {
@@ -699,7 +667,11 @@ impl TaskRunner {
         Ok(StepOutcome::Success)
     }
 
-    /// 点亮粉丝勋章：先拉全部牌子，只处理未点亮的，受 `live_medal_max` 限制。
+    /// 直播粉丝牌：点亮未点亮的牌子，并按牌子对应的直播间发弹幕 / 点赞。
+    ///
+    /// 三个动作共用同一份粉丝牌列表——要操作的直播间就是账号已有的牌子，
+    /// 不需要另外配置房间号。单个直播间的拒绝（被禁言、被拉黑、房间隐藏/未开播、
+    /// 上游未知码）只跳过该房间，不记失败、不中断整批。
     async fn live_medal(
         &self,
         account_id: i64,
@@ -731,21 +703,12 @@ impl TaskRunner {
             ),
         );
 
-        if targets.is_empty() {
-            self.log(
-                account_id,
-                TaskKind::LiveMedal.as_str(),
-                LogLevel::Skipped,
-                "所有粉丝勋章已点亮，跳过",
-            );
-            return Ok(StepOutcome::Skipped);
-        }
-
-        let mut done = 0usize;
+        // ---- 1) 点亮未点亮的牌子 ----
+        let mut lit_ok = 0usize;
         for (idx, medal_id) in targets.iter().enumerate() {
             match self.client.wear_medal(cookie, *medal_id).await {
                 Ok(()) => {
-                    done += 1;
+                    lit_ok += 1;
                     let name = medals
                         .iter()
                         .find(|m| m.medal_id == *medal_id)
@@ -769,59 +732,197 @@ impl TaskRunner {
                 }
             }
             if idx + 1 < targets.len() {
-                // 点亮之间也插入延迟；这里不响应取消，单次点亮很快
                 let backoff = cfg.sample_delay_ms();
                 tokio::time::sleep(Duration::from_millis(backoff)).await;
             }
+        }
+
+        // ---- 2) 按牌子对应的直播间发弹幕 / 点赞 ----
+        let (danmaku_ok, danmaku_skip) = if cfg.danmaku_enabled {
+            self.medal_rooms_danmaku(account_id, cookie, cfg, &medals)
+                .await
+        } else {
+            (0, 0)
+        };
+        let (like_ok, like_skip) = if cfg.live_like_enabled {
+            self.medal_rooms_like(account_id, cookie, cfg, &medals)
+                .await
+        } else {
+            (0, 0)
+        };
+
+        // ---- 3) 汇总 ----
+        let mut parts = Vec::new();
+        if !targets.is_empty() && lit_ok > 0 {
+            parts.push(format!("点亮 {lit_ok} 个"));
+        }
+        if cfg.danmaku_enabled {
+            parts.push(format!(
+                "弹幕 {danmaku_ok} 个直播间，跳过 {danmaku_skip} 个"
+            ));
+        }
+        if cfg.live_like_enabled {
+            parts.push(format!("点赞 {like_ok} 个直播间，跳过 {like_skip} 个"));
+        }
+
+        let nothing_done = lit_ok == 0 && danmaku_ok == 0 && like_ok == 0 && !targets.is_empty();
+        if parts.is_empty() || nothing_done {
+            self.log(
+                account_id,
+                TaskKind::LiveMedal.as_str(),
+                LogLevel::Skipped,
+                if parts.is_empty() {
+                    "所有粉丝勋章已点亮，且未开启弹幕 / 点赞，跳过".to_string()
+                } else {
+                    format!("没有实际执行成功：{}", parts.join("；"))
+                },
+            );
+            return Ok(StepOutcome::Skipped);
         }
 
         self.log(
             account_id,
             TaskKind::LiveMedal.as_str(),
             LogLevel::Success,
-            format!("共点亮 {done} 个粉丝勋章"),
+            format!("粉丝牌任务完成：{}", parts.join("；")),
         );
         Ok(StepOutcome::Success)
     }
 
-    /// 直播签到：先查本月状态，已签到则跳过；活动下线按跳过处理。
-    async fn live_sign(&self, account_id: i64, cookie: &CookieJar) -> AppResult<StepOutcome> {
-        let info = self.client.live_sign_info(cookie).await?;
-        if info.signed() {
-            self.log(
-                account_id,
-                TaskKind::LiveSign.as_str(),
-                LogLevel::Skipped,
-                format!(
-                    "今日已签到（本月 {}/{} 天）",
-                    info.had_sign_days, info.all_days
-                ),
-            );
-            return Ok(StepOutcome::Skipped);
+    /// 从粉丝牌里取出**去重后**的直播间列表（roomid = 0 的牌子没有可用直播间）。
+    fn medal_rooms(medals: &[LiveMedalItem]) -> Vec<(u64, u64, String)> {
+        let mut out: Vec<(u64, u64, String)> = Vec::new();
+        for m in medals {
+            if m.roomid == 0 {
+                continue;
+            }
+            if out.iter().any(|(room, _, _)| *room == m.roomid) {
+                continue;
+            }
+            out.push((m.roomid, m.target_id, m.anchor_name().to_string()));
         }
+        out
+    }
 
-        match self.client.live_do_sign(cookie).await {
-            Ok(()) => {
-                self.log(
-                    account_id,
-                    TaskKind::LiveSign.as_str(),
-                    LogLevel::Success,
-                    "直播签到成功",
-                );
-                Ok(StepOutcome::Success)
+    /// 给每个牌子对应的直播间发一条弹幕；单房间被拒绝只记跳过。
+    async fn medal_rooms_danmaku(
+        &self,
+        account_id: i64,
+        cookie: &CookieJar,
+        cfg: &RunConfig,
+        medals: &[LiveMedalItem],
+    ) -> (usize, usize) {
+        let text = if cfg.danmaku_text.trim().is_empty() {
+            "签到"
+        } else {
+            cfg.danmaku_text.trim()
+        };
+        let rooms = Self::medal_rooms(medals);
+        self.log(
+            account_id,
+            TaskKind::LiveMedal.as_str(),
+            LogLevel::Info,
+            format!("将向 {} 个粉丝牌直播间发送弹幕「{}」", rooms.len(), text),
+        );
+
+        let mut ok = 0usize;
+        let mut skip = 0usize;
+        for (idx, (room_id, _anchor_uid, anchor)) in rooms.iter().enumerate() {
+            match self.client.send_danmaku(cookie, *room_id, text).await {
+                Ok(()) => {
+                    ok += 1;
+                    self.log(
+                        account_id,
+                        TaskKind::LiveMedal.as_str(),
+                        LogLevel::Info,
+                        format!("已在「{anchor}」的直播间 {room_id} 发送弹幕"),
+                    );
+                }
+                Err(err) => {
+                    // 登录失效要立刻停止：后面的房间也一定发不出去
+                    if matches!(err, AppError::Relogin(_)) {
+                        self.log(
+                            account_id,
+                            TaskKind::LiveMedal.as_str(),
+                            LogLevel::Failed,
+                            format!("发送弹幕停在直播间 {room_id}：{err}"),
+                        );
+                        return (ok, skip);
+                    }
+                    skip += 1;
+                    let reason = danmaku_skip_reason_from(&err);
+                    self.log(
+                        account_id,
+                        TaskKind::LiveMedal.as_str(),
+                        LogLevel::Skipped,
+                        format!("跳过直播间 {room_id}（{anchor}）：{reason}"),
+                    );
+                }
             }
-            Err(AppError::Conflict(msg)) => {
-                // 官方已下线 / 已签到：不算失败
-                self.log(
-                    account_id,
-                    TaskKind::LiveSign.as_str(),
-                    LogLevel::Skipped,
-                    format!("直播签到跳过：{msg}"),
-                );
-                Ok(StepOutcome::Skipped)
+            if idx + 1 < rooms.len() {
+                tokio::time::sleep(Duration::from_millis(cfg.room_interval_ms)).await;
             }
-            Err(err) => Err(err),
         }
+        (ok, skip)
+    }
+
+    /// 给每个牌子对应的直播间点赞；该接口文档缺失，失败一律按跳过处理。
+    async fn medal_rooms_like(
+        &self,
+        account_id: i64,
+        cookie: &CookieJar,
+        cfg: &RunConfig,
+        medals: &[LiveMedalItem],
+    ) -> (usize, usize) {
+        let rooms = Self::medal_rooms(medals);
+        self.log(
+            account_id,
+            TaskKind::LiveMedal.as_str(),
+            LogLevel::Info,
+            format!("将给 {} 个粉丝牌直播间点赞", rooms.len()),
+        );
+
+        let mut ok = 0usize;
+        let mut skip = 0usize;
+        for (idx, (room_id, anchor_uid, anchor)) in rooms.iter().enumerate() {
+            match self
+                .client
+                .like_report(cookie, *room_id, *anchor_uid, 50)
+                .await
+            {
+                Ok(()) => {
+                    ok += 1;
+                    self.log(
+                        account_id,
+                        TaskKind::LiveMedal.as_str(),
+                        LogLevel::Info,
+                        format!("已给「{anchor}」的直播间 {room_id} 点赞"),
+                    );
+                }
+                Err(err) => {
+                    if matches!(err, AppError::Relogin(_)) {
+                        self.log(
+                            account_id,
+                            TaskKind::LiveMedal.as_str(),
+                            LogLevel::Failed,
+                            format!("点赞停在直播间 {room_id}：{err}"),
+                        );
+                        return (ok, skip);
+                    }
+                    skip += 1;
+                    self.log(
+                        account_id,
+                        TaskKind::LiveMedal.as_str(),
+                        LogLevel::Skipped,
+                        format!("点赞跳过直播间 {room_id}（{anchor}）：{err}"),
+                    );
+                }
+            }
+            if idx + 1 < rooms.len() {
+                tokio::time::sleep(Duration::from_millis(cfg.room_interval_ms)).await;
+            }
+        }
+        (ok, skip)
     }
 
     /// 大会员大积分签到：非大会员 / 已签到都按跳过处理。
@@ -1054,39 +1155,6 @@ impl TaskRunner {
         Ok(StepOutcome::Success)
     }
 
-    /// 直播间发一条弹幕。需要配置直播间号，否则跳过。
-    async fn live_danmaku(
-        &self,
-        account_id: i64,
-        cookie: &CookieJar,
-        cfg: &RunConfig,
-    ) -> AppResult<StepOutcome> {
-        if cfg.danmaku_room_id == 0 {
-            self.log(
-                account_id,
-                TaskKind::LiveDanmaku.as_str(),
-                LogLevel::Skipped,
-                "未配置 LIVE_DANMAKU_ROOM_ID，跳过发弹幕",
-            );
-            return Ok(StepOutcome::Skipped);
-        }
-        let text = if cfg.danmaku_text.trim().is_empty() {
-            "签到"
-        } else {
-            cfg.danmaku_text.trim()
-        };
-        self.client
-            .send_danmaku(cookie, cfg.danmaku_room_id, text)
-            .await?;
-        self.log(
-            account_id,
-            TaskKind::LiveDanmaku.as_str(),
-            LogLevel::Success,
-            format!("已在直播间 {} 发送弹幕", cfg.danmaku_room_id),
-        );
-        Ok(StepOutcome::Success)
-    }
-
     /// B 币券充电：先确认本月 B 币券可用，没有就跳过（不动真实余额）。
     async fn charge(
         &self,
@@ -1201,6 +1269,21 @@ fn done_label(done: bool) -> &'static str {
     }
 }
 
+/// 把发弹幕失败转成给人看的一句话原因，供日志与跳过判定使用。
+fn danmaku_skip_reason_from(err: &AppError) -> String {
+    match err {
+        // 上游返回的业务码包装在 AppError::Upstream("<path>: <code> <msg>") 里
+        AppError::Upstream(msg) => {
+            let code = msg
+                .split_whitespace()
+                .find_map(|t| t.trim_end_matches(':').parse::<i64>().ok())
+                .unwrap_or(0);
+            danmaku_skip_reason(code, msg).unwrap_or_else(|| msg.clone())
+        }
+        other => other.to_string(),
+    }
+}
+
 fn is_already_done(err: &AppError) -> bool {
     match err {
         AppError::Upstream(msg) => msg.contains("34005") || msg.contains("86002"),
@@ -1224,8 +1307,10 @@ mod tests {
             live_medal_max: 0,
             vip_privilege_max: 0,
             unfollow_uids: String::new(),
-            danmaku_room_id: 0,
+            danmaku_enabled: false,
             danmaku_text: String::new(),
+            live_like_enabled: false,
+            room_interval_ms: 0,
             charge_up_mid: 0,
             charge_bp_num: 5,
             tasks: TaskSwitches {
@@ -1234,13 +1319,11 @@ mod tests {
                 share: true,
                 coin: true,
                 live_medal: true,
-                live_sign: true,
                 vip_sign: true,
                 manga_sign: true,
                 vip_privilege: true,
                 silver2coin: true,
                 unfollow: false,
-                live_danmaku: false,
                 charge: false,
             },
         }

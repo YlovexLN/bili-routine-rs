@@ -116,8 +116,6 @@ pub fn task_value(settings: &Settings, id: &str) -> AppResult<serde_json::Value>
     let value = match id {
         "daily" => serde_json::to_value(t.daily),
         "live_medal" => serde_json::to_value(t.live_medal.clone()),
-        "live_sign" => serde_json::to_value(t.live_sign),
-        "live_danmaku" => serde_json::to_value(t.live_danmaku.clone()),
         "vip_sign" => serde_json::to_value(t.vip_sign),
         "vip_privilege" => serde_json::to_value(t.vip_privilege),
         "manga" => serde_json::to_value(t.manga),
@@ -149,8 +147,6 @@ pub fn apply_task_patch(
     match id {
         "daily" => t.daily = merge(&t.daily, payload)?,
         "live_medal" => t.live_medal = merge(&t.live_medal, payload)?,
-        "live_sign" => t.live_sign = merge(&t.live_sign, payload)?,
-        "live_danmaku" => t.live_danmaku = merge(&t.live_danmaku, payload)?,
         "vip_sign" => t.vip_sign = merge(&t.vip_sign, payload)?,
         "vip_privilege" => t.vip_privilege = merge(&t.vip_privilege, payload)?,
         "manga" => t.manga = merge(&t.manga, payload)?,

@@ -21,7 +21,6 @@ pub struct AccountTaskStatus {
     pub share: bool,
     pub coin: bool,
     pub live_medal: bool,
-    pub live_sign: bool,
     pub last_status: Option<String>,
     pub last_run_at: Option<String>,
 }
@@ -46,7 +45,6 @@ pub async fn status(State(state): State<AppState>) -> AppResult<Json<ApiOk<serde
             share: done.iter().any(|t| t == "share"),
             coin: done.iter().any(|t| t == "coin"),
             live_medal: done.iter().any(|t| t == "live_medal"),
-            live_sign: done.iter().any(|t| t == "live_sign"),
             last_status: a.last_status.map(|s| s.as_str().to_string()),
             last_run_at: a.last_run_at.map(|t| t.to_rfc3339()),
         });

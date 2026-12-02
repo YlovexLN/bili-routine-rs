@@ -101,12 +101,23 @@ impl Default for DailyTaskSettings {
 }
 
 /// 直播粉丝牌任务的专属参数。
+///
+/// 签到与发弹幕不是独立任务：要操作的直播间就是账号已有粉丝牌对应的那些，
+/// 所以三者（点亮 / 弹幕 / 点赞）共用同一个开关与同一份粉丝牌列表。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LiveMedalTaskSettings {
     pub enabled: bool,
     /// 单次最多点亮几个（0 = 全部）
     pub max_light: u32,
+    /// 是否给每个牌子对应的直播间发送一条弹幕
+    pub danmaku: bool,
+    /// 弹幕内容；留空时用「签到」
+    pub danmaku_text: String,
+    /// 是否给每个牌子对应的直播间点赞（该接口文档缺失，失败一律按跳过处理）
+    pub like: bool,
+    /// 每个直播间请求之间的额外等待（毫秒），避免一秒内打满多个房间
+    pub room_interval_ms: u64,
 }
 
 impl Default for LiveMedalTaskSettings {
@@ -114,38 +125,10 @@ impl Default for LiveMedalTaskSettings {
         Self {
             enabled: true,
             max_light: 0,
-        }
-    }
-}
-
-/// 直播签到任务。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LiveSignTaskSettings {
-    pub enabled: bool,
-}
-
-impl Default for LiveSignTaskSettings {
-    fn default() -> Self {
-        Self { enabled: true }
-    }
-}
-
-/// 直播间发弹幕任务。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct DanmakuTaskSettings {
-    pub enabled: bool,
-    pub room_id: u64,
-    pub text: String,
-}
-
-impl Default for DanmakuTaskSettings {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            room_id: 0,
-            text: "签到".to_string(),
+            danmaku: false,
+            danmaku_text: "签到".to_string(),
+            like: false,
+            room_interval_ms: 800,
         }
     }
 }
@@ -253,8 +236,6 @@ impl Default for ChargeTaskSettings {
 pub struct TasksConfig {
     pub daily: DailyTaskSettings,
     pub live_medal: LiveMedalTaskSettings,
-    pub live_sign: LiveSignTaskSettings,
-    pub live_danmaku: DanmakuTaskSettings,
     pub vip_sign: VipSignTaskSettings,
     pub vip_privilege: VipPrivilegeTaskSettings,
     pub manga: MangaTaskSettings,
@@ -274,13 +255,11 @@ impl TasksConfig {
             share: self.daily.share,
             coin: self.daily.coin,
             live_medal: self.live_medal.enabled,
-            live_sign: self.live_sign.enabled,
             vip_sign: self.vip_sign.enabled,
             manga_sign: self.manga.enabled,
             vip_privilege: self.vip_privilege.enabled,
             silver2coin: self.silver2coin.enabled,
             unfollow: self.unfollow.enabled,
-            live_danmaku: self.live_danmaku.enabled,
             charge: self.charge.enabled,
         }
     }
@@ -294,13 +273,11 @@ pub struct TaskSwitches {
     pub share: bool,
     pub coin: bool,
     pub live_medal: bool,
-    pub live_sign: bool,
     pub vip_sign: bool,
     pub manga_sign: bool,
     pub vip_privilege: bool,
     pub silver2coin: bool,
     pub unfollow: bool,
-    pub live_danmaku: bool,
     pub charge: bool,
 }
 

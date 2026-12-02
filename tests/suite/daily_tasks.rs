@@ -23,8 +23,10 @@ fn run_config() -> RunConfig {
         live_medal_max: 0,
         vip_privilege_max: 0,
         unfollow_uids: String::new(),
-        danmaku_room_id: 0,
+        danmaku_enabled: false,
         danmaku_text: String::new(),
+        live_like_enabled: false,
+        room_interval_ms: 0,
         charge_up_mid: 0,
         charge_bp_num: 5,
         tasks: TaskSwitches {
@@ -33,13 +35,11 @@ fn run_config() -> RunConfig {
             share: true,
             coin: true,
             live_medal: true,
-            live_sign: true,
             vip_sign: true,
             manga_sign: true,
             vip_privilege: true,
             silver2coin: true,
             unfollow: false,
-            live_danmaku: false,
             charge: false,
         },
     }
@@ -430,61 +430,6 @@ async fn live_medal_respects_max_limit() {
 }
 
 #[tokio::test]
-async fn live_sign_skips_when_already_signed() {
-    let mock = MockServer::start_with(MockState {
-        live_sign_status: 1,
-        reward_watch: true,
-        reward_share: true,
-        coin_exp: 50,
-        ..MockState::default()
-    })
-    .await;
-    let h = harness(&mock).await;
-    let cancelled = AtomicBool::new(false);
-
-    let summary = h
-        .runner
-        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
-        .await
-        .expect("run");
-
-    assert_eq!(
-        outcome_of(&summary, "live_sign"),
-        Some(StepOutcome::Skipped)
-    );
-    assert_eq!(mock.count("/xlive/web-ucenter/v1/sign/DoSign"), 0);
-}
-
-#[tokio::test]
-async fn live_sign_offline_is_not_a_failure() {
-    let mock = MockServer::start_with(MockState {
-        live_sign_status: 0,
-        live_sign_offline: true,
-        reward_watch: true,
-        reward_share: true,
-        coin_exp: 50,
-        ..MockState::default()
-    })
-    .await;
-    let h = harness(&mock).await;
-    let cancelled = AtomicBool::new(false);
-
-    let summary = h
-        .runner
-        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
-        .await
-        .expect("run");
-
-    // 官方已下线 → 跳过而不是失败，整体仍是 success
-    assert_eq!(
-        outcome_of(&summary, "live_sign"),
-        Some(StepOutcome::Skipped)
-    );
-    assert_eq!(summary.status.as_str(), "success");
-    assert_eq!(mock.count("/xlive/web-ucenter/v1/sign/DoSign"), 1);
-}
-
-#[tokio::test]
 async fn live_tasks_can_be_disabled() {
     let mock = MockServer::start_with(MockState {
         medals: vec![(1, 0)],
@@ -499,7 +444,6 @@ async fn live_tasks_can_be_disabled() {
     let cancelled = AtomicBool::new(false);
     let mut cfg = run_config();
     cfg.tasks.live_medal = false;
-    cfg.tasks.live_sign = false;
 
     let summary = h
         .runner
@@ -508,9 +452,7 @@ async fn live_tasks_can_be_disabled() {
         .expect("run");
 
     assert_eq!(outcome_of(&summary, "live_medal"), None);
-    assert_eq!(outcome_of(&summary, "live_sign"), None);
     assert_eq!(mock.count("/xlive/app-ucenter/v1/user/GetMyMedals"), 0);
-    assert_eq!(mock.count("/xlive/web-ucenter/v1/sign/WebGetSignInfo"), 0);
 }
 
 #[tokio::test]
@@ -793,8 +735,10 @@ async fn unfollow_skips_when_uids_empty() {
 }
 
 #[tokio::test]
-async fn danmaku_sent_when_room_configured() {
+async fn live_medal_sends_danmaku_to_every_medal_room() {
+    // 两个牌子 → 两个直播间（mock 里 roomid = 1000 + medal_id）
     let mock = MockServer::start_with(MockState {
+        medals: vec![(1, 1), (2, 1)],
         reward_watch: true,
         reward_share: true,
         coin_exp: 50,
@@ -804,8 +748,7 @@ async fn danmaku_sent_when_room_configured() {
     let h = harness(&mock).await;
     let cancelled = AtomicBool::new(false);
     let mut cfg = run_config();
-    cfg.tasks.live_danmaku = true;
-    cfg.danmaku_room_id = 777;
+    cfg.danmaku_enabled = true;
     cfg.danmaku_text = "test-danmaku".to_string();
 
     let summary = h
@@ -815,18 +758,21 @@ async fn danmaku_sent_when_room_configured() {
         .expect("run");
 
     assert_eq!(
-        outcome_of(&summary, "live_danmaku"),
+        outcome_of(&summary, "live_medal"),
         Some(StepOutcome::Success)
     );
-    assert_eq!(
-        mock.snapshot().danmaku_sent,
-        vec![(777u64, "test-danmaku".to_string())]
-    );
+    let sent = mock.snapshot().danmaku_sent;
+    let rooms: Vec<u64> = sent.iter().map(|(r, _)| *r).collect();
+    assert_eq!(rooms, vec![1001u64, 1002u64]);
+    assert!(sent.iter().all(|(_, t)| t == "test-danmaku"));
 }
 
 #[tokio::test]
-async fn danmaku_skipped_without_room() {
+async fn live_medal_skips_room_that_rejects_danmaku() {
+    // 房间 1001 被“禁言”，1002 正常：被拒绝的房间跳过，整批不中断、不记失败
     let mock = MockServer::start_with(MockState {
+        medals: vec![(1, 1), (2, 1)],
+        danmaku_reject_room: 1001,
         reward_watch: true,
         reward_share: true,
         coin_exp: 50,
@@ -836,8 +782,7 @@ async fn danmaku_skipped_without_room() {
     let h = harness(&mock).await;
     let cancelled = AtomicBool::new(false);
     let mut cfg = run_config();
-    cfg.tasks.live_danmaku = true;
-    cfg.danmaku_room_id = 0;
+    cfg.danmaku_enabled = true;
 
     let summary = h
         .runner
@@ -845,11 +790,51 @@ async fn danmaku_skipped_without_room() {
         .await
         .expect("run");
 
+    // 1002 发成功了，所以整体仍是 Success；1001 只留下一条日志
     assert_eq!(
-        outcome_of(&summary, "live_danmaku"),
-        Some(StepOutcome::Skipped)
+        outcome_of(&summary, "live_medal"),
+        Some(StepOutcome::Success)
     );
-    assert_eq!(mock.count("/msg/send"), 0);
+    let sent: Vec<u64> = mock
+        .snapshot()
+        .danmaku_sent
+        .iter()
+        .map(|(r, _)| *r)
+        .collect();
+    assert_eq!(sent, vec![1002u64]);
+}
+
+#[tokio::test]
+async fn live_medal_like_failure_is_not_a_task_failure() {
+    // 点赞接口文档缺失，失败必须按跳过处理，不能把粉丝牌任务判成失败
+    let mock = MockServer::start_with(MockState {
+        medals: vec![(1, 1)],
+        like_reject: true,
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.live_like_enabled = true;
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_ne!(
+        outcome_of(&summary, "live_medal"),
+        Some(StepOutcome::Failed)
+    );
+    assert_eq!(
+        mock.count("/xlive/app-ucenter/v1/like_info_v3/like/likeReportV3"),
+        1
+    );
 }
 
 #[tokio::test]

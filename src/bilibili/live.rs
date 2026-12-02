@@ -19,6 +19,38 @@ use super::model::{
 };
 use super::{BiliClient, CookieJar};
 
+/// 发弹幕时属于「可预期拒绝」的业务码：这类结果应当跳过这个直播间，
+/// 而不是记成任务失败，更不能中断整批。
+///
+/// 注意：`/msg/send` 的已知错误码只有 `-101 / -111 / -400 / 1003212（超长） / 10031（过快）`
+/// （bilibili-API-collect 关停前的文档），**没有**「已禁言 / 已拉黑 / 房间隐藏」这类专用码。
+/// 所以判断必须同时看数字码与上游文案，且未知码一律按「跳过」处理：
+/// 宁可少发一条弹幕，也不能让某个房间的问题中断整批。
+pub fn danmaku_skip_reason(code: i64, message: &str) -> Option<String> {
+    let msg = message.trim();
+    match code {
+        -101 => return Some("账号未登录".to_string()),
+        10031 => return Some("发送频率过快".to_string()),
+        1003212 => return Some("弹幕超出长度限制".to_string()),
+        _ => {}
+    }
+    let keywords: [(&str, &str); 8] = [
+        ("禁言", "该直播间已禁言"),
+        ("拉黑", "已被主播拉黑"),
+        ("黑名单", "已被主播拉黑"),
+        ("屏蔽", "该直播间已屏蔽"),
+        ("未开播", "该直播间未开播"),
+        ("不存在", "直播间不存在"),
+        ("无权限", "无发言权限"),
+        ("房间未开放", "直播间未开放"),
+    ];
+    if let Some((_, reason)) = keywords.iter().find(|(kw, _)| msg.contains(kw)) {
+        return Some((*reason).to_string());
+    }
+    // 未知码：安全侧跳过，并带上原始码方便排查
+    Some(format!("上游拒绝（code={code}）"))
+}
+
 /// 银瓜子换硬币的门槛：700 银瓜子 = 1 硬币（B 站规则）。
 pub const SILVER_PER_COIN: i64 = 700;
 
@@ -119,6 +151,62 @@ impl BiliClient {
             .live_post_form("/msg/send", &form, Some(cookie))
             .await?;
         BiliClient::unwrap_data("/msg/send", env)?;
+        Ok(())
+    }
+
+    /// `POST /xlive/app-ucenter/v1/like_info_v3/like/likeReportV3` —— 给直播间点赞。
+    ///
+    /// **文档缺失说明**：bilibili-API-collect 已于 2026-01 关停，该接口没有权威文档。
+    /// 路径与参数由项目所有者提供，并与社区书签脚本（zkl2333/bilibili-live-like-bookmarklet）一致：
+    ///
+    /// | 参数 | 含义 |
+    /// | --- | --- |
+    /// | `click_time` | 点赞次数（网页端一次点 50） |
+    /// | `room_id` | 直播间 ID |
+    /// | `uid` | 当前登录账号 UID（取自 Cookie 的 DedeUserID） |
+    /// | `anchor_id` | 主播 UID（取自粉丝牌的 target_id） |
+    /// | `csrf_token` / `csrf` | Cookie 里 bili_jct 的值 |
+    ///
+    /// 已用无凭据请求核实路径存在（返回 `-352` 风控校验而非 404，GET 请求返回 405）。
+    /// **没有用真实账号验证过成功点赞**，因此调用方必须把失败当作「跳过」而不是「失败」。
+    pub async fn like_report(
+        &self,
+        cookie: &CookieJar,
+        room_id: u64,
+        anchor_id: u64,
+        click_time: u32,
+    ) -> AppResult<()> {
+        if room_id == 0 {
+            return Err(AppError::BadRequest("点赞的直播间 room_id 不能为 0".into()));
+        }
+        let csrf = cookie.csrf()?;
+        // uid 必须是当前登录账号的 UID：DedeUserID 解析不出来就不要发请求，
+        // 传 0 只会被上游当成无效请求，白白消耗一次风控配额。
+        let uid: u64 = cookie
+            .dede_user_id
+            .trim()
+            .parse()
+            .map_err(|_| AppError::Relogin("Cookie 的 DedeUserID 不是有效 UID".into()))?;
+        if anchor_id == 0 {
+            return Err(AppError::BadRequest("点赞的主播 UID 不能为 0".into()));
+        }
+        let form = vec![
+            ("click_time", click_time.max(1).to_string()),
+            ("room_id", room_id.to_string()),
+            ("uid", uid.to_string()),
+            ("anchor_id", anchor_id.to_string()),
+            ("csrf", csrf.to_string()),
+            ("csrf_token", csrf.to_string()),
+            ("visit_id", String::new()),
+        ];
+        let env: ApiEnvelope<serde_json::Value> = self
+            .live_post_form(
+                "/xlive/app-ucenter/v1/like_info_v3/like/likeReportV3",
+                &form,
+                Some(cookie),
+            )
+            .await?;
+        BiliClient::unwrap_data("/xlive/app-ucenter/v1/like_info_v3/like/likeReportV3", env)?;
         Ok(())
     }
 
