@@ -1,16 +1,17 @@
-<!-- deep-ptc:project-cards v1 next=R10,F1,Q1,T21 -->
+<!-- deep-ptc:project-cards v1 next=R11,F1,Q1,T21 -->
 # Project cards
 
 > Maintained by Deep PTC in DeepSeek Harness: edit in a Deep PTC conversation, view 特点卡片 / Project cards.
 > User-approved settings guide this project. Features and requirements are records that can be checked and corrected.
 
 ## 构建环境与验收基线
-<!-- card id=c1 kind=setting category=stack rev=1 updated=2026-12-01T15:25:51.574Z -->
+<!-- card id=c1 kind=setting category=stack rev=2 updated=2026-12-12T15:08:48.474Z -->
 
 - **R1** 本机无全局 cargo，所有 Rust 命令在项目内 .tools 工具链下执行：先设 CARGO_HOME=$PWD\.tools\cargo、RUSTUP_HOME=$PWD\.tools\rustup、PATH 前置 .tools\cargo\bin、TMP/TEMP=$PWD\.tools\tmp，并加 `rustup run stable-gnu` 前缀与 `--offline`；不设 CC/AR/LINKER。
-- **R2** 任何改动完成前必须全绿：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`（基线 196 通过）、`cd web && pnpm exec tsc --noEmit`。未跑过的检查不得报为已通过。
+- **R2** 验收默认交给 GitHub Actions：推送后由 CI 跑 fmt / clippy / test / release build / 前端产物同步 / Docker 构建，以 CI 结果为准。本机默认不跑整套验收；只有用户明确要求（例如查看前端效果）或需要复现本机专属问题时才执行，且未跑过的检查不得报为已通过。
 - **R3** 改动前端后必须 `cd web && pnpm exec vite build` 再 `cargo build`，rust-embed 才会嵌入新 static/；只跑 vite build 页面不变。
 - **R4** `cargo build --release` 前先停掉运行中的 bili-routine-rs 进程，否则 exe 被占用无法替换。
+- **R10** 有 fl_bash 时优先用它执行命令（UTF-8 处理更稳），没有才用 PowerShell；Get-Content 必须带 -Encoding UTF8；不假设系统默认编码是 UTF-8；PowerShell 读写中文文件优先 [System.IO.File]::ReadAllText。
 
 
 ## Completed tasks / 已完成任务
