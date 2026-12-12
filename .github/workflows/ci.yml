@@ -160,16 +160,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # pnpm 版本由 web/package.json 的 `packageManager` 字段决定（当前 pnpm@11.9.0），
-      # 这里不要写 version，避免与 package.json 形成两套版本来源。
+      # 先装 Node 再装 pnpm：pnpm 11 需要 Node 22+，顺序反了 action-setup 会直接失败。
+      # pnpm 版本仍由 web/package.json 的 `packageManager` 字段决定（当前 pnpm@11.9.0），
+      # 这里不写 version，避免与 package.json 形成两套版本来源。
       # esbuild 的 postinstall 由 web/pnpm-workspace.yaml 的 allowBuilds / onlyBuiltDependencies 放行。
-      - uses: pnpm/action-setup@v4
-
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
+
+      - uses: pnpm/action-setup@v4
 
       - name: pnpm install
         working-directory: web
