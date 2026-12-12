@@ -112,9 +112,6 @@ export default function LoginPage() {
               )}
               {tokenPending ? '登录中...' : '登录'}
             </Button>
-            <p className="text-center text-[0.75rem] text-muted-foreground">
-              登录状态保存在 HttpOnly 会话 Cookie 中，有效期 7 天。
-            </p>
           </form>
 
           <CardFooter className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border px-0 pb-0 pt-4">

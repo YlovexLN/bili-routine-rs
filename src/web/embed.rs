@@ -95,8 +95,8 @@ mod tests {
     fn accepts_normal_names() {
         assert_eq!(sanitize_asset_path("app.css").as_deref(), Some("app.css"));
         assert_eq!(
-            sanitize_asset_path("vendor/htmx.min.js").as_deref(),
-            Some("vendor/htmx.min.js")
+            sanitize_asset_path("icon-128.png").as_deref(),
+            Some("icon-128.png")
         );
     }
 
