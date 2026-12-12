@@ -197,11 +197,13 @@ export const authApi = {
    * 响应是 `{ok:true, csrf}`，**没有** `data`，所以走 `request` 的原样返回分支。
    */
   login: (token: string) =>
-    request<AuthSuccess>('/auth'.replace(/^\/api/, ''), {
+    request<AuthSuccess>('/auth', {
       method: 'POST',
       body: { token } satisfies LoginForm,
       // 登录时还没有 CSRF Cookie，这一步必须不带头
       csrf: false,
+      // `/auth` 挂在根路径下，不能加 `/api` 前缀
+      rootPath: true,
     }),
 
   /**

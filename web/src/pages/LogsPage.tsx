@@ -214,7 +214,7 @@ const LogLine = React.memo(function LogLine({
       onClick={() => onSelect(row)}
       className={cn(
         'grid w-full grid-cols-[auto_auto_auto_1fr_auto] items-start gap-2 px-3 py-1 text-left',
-        'border-b border-border font-mono text-[12px] leading-5 transition-colors duration-150',
+        'border-b border-border font-mono text-[0.75rem] leading-5 transition-colors duration-150',
         'hover:bg-secondary/60 focus-visible:bg-secondary focus-visible:outline-none',
         active && 'bg-secondary',
       )}
@@ -409,12 +409,11 @@ export default function LogsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="执行日志"
-        description="任务执行的实时输出与历史记录；结果以后端返回为准"
         actions={
           <>
             <Badge
               variant={connected ? 'success' : 'secondary'}
-              className="h-7 gap-1.5 px-2.5 font-mono text-[11.5px]"
+              className="h-7 gap-1.5 px-2.5 font-mono text-[0.71875rem]"
             >
               {connected ? <Wifi aria-hidden className="size-3" /> : <WifiOff aria-hidden className="size-3" />}
               {connected ? '实时已连接' : '实时未连接'}
@@ -628,7 +627,7 @@ export default function LogsPage() {
               }}
               className={cn(
                 'absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full px-3 py-1.5',
-                'inline-flex items-center gap-1.5 border border-border bg-secondary text-[12px]',
+                'inline-flex items-center gap-1.5 border border-border bg-secondary text-[0.75rem]',
                 'text-foreground shadow-lg transition-colors duration-150 hover:bg-secondary',
               )}
             >

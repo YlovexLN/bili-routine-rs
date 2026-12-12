@@ -50,7 +50,7 @@ export function PageHeader({
     <div
       className={cn(
         'flex flex-col gap-4',
-        bordered && 'border-b border-border pb-5',
+        bordered && 'border-b border-border/80 pb-5',
         className,
       )}
     >
@@ -60,13 +60,13 @@ export function PageHeader({
             {Icon ? (
               <Icon aria-hidden className="size-5 shrink-0 text-muted-foreground" />
             ) : null}
-            <Heading className="truncate text-[19px] font-semibold leading-7 tracking-tight text-foreground">
+            <Heading className="truncate text-[1.25rem] font-semibold leading-[1.35] tracking-[-0.015em] text-foreground">
               {title}
             </Heading>
             {badge ? <span className="shrink-0">{badge}</span> : null}
           </div>
           {description ? (
-            <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-muted-foreground">
+            <p className="mt-1.5 max-w-[68ch] text-[0.8125rem] leading-relaxed text-muted-foreground">
               {description}
             </p>
           ) : null}

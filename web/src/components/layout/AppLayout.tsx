@@ -22,10 +22,6 @@ import { cn } from '@/lib/utils';
 
 export interface AppLayoutProps {
   children: React.ReactNode;
-  /** 页头标题，由路由决定。 */
-  title: string;
-  /** 页头副标题（如「管理 / 账号管理」）。 */
-  subtitle?: string;
   /** 外部注入的状态（一般来自页面已缓存的 `/api/tasks/status`）。不传则内部自己拉。 */
   status?: TasksStatusData | null;
 }
@@ -104,7 +100,7 @@ function useRuntimeStatus(injected: TasksStatusData | null | undefined): TasksSt
   return injected === undefined ? status : injected;
 }
 
-export function AppLayout({ children, title, subtitle, status }: AppLayoutProps) {
+export function AppLayout({ children, status }: AppLayoutProps) {
   const nav = useNavigate();
   const resolvedStatus = useRuntimeStatus(status);
   const [collapsed, setCollapsed] = React.useState<boolean>(readCollapsed);
@@ -168,15 +164,13 @@ export function AppLayout({ children, title, subtitle, status }: AppLayoutProps)
           )}
         >
           <AppHeader
-            title={title}
-            subtitle={subtitle}
             runtime={summary}
             onOpenMobileMenu={() => setMobileOpen(true)}
             onOpenNotifications={() => nav('/logs')}
             onLogout={logout}
           />
 
-          <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 py-7 sm:px-6 lg:px-8">
             {children}
           </main>
         </div>

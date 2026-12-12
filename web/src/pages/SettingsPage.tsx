@@ -224,9 +224,9 @@ function SectionCard({
       <header className="flex items-start gap-2.5 border-b border-border px-4 py-3">
         {Icon ? <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" /> : null}
         <div className="min-w-0">
-          <h2 className="text-[14px] font-semibold text-foreground">{title}</h2>
+          <h2 className="text-[0.875rem] font-semibold text-foreground">{title}</h2>
           {description ? (
-            <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">{description}</p>
+            <p className="mt-0.5 text-[0.75rem] leading-relaxed text-muted-foreground">{description}</p>
           ) : null}
         </div>
       </header>
@@ -252,15 +252,15 @@ function FormRow({
   return (
     <div className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:items-start sm:gap-6">
       <div className="shrink-0 sm:w-44">
-        <Label htmlFor={htmlFor} className="text-[13px] font-medium">
+        <Label htmlFor={htmlFor} className="text-[0.8125rem] font-medium">
           {label}
         </Label>
-        {hint ? <p className="mt-0.5 text-[11.5px] leading-relaxed text-muted-foreground">{hint}</p> : null}
+        {hint ? <p className="mt-0.5 text-[0.71875rem] leading-relaxed text-muted-foreground">{hint}</p> : null}
       </div>
       <div className="min-w-0 flex-1">
         {children}
         {error ? (
-          <p className="mt-1 flex items-center gap-1 text-[11.5px] text-destructive">
+          <p className="mt-1 flex items-center gap-1 text-[0.71875rem] text-destructive">
             <TriangleAlert aria-hidden className="size-3" />
             {error}
           </p>
@@ -288,10 +288,10 @@ function SwitchRow({
   return (
     <div className="flex items-start justify-between gap-4 py-2.5">
       <div className="min-w-0">
-        <Label htmlFor={id} className="cursor-pointer text-[13px] font-medium">
+        <Label htmlFor={id} className="cursor-pointer text-[0.8125rem] font-medium">
           {label}
         </Label>
-        {hint ? <p className="mt-0.5 text-[11.5px] leading-relaxed text-muted-foreground">{hint}</p> : null}
+        {hint ? <p className="mt-0.5 text-[0.71875rem] leading-relaxed text-muted-foreground">{hint}</p> : null}
       </div>
       <Switch id={id} checked={checked} onCheckedChange={onCheckedChange} disabled={disabled} />
     </div>
@@ -321,7 +321,7 @@ function ThemeTab() {
         icon={Palette}
         description="主题保存在浏览器本地，不会写入 config.toml，也不影响其他用户。"
         footer={
-          <p className="text-[11.5px] text-muted-foreground">
+          <p className="text-[0.71875rem] text-muted-foreground">
             当前实际生效：
             <span className="ml-1 font-medium text-foreground">
               {resolved === 'dark' ? '暗色' : '亮色'}
@@ -350,10 +350,10 @@ function ThemeTab() {
               >
                 <span className="flex w-full items-center gap-2">
                   <Icon aria-hidden className={cn('size-4', active ? 'text-brand' : 'text-muted-foreground')} />
-                  <span className="text-[13px] font-medium text-foreground">{option.label}</span>
+                  <span className="text-[0.8125rem] font-medium text-foreground">{option.label}</span>
                   {active ? <Check aria-hidden className="ml-auto size-3.5 text-brand" /> : null}
                 </span>
-                <span className="text-[11.5px] leading-relaxed text-muted-foreground">
+                <span className="text-[0.71875rem] leading-relaxed text-muted-foreground">
                   {option.hint}
                 </span>
               </button>
@@ -573,7 +573,7 @@ export default function SettingsPage() {
   if (settingsQuery.isPending) {
     return (
       <div className="flex flex-col gap-5">
-        <PageHeader title="系统设置" description="主题、默认参数、通知与系统信息" />
+        <PageHeader title="系统设置" />
         <Skeleton className="h-9 w-full max-w-2xl" />
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {Array.from({ length: 2 }, (_, index) => (
@@ -591,7 +591,7 @@ export default function SettingsPage() {
   if (settingsQuery.error || !draft) {
     return (
       <div className="flex flex-col gap-5">
-        <PageHeader title="系统设置" description="主题、默认参数、通知与系统信息" />
+        <PageHeader title="系统设置" />
         <EmptyState
           tone="error"
           icon={TriangleAlert}
@@ -626,7 +626,7 @@ export default function SettingsPage() {
     <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-4 py-2.5">
       <span
         className={cn(
-          'flex items-center gap-1.5 text-[12.5px]',
+          'flex items-center gap-1.5 text-[0.78125rem]',
           dirty ? 'text-warning' : 'text-muted-foreground',
         )}
       >
@@ -637,7 +637,7 @@ export default function SettingsPage() {
         {dirty ? '有未保存的改动' : '配置已同步'}
       </span>
       {errorCount > 0 ? (
-        <span className="flex items-center gap-1 text-[12px] text-destructive">
+        <span className="flex items-center gap-1 text-[0.75rem] text-destructive">
           <TriangleAlert aria-hidden className="size-3.5" />
           {errorCount} 处待修正
         </span>
@@ -659,7 +659,6 @@ export default function SettingsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="系统设置"
-        description="保存后写入 config.toml 并热重载调度器，无需重启进程"
         badge={
           dirty ? (
             <Badge variant="warning" className="gap-1">
@@ -763,7 +762,7 @@ export default function SettingsPage() {
                 aria-invalid={Boolean(errors['schedule.cron'])}
                 className="max-w-[14rem] font-mono"
               />
-              <p className="mt-1.5 text-[11.5px] text-muted-foreground">
+              <p className="mt-1.5 text-[0.71875rem] text-muted-foreground">
                 例：<code className="text-foreground">0 9 * * *</code> 每天 9:00；
                 <code className="ml-1 text-foreground">30 7 * * 1-5</code> 工作日 7:30。
               </p>
@@ -881,7 +880,7 @@ export default function SettingsPage() {
                 }
                 spellCheck={false}
                 aria-invalid={Boolean(errors['network.base_url'])}
-                className="font-mono text-[12px]"
+                className="font-mono text-[0.75rem]"
               />
             </FormRow>
             <Separator />
@@ -901,7 +900,7 @@ export default function SettingsPage() {
                 }
                 spellCheck={false}
                 aria-invalid={Boolean(errors['network.live_base_url'])}
-                className="font-mono text-[12px]"
+                className="font-mono text-[0.75rem]"
               />
             </FormRow>
             <Separator />
@@ -921,7 +920,7 @@ export default function SettingsPage() {
                 }
                 spellCheck={false}
                 aria-invalid={Boolean(errors['network.manga_base_url'])}
-                className="font-mono text-[12px]"
+                className="font-mono text-[0.75rem]"
               />
             </FormRow>
           </SectionCard>
@@ -948,7 +947,7 @@ export default function SettingsPage() {
                 placeholder="0.0.0.0:23386"
                 spellCheck={false}
                 aria-invalid={Boolean(errors['web.bind'])}
-                className="max-w-[14rem] font-mono text-[12px]"
+                className="max-w-[14rem] font-mono text-[0.75rem]"
               />
             </FormRow>
             <Separator />
@@ -1003,7 +1002,7 @@ export default function SettingsPage() {
                             ? '输入新令牌；留空表示不修改'
                             : '留空表示不校验'
                       }
-                      className="pr-9 font-mono text-[12px]"
+                      className="pr-9 font-mono text-[0.75rem]"
                     />
                     <button
                       type="button"
@@ -1032,13 +1031,13 @@ export default function SettingsPage() {
                   ) : null}
                 </div>
               )}
-              <p className="mt-1.5 text-[11.5px] text-muted-foreground">
+              <p className="mt-1.5 text-[0.71875rem] text-muted-foreground">
                 已配置的令牌不会回传明文，页面只显示「已设置」。清空并保存会取消校验，WebUI 变为免登录。
               </p>
               {tokenCleared ? (
                 <div className="mt-2 flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2">
                   <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warning" />
-                  <p className="text-[11.5px] leading-relaxed text-foreground">
+                  <p className="text-[0.71875rem] leading-relaxed text-foreground">
                     保存后将关闭令牌校验：任何能访问该端口的人都能操作本实例。
                     请只在本机或可信内网使用，不要把免登录实例暴露到公网。
                   </p>
@@ -1052,7 +1051,7 @@ export default function SettingsPage() {
                 value={settings.db_path}
                 readOnly
                 disabled
-                className="max-w-[20rem] font-mono text-[12px]"
+                className="max-w-[20rem] font-mono text-[0.75rem]"
               />
             </FormRow>
           </SectionCard>
@@ -1065,7 +1064,7 @@ export default function SettingsPage() {
             icon={BellRing}
             description="只有勾选的渠道会收到运行结果推送；未勾选任何渠道等于不推送。"
             footer={
-              <p className="text-[11.5px] text-muted-foreground">
+              <p className="text-[0.71875rem] text-muted-foreground">
                 当前已选：
                 <span className="ml-1 font-medium text-foreground">
                   {activeChannels.length === 0
@@ -1085,7 +1084,7 @@ export default function SettingsPage() {
                     onClick={() => toggleChannel(channel)}
                     aria-pressed={active}
                     className={cn(
-                      'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12.5px] font-medium',
+                      'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[0.78125rem] font-medium',
                       'transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                       active
                         ? 'border-brand bg-brand-muted text-brand'
@@ -1134,7 +1133,7 @@ export default function SettingsPage() {
                               ? '已配置，留空表示不修改'
                               : field.placeholder
                         }
-                        className="min-w-[12rem] flex-1 font-mono text-[12px] sm:max-w-[22rem]"
+                        className="min-w-[12rem] flex-1 font-mono text-[0.75rem] sm:max-w-[22rem]"
                       />
                       {cleared ? (
                         <Badge variant="warning">将清空</Badge>
@@ -1172,7 +1171,7 @@ export default function SettingsPage() {
                     next.notify.telegram_chat_id = value;
                   });
                 }}
-                className="max-w-[16rem] font-mono text-[12px]"
+                className="max-w-[16rem] font-mono text-[0.75rem]"
                 spellCheck={false}
               />
             </FormRow>
@@ -1298,10 +1297,10 @@ export default function SettingsPage() {
                   },
                 ].map((item) => (
                   <div key={item.label} className="flex items-baseline justify-between gap-3">
-                    <dt className="text-[12.5px] text-muted-foreground">{item.label}</dt>
+                    <dt className="text-[0.78125rem] text-muted-foreground">{item.label}</dt>
                     <dd
                       className={cn(
-                        'min-w-0 truncate text-right text-[12.5px]',
+                        'min-w-0 truncate text-right text-[0.78125rem]',
                         item.mono && 'font-mono',
                         item.tone === 'destructive'
                           ? 'text-destructive'
@@ -1326,7 +1325,7 @@ export default function SettingsPage() {
             icon={Info}
             description="bili-routine-rs 是非官方项目，使用风险自负。"
           >
-            <div className="flex flex-col gap-2 text-[12.5px] leading-relaxed text-muted-foreground">
+            <div className="flex flex-col gap-2 text-[0.78125rem] leading-relaxed text-muted-foreground">
               <p>
                 本工具只调用 B 站官方 Web API，不绕过验证码、不提供「保证不被风控」的承诺；
                 任务之间保留随机延迟，用于降低请求规律性。
@@ -1337,14 +1336,14 @@ export default function SettingsPage() {
               <p className="flex flex-wrap items-center gap-2">
                 <span>开源协议：</span>
                 <Badge variant="outline" className="font-mono">
-                  {versionQuery.data?.license ?? 'AGPL-3.0-only'}
+                  {versionQuery.data?.license ?? 'AGPL-3.0'}
                 </Badge>
                 <span>通过网络提供服务时，需按 AGPL 第 13 条提供完整对应源码。</span>
               </p>
               {versionQuery.data?.source ? (
                 <p className="flex flex-wrap items-center gap-1.5">
                   <span>源码：</span>
-                  <code className="break-all font-mono text-[11.5px] text-foreground">
+                  <code className="break-all font-mono text-[0.71875rem] text-foreground">
                     {versionQuery.data.source}
                   </code>
                 </p>
@@ -1395,7 +1394,7 @@ export default function SettingsPage() {
           role="status"
           aria-live="polite"
         >
-          <span className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-[12px] text-muted-foreground shadow-lg">
+          <span className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-[0.75rem] text-muted-foreground shadow-lg">
             <Loader2 aria-hidden className="size-3.5 animate-spin" />
             正在写入 config.toml 并重载调度器…
           </span>

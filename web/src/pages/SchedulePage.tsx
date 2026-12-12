@@ -673,10 +673,10 @@ export default function SchedulePage() {
   if (loadError) {
     return (
       <div className="flex flex-col gap-5">
-        <PageHeader title="任务调度" icon={Waypoints} description="Cron、并发、执行间隔与时区。" />
+        <PageHeader title="任务调度" icon={Waypoints} />
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-[13px]"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-[0.8125rem]"
         >
           <span className="inline-flex items-center gap-2">
             <Info className="size-4 shrink-0 text-destructive" aria-hidden />
@@ -701,7 +701,6 @@ export default function SchedulePage() {
             {STATUS_META[schedulerState].label}
           </Badge>
         }
-        description="这里只管「什么时候跑、跑多快」；每个任务自身的开关与参数在「每日任务」页。"
         actions={
           <>
             <Button variant="outline" onClick={resetDraft} disabled={!dirty || saving}>
@@ -791,8 +790,8 @@ export default function SchedulePage() {
           <div className="grid gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
             <Card>
               <CardHeader className="pb-3">
-                <CardTitle className="text-[15px]">执行计划</CardTitle>
-                <p className="text-[12.5px] text-muted-foreground">
+                <CardTitle className="text-[0.9375rem]">执行计划</CardTitle>
+                <p className="text-[0.78125rem] text-muted-foreground">
                   Cron 用 5 段写法：<code className="font-mono">分 时 日 月 星期</code>，按下面的时区解释。
                 </p>
               </CardHeader>
@@ -813,7 +812,7 @@ export default function SchedulePage() {
                       spellCheck={false}
                       aria-invalid={Boolean(touched.cron && issueOf('cron'))}
                       className={cn(
-                        'h-9 max-w-[16rem] font-mono text-[13px]',
+                        'h-9 max-w-[16rem] font-mono text-[0.8125rem]',
                         touched.cron && issueOf('cron') && 'border-destructive',
                       )}
                     />
@@ -826,7 +825,7 @@ export default function SchedulePage() {
                         type="button"
                         onClick={() => applyPreset(preset)}
                         className={cn(
-                          'inline-flex h-7 items-center rounded-md border px-2 text-[11.5px] transition-colors duration-150',
+                          'inline-flex h-7 items-center rounded-md border px-2 text-[0.71875rem] transition-colors duration-150',
                           draft.cron.trim() === preset.cron
                             ? 'border-brand/40 bg-brand-muted text-brand'
                             : 'border-border bg-card text-muted-foreground hover:border-border-hover hover:text-foreground',
@@ -867,7 +866,7 @@ export default function SchedulePage() {
                         <option key={zone} value={zone} />
                       ))}
                     </datalist>
-                    <span className="inline-flex items-center gap-1 text-[11.5px] text-muted-foreground">
+                    <span className="inline-flex items-center gap-1 text-[0.71875rem] text-muted-foreground">
                       <Globe className="size-3.5" aria-hidden />
                       {timezoneValid ? describeZoneOffset(timezone) : '无法识别'}
                     </span>
@@ -983,10 +982,10 @@ export default function SchedulePage() {
 
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <Label htmlFor="schedule-enabled" className="text-[13px] text-foreground">
+                    <Label htmlFor="schedule-enabled" className="text-[0.8125rem] text-foreground">
                       启用定时调度
                     </Label>
-                    <p className="mt-0.5 text-[11.5px] text-muted-foreground">
+                    <p className="mt-0.5 text-[0.71875rem] text-muted-foreground">
                       关闭后只能在「每日任务」页手动运行；保存后立即生效。
                     </p>
                   </div>
@@ -1006,7 +1005,7 @@ export default function SchedulePage() {
                     <RotateCcw className="size-4" aria-hidden />
                     撤销
                   </Button>
-                  <span className="text-[12px] text-muted-foreground">
+                  <span className="text-[0.75rem] text-muted-foreground">
                     {dirty ? '有未保存的改动' : '与 config.toml 一致'}
                   </span>
                 </div>
@@ -1016,12 +1015,12 @@ export default function SchedulePage() {
             <div className="flex flex-col gap-5">
               <Card>
                 <CardHeader className="pb-3">
-                  <CardTitle className="text-[15px]">下一次执行预览</CardTitle>
-                  <p className="text-[12.5px] text-muted-foreground">
+                  <CardTitle className="text-[0.9375rem]">下一次执行预览</CardTitle>
+                  <p className="text-[0.78125rem] text-muted-foreground">
                     保存前按表单里的 Cron 与时区推算；保存后以调度器回报的时间为准。
                   </p>
                 </CardHeader>
-                <CardContent className="space-y-3 text-[13px]">
+                <CardContent className="space-y-3 text-[0.8125rem]">
                   <PreviewLine
                     label="调度器已注册"
                     value={
@@ -1055,12 +1054,12 @@ export default function SchedulePage() {
                     />
                   ) : null}
                   {dirty && draft.enabled && nextRun?.reason ? (
-                    <p className="flex gap-2 rounded-md border border-border bg-secondary/60 px-2.5 py-2 text-[11.5px] leading-5 text-muted-foreground">
+                    <p className="flex gap-2 rounded-md border border-border bg-secondary/60 px-2.5 py-2 text-[0.71875rem] leading-5 text-muted-foreground">
                       <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                       {nextRun.reason}
                     </p>
                   ) : null}
-                  <div className="grid grid-cols-2 gap-2 border-t border-border pt-3 text-[12px]">
+                  <div className="grid grid-cols-2 gap-2 border-t border-border pt-3 text-[0.75rem]">
                     <Cell label="并发账号数" value={`${draft.maxConcurrency} 个`} />
                     <Cell
                       label="任务间隔"
@@ -1077,9 +1076,9 @@ export default function SchedulePage() {
 
               <Card>
                 <CardHeader className="pb-3">
-                  <CardTitle className="text-[15px]">说明</CardTitle>
+                  <CardTitle className="text-[0.9375rem]">说明</CardTitle>
                 </CardHeader>
-                <CardContent className="space-y-2.5 text-[12.5px] leading-relaxed text-muted-foreground">
+                <CardContent className="space-y-2.5 text-[0.78125rem] leading-relaxed text-muted-foreground">
                   <p className="flex gap-2">
                     <AlarmClock className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                     Cron 5 段依次是<code className="font-mono">分 时 日 月 星期</code>，
@@ -1141,16 +1140,16 @@ function FieldRow({
 }) {
   return (
     <div className="min-w-0">
-      <Label htmlFor={htmlFor} className="text-[13px] font-medium text-foreground">
+      <Label htmlFor={htmlFor} className="text-[0.8125rem] font-medium text-foreground">
         {label}
       </Label>
       <div className="mt-1.5">{children}</div>
       {error ? (
-        <p role="alert" className="mt-1 text-[11.5px] text-destructive">
+        <p role="alert" className="mt-1 text-[0.71875rem] text-destructive">
           {error}
         </p>
       ) : hint ? (
-        <p className="mt-1 text-[11.5px] text-muted-foreground">{hint}</p>
+        <p className="mt-1 text-[0.71875rem] text-muted-foreground">{hint}</p>
       ) : null}
     </div>
   );
@@ -1161,7 +1160,7 @@ function CronSummary({ parsed }: { parsed: CronParseResult | null }) {
   if (!parsed) return null;
   if (!parsed.ok) {
     return (
-      <span className="inline-flex items-center gap-1 text-[11.5px] text-destructive">
+      <span className="inline-flex items-center gap-1 text-[0.71875rem] text-destructive">
         <Info className="size-3.5" aria-hidden />
         {parsed.problem}
       </span>
@@ -1169,7 +1168,7 @@ function CronSummary({ parsed }: { parsed: CronParseResult | null }) {
   }
   const text = describeCron(parsed);
   return (
-    <span className="inline-flex items-center gap-1 text-[11.5px] text-muted-foreground">
+    <span className="inline-flex items-center gap-1 text-[0.71875rem] text-muted-foreground">
       <Clock3 className="size-3.5" aria-hidden />
       {text}
     </span>
@@ -1224,18 +1223,18 @@ function PreviewLine({
 }) {
   return (
     <div className="flex items-baseline justify-between gap-3">
-      <span className="shrink-0 text-[12.5px] text-muted-foreground">{label}</span>
+      <span className="shrink-0 text-[0.78125rem] text-muted-foreground">{label}</span>
       <span className="min-w-0 text-right">
         <span
           className={cn(
-            'block font-mono text-[12.5px] tabular',
+            'block font-mono text-[0.78125rem] tabular',
             muted ? 'text-subtle-foreground' : 'text-foreground',
           )}
         >
           {value}
         </span>
         {extra ? (
-          <span className="block text-[11px] text-muted-foreground">{extra}</span>
+          <span className="block text-[0.6875rem] text-muted-foreground">{extra}</span>
         ) : null}
       </span>
     </div>
@@ -1245,8 +1244,8 @@ function PreviewLine({
 function Cell({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
-      <p className="text-[11px] text-muted-foreground">{label}</p>
-      <p className="truncate text-[12.5px] text-foreground" title={value}>
+      <p className="text-[0.6875rem] text-muted-foreground">{label}</p>
+      <p className="truncate text-[0.78125rem] text-foreground" title={value}>
         {value}
       </p>
     </div>

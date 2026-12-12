@@ -176,20 +176,20 @@ function RecentRow({ entry, accountName }: { entry: LogEntry; accountName: strin
               <Activity aria-hidden className="size-3" />
             </span>
           )}
-          <span className="truncate text-[13px] font-medium text-foreground">
+          <span className="truncate text-[0.8125rem] font-medium text-foreground">
             {accountName ?? (entry.account_id === null ? '系统' : `账号 #${entry.account_id}`)}
           </span>
           <Badge variant="outline" className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
             {entry.task_type}
           </Badge>
-          <span className={cn('shrink-0 text-[11.5px] font-medium', level)}>{label}</span>
+          <span className={cn('shrink-0 text-[0.71875rem] font-medium', level)}>{label}</span>
         </div>
-        <p className="mt-0.5 truncate text-[12px] text-muted-foreground" title={entry.message}>
+        <p className="mt-0.5 truncate text-[0.75rem] text-muted-foreground" title={entry.message}>
           {entry.message || '—'}
         </p>
       </div>
       <time
-        className="tabular shrink-0 text-[11.5px] text-subtle-foreground"
+        className="tabular shrink-0 text-[0.71875rem] text-subtle-foreground"
         dateTime={entry.created_at}
         title={formatDateTime(entry.created_at)}
       >
@@ -335,10 +335,7 @@ export default function DashboardPage() {
   if (firstError && accounts.length === 0) {
     return (
       <div className="flex flex-col gap-5">
-        <PageHeader
-          title="总览"
-          description="所有账号今天的执行情况与最近一次运行记录"
-        />
+        <PageHeader title="总览" />
         <EmptyState
           tone="error"
           icon={TriangleAlert}
@@ -359,7 +356,6 @@ export default function DashboardPage() {
     <div className="flex flex-col gap-5">
       <PageHeader
         title="总览"
-        description="所有账号今天的执行情况与最近一次运行记录"
         actions={
           <>
             <Button
@@ -477,11 +473,11 @@ export default function DashboardPage() {
             label="下次自动执行"
             value={
               schedulerEnabled ? (
-                <span className="text-[18px] leading-7">
+                <span className="text-[1.125rem] leading-7">
                   {status?.scheduler.next_run ? formatRelative(status?.scheduler.next_run) : '待计算'}
                 </span>
               ) : (
-                <span className="text-[18px] leading-7 text-muted-foreground">已暂停</span>
+                <span className="text-[1.125rem] leading-7 text-muted-foreground">已暂停</span>
               )
             }
             icon={CalendarClock}
@@ -497,14 +493,14 @@ export default function DashboardPage() {
         </StatGrid>
       )}
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
         {/* 最近执行 */}
         <section
           aria-labelledby="recent-runs-heading"
           className="flex flex-col overflow-hidden rounded-lg border border-border bg-card xl:col-span-2"
         >
           <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-            <h2 id="recent-runs-heading" className="text-[14px] font-semibold text-foreground">
+            <h2 id="recent-runs-heading" className="text-[0.875rem] font-semibold text-foreground">
               最近执行
             </h2>
             <Button variant="ghost" size="sm" onClick={() => nav('/logs')}>
@@ -565,12 +561,12 @@ export default function DashboardPage() {
         </section>
 
         {/* 快捷操作 + 待处理 */}
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-5">
           <section
             aria-labelledby="quick-actions-heading"
             className="rounded-lg border border-border bg-card p-4"
           >
-            <h2 id="quick-actions-heading" className="text-[14px] font-semibold text-foreground">
+            <h2 id="quick-actions-heading" className="text-[0.875rem] font-semibold text-foreground">
               快捷操作
             </h2>
             <div className="mt-3 flex flex-col gap-2">
@@ -638,7 +634,7 @@ export default function DashboardPage() {
             >
               <h2
                 id="problems-heading"
-                className="flex items-center gap-2 text-[14px] font-semibold text-foreground"
+                className="flex items-center gap-2 text-[0.875rem] font-semibold text-foreground"
               >
                 <TriangleAlert aria-hidden className="size-4 text-warning" />
                 需要处理
@@ -656,7 +652,7 @@ export default function DashboardPage() {
                     return (
                       <li key={account.id} className="flex items-center gap-2">
                         <AccountAvatar name={account.name} seed={account.id} size="xs" />
-                        <span className="min-w-0 flex-1 truncate text-[12.5px] text-foreground">
+                        <span className="min-w-0 flex-1 truncate text-[0.78125rem] text-foreground">
                           {account.name}
                         </span>
                         {meta ? (
@@ -685,7 +681,7 @@ export default function DashboardPage() {
       {/* 状态栏提示：调度状态 */}
       <Tooltip>
         <TooltipTrigger asChild>
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-subtle-foreground">
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.75rem] text-subtle-foreground">
             <span
               className={cn(
                 'inline-flex items-center gap-1.5',

@@ -297,8 +297,6 @@ export interface DailyTaskSettings {
  */
 export interface LiveMedalTaskSettings {
   enabled: boolean;
-  /** 0 表示全部点亮 */
-  max_light: number;
   /** 是否给每个牌子对应的直播间发弹幕 */
   danmaku: boolean;
   /** 弹幕内容，留空用「签到」 */

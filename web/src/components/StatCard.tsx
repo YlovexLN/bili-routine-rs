@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 指标卡。
  *
  * 规格要求「禁止彩色数据卡片堆砌」，所以默认外观是**中性**的：`bg-card` + 1px 边框，
@@ -97,15 +97,27 @@ export function StatCard({
   return (
     <div
       className={cn(
-        'flex flex-col rounded-lg border border-border bg-card p-4 transition-colors duration-150',
-        'hover:border-border-hover',
+        'group flex flex-col rounded-lg border border-border bg-card p-5 shadow-2xs',
+        'transition-[border-color,box-shadow,transform] duration-200',
+        'hover:-translate-y-px hover:border-border-hover hover:shadow-sm',
         className,
       )}
     >
       <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2">
-          {Icon ? <Icon aria-hidden className={cn('size-4 shrink-0', ICON_TONE[tone])} /> : null}
-          <span className="truncate text-[12.5px] font-medium text-muted-foreground">{label}</span>
+        <div className="flex min-w-0 items-center gap-2.5">
+          {Icon ? (
+            <span
+              className={cn(
+                'grid size-8 shrink-0 place-items-center rounded-md bg-secondary',
+                'transition-colors duration-200 group-hover:bg-brand-muted',
+              )}
+            >
+              <Icon aria-hidden className={cn('size-4', ICON_TONE[tone])} />
+            </span>
+          ) : null}
+          <span className="truncate text-[0.75rem] font-medium tracking-[0.01em] text-muted-foreground">
+            {label}
+          </span>
         </div>
         {extra ? <div className="shrink-0">{extra}</div> : null}
       </div>
@@ -113,24 +125,24 @@ export function StatCard({
       <div className="mt-2.5 flex flex-wrap items-baseline gap-x-1.5">
         <span
           className={cn(
-            'tabular text-[26px] font-semibold leading-none tracking-tight',
+            'tabular text-[1.875rem] font-semibold leading-none tracking-[-0.02em]',
             VALUE_TONE[tone],
           )}
         >
           {typeof value === 'number' ? formatNumber(value) : value}
         </span>
         {total !== undefined ? (
-          <span className="tabular text-[14px] font-medium text-subtle-foreground">
+          <span className="tabular text-[0.875rem] font-medium text-subtle-foreground">
             / {formatNumber(total)}
           </span>
         ) : null}
         {unit ? (
-          <span className="text-[12.5px] font-medium text-muted-foreground">{unit}</span>
+          <span className="text-[0.78125rem] font-medium text-muted-foreground">{unit}</span>
         ) : null}
       </div>
 
       {trend || hint ? (
-        <div className="mt-2 flex items-center gap-1 text-[12px]">
+        <div className="mt-2 flex items-center gap-1 text-[0.75rem]">
           {TrendIcon && trend ? (
             <TrendIcon aria-hidden className={cn('size-3.5 shrink-0', TREND_TONE[trend])} />
           ) : null}
@@ -159,5 +171,5 @@ export function StatGrid({
       : columns === 3
         ? 'sm:grid-cols-2 lg:grid-cols-3'
         : 'sm:grid-cols-2 lg:grid-cols-4';
-  return <div className={cn('grid grid-cols-1 gap-4', cols, className)}>{children}</div>;
+  return <div className={cn('grid grid-cols-1 gap-5', cols, className)}>{children}</div>;
 }

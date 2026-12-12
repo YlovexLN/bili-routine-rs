@@ -251,14 +251,6 @@ const TASK_FIELDS: Record<TaskId, readonly FieldDef[]> = {
   ]),
   live_medal: defineFields<'live_medal'>([
     {
-      key: 'max_light',
-      label: '单次最多点亮',
-      hint: '0 = 全部',
-      kind: 'number',
-      width: 'narrow',
-      min: 0,
-    },
-    {
       key: 'danmaku',
       label: '给每个牌子直播间发弹幕',
       hint: '房间来自粉丝牌',
@@ -657,7 +649,6 @@ export default function DailyTasksPage() {
       <PageHeader
         title="每日任务"
         icon={PlayCircle}
-        description="开关即时生效；参数改动需要点「保存」才落盘 —— 两条提交互不覆盖。"
         actions={
           <>
             <Button
@@ -683,7 +674,7 @@ export default function DailyTasksPage() {
           </>
         }
       >
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[0.8125rem] text-muted-foreground">
           <span>
             已启用{' '}
             <span className="tabular font-medium text-foreground">
@@ -716,14 +707,14 @@ export default function DailyTasksPage() {
               aria-pressed={active}
               onClick={() => setFilter(category.key)}
               className={cn(
-                'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12.5px] font-medium transition-colors duration-150',
+                'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[0.78125rem] font-medium transition-colors duration-150',
                 active
                   ? 'border-brand/40 bg-brand-muted text-brand'
                   : 'border-border bg-card text-muted-foreground hover:border-border-hover hover:text-foreground',
               )}
             >
               {category.label}
-              <span className="tabular text-[11px] opacity-70">{count}</span>
+              <span className="tabular text-[0.6875rem] opacity-70">{count}</span>
             </button>
           );
         })}
@@ -732,7 +723,7 @@ export default function DailyTasksPage() {
       {failedCount > 0 ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-[13px] text-foreground"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-[0.8125rem] text-foreground"
         >
           <span className="inline-flex items-center gap-2">
             <TriangleAlert className="size-4 shrink-0 text-destructive" aria-hidden />
@@ -777,7 +768,7 @@ export default function DailyTasksPage() {
             })}
       </Card>
 
-      <p className="flex items-start gap-2 text-[12px] leading-relaxed text-muted-foreground">
+      <p className="flex items-start gap-2 text-[0.75rem] leading-relaxed text-muted-foreground">
         <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
         所有任务都遵循「先查后做」，已完成的部分会自动跳过；随机延迟与并发数在「任务调度」页集中配置。
       </p>
@@ -824,7 +815,7 @@ function TaskTableHeader() {
     <div
       className={cn(
         GRID,
-        'hidden items-center border-b border-border bg-secondary/60 px-4 py-2 text-[11.5px] font-medium text-muted-foreground lg:grid',
+        'hidden items-center border-b border-border bg-secondary/60 px-4 py-2 text-[0.71875rem] font-medium text-muted-foreground lg:grid',
       )}
     >
       <span className="text-right tabular">#</span>
@@ -911,7 +902,7 @@ function TaskRow({
     <Badge variant="outline">无账号</Badge>
   ) : (
     <span
-      className="text-[13px] text-foreground"
+      className="text-[0.8125rem] text-foreground"
       title={accounts.map((account) => account.name).join('、')}
     >
       全部 <span className="tabular text-muted-foreground">{accounts.length}</span> 个
@@ -924,13 +915,13 @@ function TaskRow({
       运行中
     </Badge>
   ) : !enabled ? (
-    <span className="text-[12.5px] text-subtle-foreground">已停用</span>
+    <span className="text-[0.78125rem] text-subtle-foreground">已停用</span>
   ) : runInfo ? (
     <Badge variant={LOG_STATUS_META[asLogLevel(runInfo.latest.status)].variant}>
       {LOG_STATUS_META[asLogLevel(runInfo.latest.status)].label}
     </Badge>
   ) : (
-    <span className="text-[12.5px] text-subtle-foreground">暂无记录</span>
+    <span className="text-[0.78125rem] text-subtle-foreground">暂无记录</span>
   );
 
   return (
@@ -942,7 +933,7 @@ function TaskRow({
     >
       <div className={cn(GRID, 'items-center px-4 py-3')}>
         {/* 序号 */}
-        <span className="tabular hidden text-right text-[12px] text-subtle-foreground lg:block">
+        <span className="tabular hidden text-right text-[0.75rem] text-subtle-foreground lg:block">
           {order}
         </span>
 
@@ -967,7 +958,7 @@ function TaskRow({
                   onClick={onToggleExpanded}
                   aria-expanded={expanded}
                   aria-controls={panelId}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded text-left text-[13.5px] font-medium text-foreground transition-colors hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded text-left text-[0.84375rem] font-medium text-foreground transition-colors hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                 >
                   {meta.name}
                   <ChevronDown
@@ -979,7 +970,7 @@ function TaskRow({
                   />
                 </button>
               ) : (
-                <span className="text-[13.5px] font-medium text-foreground">{meta.name}</span>
+                <span className="text-[0.84375rem] font-medium text-foreground">{meta.name}</span>
               )}
               {meta.risky ? (
                 <Badge variant="warning">
@@ -993,7 +984,7 @@ function TaskRow({
                 </Badge>
               ) : null}
             </div>
-            <p className="mt-0.5 line-clamp-2 text-[12.5px] leading-5 text-muted-foreground">
+            <p className="mt-0.5 line-clamp-2 text-[0.78125rem] leading-5 text-muted-foreground">
               {meta.description}
             </p>
           </div>
@@ -1026,7 +1017,7 @@ function TaskRow({
         <div className="min-w-0">{accountBadge}</div>
 
         {/* 最近执行 */}
-        <div className="min-w-0 text-[12.5px]">
+        <div className="min-w-0 text-[0.78125rem]">
           {runInfo ? (
             <>
               <span
@@ -1036,7 +1027,7 @@ function TaskRow({
                 {formatRelative(runInfo.latest.created_at)}
               </span>
               {runInfo.successToday > 0 ? (
-                <span className="text-[11.5px] text-muted-foreground">
+                <span className="text-[0.71875rem] text-muted-foreground">
                   今日成功 {runInfo.successToday} 次
                 </span>
               ) : null}
@@ -1170,7 +1161,7 @@ function TaskPanel({ meta, panelId, config, runInfo, onSaved }: TaskPanelProps) 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_260px]">
         <div className="min-w-0">
           {meta.riskNote ? (
-            <div className="mb-4 flex gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-[12.5px] leading-5 text-foreground">
+            <div className="mb-4 flex gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-[0.78125rem] leading-5 text-foreground">
               <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
               <span>{meta.riskNote}</span>
             </div>
@@ -1196,11 +1187,11 @@ function TaskPanel({ meta, panelId, config, runInfo, onSaved }: TaskPanelProps) 
             <Button variant="ghost" onClick={handleReset} disabled={saving || !dirty}>
               撤销改动
             </Button>
-            <span className="text-[12px] text-muted-foreground">
+            <span className="text-[0.75rem] text-muted-foreground">
               {dirty ? '有未保存的改动' : '参数与磁盘上的配置一致'}
             </span>
             {problem ? (
-              <span role="alert" className="text-[12px] text-destructive">
+              <span role="alert" className="text-[0.75rem] text-destructive">
                 {problem}
               </span>
             ) : null}
@@ -1208,9 +1199,9 @@ function TaskPanel({ meta, panelId, config, runInfo, onSaved }: TaskPanelProps) 
         </div>
 
         <aside className="min-w-0 rounded-md border border-border bg-secondary/50 px-3 py-2.5">
-          <p className="text-[12px] font-medium text-foreground">配置说明</p>
-          <p className="mt-1 text-[12px] leading-5 text-muted-foreground">{meta.detail}</p>
-          <dl className="mt-2.5 space-y-1.5 text-[11.5px]">
+          <p className="text-[0.75rem] font-medium text-foreground">配置说明</p>
+          <p className="mt-1 text-[0.75rem] leading-5 text-muted-foreground">{meta.detail}</p>
+          <dl className="mt-2.5 space-y-1.5 text-[0.71875rem]">
             <div className="flex items-baseline justify-between gap-2">
               <dt className="text-muted-foreground">配置键</dt>
               <dd className="font-mono text-foreground">tasks.{meta.id}</dd>
@@ -1232,20 +1223,20 @@ function TaskPanel({ meta, panelId, config, runInfo, onSaved }: TaskPanelProps) 
           </dl>
           {runInfo ? (
             <details className="mt-2 group">
-              <summary className="cursor-pointer list-none text-[11.5px] text-muted-foreground hover:text-foreground">
+              <summary className="cursor-pointer list-none text-[0.71875rem] text-muted-foreground hover:text-foreground">
                 <span className="group-open:hidden">查看执行结果</span>
                 <span className="hidden group-open:inline">收起执行结果</span>
               </summary>
               <div className="mt-1.5 space-y-1.5">
-                <p className="break-words text-[11.5px] leading-5 text-muted-foreground">
-                  <span className="font-mono text-[11px] text-foreground">
+                <p className="break-words text-[0.71875rem] leading-5 text-muted-foreground">
+                  <span className="font-mono text-[0.6875rem] text-foreground">
                     [{runInfo.latest.task_type}]
                   </span>{' '}
                   {runInfo.latest.message}
                 </p>
                 {runInfo.latestFailed ? (
-                  <p className="break-words text-[11.5px] leading-5 text-destructive">
-                    <span className="font-mono text-[11px]">[失败]</span>{' '}
+                  <p className="break-words text-[0.71875rem] leading-5 text-destructive">
+                    <span className="font-mono text-[0.6875rem]">[失败]</span>{' '}
                     {runInfo.latestFailed.message}
                   </p>
                 ) : null}
@@ -1277,11 +1268,11 @@ function ParamField({
     return (
       <div className="flex min-h-9 items-center justify-between gap-3 border-b border-border pb-2">
         <div className="min-w-0">
-          <Label htmlFor={id} className="cursor-pointer text-[13px] font-medium text-foreground">
+          <Label htmlFor={id} className="cursor-pointer text-[0.8125rem] font-medium text-foreground">
             {field.label}
           </Label>
           {field.hint ? (
-            <p className="mt-0.5 text-[11.5px] leading-4 text-muted-foreground">{field.hint}</p>
+            <p className="mt-0.5 text-[0.71875rem] leading-4 text-muted-foreground">{field.hint}</p>
           ) : null}
         </div>
         <Switch
@@ -1296,7 +1287,7 @@ function ParamField({
 
   return (
     <div className="min-w-0">
-      <Label htmlFor={id} className="text-[13px] font-medium text-foreground">
+      <Label htmlFor={id} className="text-[0.8125rem] font-medium text-foreground">
         {field.label}
       </Label>
       <div className="mt-1.5 flex items-center gap-2">
@@ -1318,7 +1309,7 @@ function ParamField({
           )}
         />
         {field.hint ? (
-          <span className="shrink-0 text-[11.5px] text-muted-foreground">{field.hint}</span>
+          <span className="shrink-0 text-[0.71875rem] text-muted-foreground">{field.hint}</span>
         ) : null}
       </div>
     </div>

@@ -50,27 +50,27 @@ function NavButton({ item, active, collapsed, onNavigate }: NavButtonProps) {
       aria-current={active ? 'page' : undefined}
       aria-label={collapsed ? item.label : undefined}
       className={cn(
-        'group relative flex h-9 w-full items-center gap-2.5 rounded-md text-[13px] font-medium',
-        'transition-colors duration-150 outline-none',
+        'group relative flex h-9 w-full items-center gap-2.5 rounded-md text-[0.8125rem] font-medium',
+        'transition-[background-color,color,box-shadow] duration-150 ease-[var(--ease-out-quint)] outline-none',
         'focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar',
         collapsed ? 'justify-center px-0' : 'px-2.5',
         active
-          ? 'bg-secondary text-foreground'
-          : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
+          ? 'bg-brand-muted text-foreground shadow-2xs'
+          : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
       )}
     >
       <span
         aria-hidden
         className={cn(
-          'absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-r-full bg-brand transition-opacity duration-150',
+          'absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-brand shadow-[0_0_10px_var(--brand)] transition-opacity duration-150',
           active ? 'opacity-100' : 'opacity-0',
         )}
       />
       <Icon
         aria-hidden
         className={cn(
-          'size-4 shrink-0 transition-colors duration-150',
-          active ? 'text-brand' : 'text-subtle-foreground group-hover:text-muted-foreground',
+          'size-[1.0625rem] shrink-0 transition-colors duration-150',
+          active ? 'text-brand' : 'text-subtle-foreground group-hover:text-foreground',
         )}
       />
       {collapsed ? null : <span className="truncate">{item.label}</span>}
@@ -95,18 +95,16 @@ function Brand({ collapsed }: { collapsed: boolean }) {
         collapsed ? 'justify-center px-0' : 'px-4',
       )}
     >
-      <span
-        aria-hidden
-        className="grid size-7 shrink-0 place-items-center rounded-md bg-brand text-[13px] font-bold text-white"
-      >
-        B
-      </span>
+      <img
+        src={`${import.meta.env.BASE_URL}icon-128.png`}
+        alt="bili-routine-rs"
+        width={28}
+        height={28}
+        className="size-7 shrink-0 object-contain"
+      />
       {collapsed ? null : (
         <span className="min-w-0">
-          <span className="block truncate text-[13.5px] font-semibold leading-tight tracking-tight text-foreground">
-            bili-routine-rs
-          </span>
-          <span className="block truncate text-[11px] leading-tight text-subtle-foreground">
+          <span className="block truncate text-[0.84375rem] font-semibold leading-tight tracking-tight text-foreground">
             bili-routine-rs
           </span>
         </span>
@@ -130,7 +128,7 @@ function NavList({
       {NAV_SECTIONS.map((section, index) => (
         <div key={section.title ?? `section-${index}`} className="flex flex-col gap-0.5">
           {section.title && !collapsed ? (
-            <p className="mb-1 px-2.5 text-[11px] font-medium uppercase tracking-wider text-subtle-foreground">
+            <p className="mb-1.5 px-2.5 text-[0.6875rem] font-semibold uppercase tracking-[0.08em] text-subtle-foreground">
               {section.title}
             </p>
           ) : null}
@@ -163,7 +161,7 @@ function RuntimeFooter({
 
   if (collapsed) {
     return (
-      <div className="flex flex-col items-center gap-2 border-t border-border py-3">
+      <div className="flex flex-col items-center gap-2 py-1">
         <Tooltip>
           <TooltipTrigger asChild>
             <span className="grid size-6 place-items-center" aria-label={statusText}>
@@ -183,19 +181,19 @@ function RuntimeFooter({
   }
 
   return (
-    <div className="flex flex-col gap-2 border-t border-border px-4 py-3">
-      <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center gap-2 px-2 text-[0.75rem] text-muted-foreground">
         <span
           aria-hidden
           className={cn('size-1.5 shrink-0 rounded-full', dotClass, running > 0 && 'animate-pulse')}
         />
         <span className="truncate">{statusText}</span>
       </div>
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-mono text-[11px] text-subtle-foreground">
+      <div className="flex items-center justify-between gap-2 px-2">
+        <span className="font-mono text-[0.6875rem] text-subtle-foreground">
           {version ? `v${version.replace(/^v/, '')}` : '—'}
         </span>
-        <span className="text-[11px] text-subtle-foreground">AGPL-3.0</span>
+        <span className="text-[0.6875rem] text-subtle-foreground">AGPL-3.0</span>
       </div>
     </div>
   );
@@ -244,19 +242,23 @@ export function Sidebar({
         <Brand collapsed={collapsed} />
         <NavList collapsed={collapsed} />
 
-        <div className={cn('px-2', collapsed ? 'hidden' : 'block')}>
-          <a
-            href="https://github.com/"
-            target="_blank"
-            rel="noreferrer noopener"
-            className="flex h-8 items-center gap-2 rounded-md px-2.5 text-[12px] text-muted-foreground transition-colors duration-150 hover:bg-secondary/60 hover:text-foreground"
-          >
-            <Github aria-hidden className="size-3.5 shrink-0" />
-            <span className="truncate">源码与文档</span>
-          </a>
-        </div>
+        <div className="mt-auto border-t border-border/70 px-3 py-2.5">
+          {collapsed ? null : (
+            <a
+              href="https://github.com/YlovexLN/bili-routine-rs"
+              target="_blank"
+              rel="noreferrer noopener"
+              className="flex h-8 items-center gap-2 rounded-md px-2 text-[0.75rem] text-muted-foreground transition-colors duration-150 hover:bg-foreground/[0.05] hover:text-foreground"
+            >
+              <Github aria-hidden className="size-[0.9375rem] shrink-0" />
+              <span className="truncate">源码与文档</span>
+            </a>
+          )}
 
-        <RuntimeFooter collapsed={collapsed} runtime={runtime} />
+          {collapsed ? null : <div className="mx-2 my-2 border-t border-border/50" />}
+
+          <RuntimeFooter collapsed={collapsed} runtime={runtime} />
+        </div>
 
         <div className="border-t border-border p-2">
           <Button

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 账号首字母头像。
  *
  * 昵称首字母放在圆形色块里。色块用**固定调色板**按账号 id 取模，保证同一个账号
@@ -44,8 +44,8 @@ const PALETTE: readonly string[] = [
 
 const SIZE: Record<AvatarSize, { box: string; text: string; dot: string }> = {
   xs: { box: 'size-6 text-[10px]', text: 'text-[10px]', dot: 'size-1.5' },
-  sm: { box: 'size-8 text-[12px]', text: 'text-[12px]', dot: 'size-2' },
-  md: { box: 'size-10 text-[14px]', text: 'text-[14px]', dot: 'size-2.5' },
+  sm: { box: 'size-8 text-[0.75rem]', text: 'text-[0.75rem]', dot: 'size-2' },
+  md: { box: 'size-10 text-[0.875rem]', text: 'text-[0.875rem]', dot: 'size-2.5' },
   lg: { box: 'size-12 text-[17px]', text: 'text-[17px]', dot: 'size-3' },
 };
 

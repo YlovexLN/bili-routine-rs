@@ -53,32 +53,33 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        'flex flex-col items-center justify-center rounded-lg border border-dashed border-border text-center',
-        compact ? 'gap-2 px-4 py-6' : 'gap-3 px-6 py-12',
+        'flex flex-col items-center justify-center rounded-lg border border-border/70 text-center',
+        'bg-[radial-gradient(120%_120%_at_50%_0%,var(--muted)_0%,transparent_60%)]',
+        compact ? 'gap-2 px-4 py-6' : 'gap-3.5 px-6 py-14',
         className,
       )}
     >
       <span
         aria-hidden
         className={cn(
-          'grid place-items-center rounded-full border',
-          compact ? 'size-9' : 'size-11',
+          'grid place-items-center rounded-full border shadow-2xs',
+          compact ? 'size-9' : 'size-12',
           TONE_ICON_BOX[tone],
         )}
       >
-        <Icon className={compact ? 'size-4' : 'size-5'} />
+        <Icon className={compact ? 'size-4' : 'size-5'} strokeWidth={1.75} />
       </span>
       <div className="flex flex-col gap-1">
         <p
           className={cn(
             'font-medium text-foreground',
-            compact ? 'text-[13px]' : 'text-[14px]',
+            compact ? 'text-[0.8125rem]' : 'text-[0.875rem]',
           )}
         >
           {title}
         </p>
         {description ? (
-          <p className="mx-auto max-w-md text-[12.5px] leading-relaxed text-muted-foreground">
+          <p className="mx-auto max-w-[46ch] text-[0.78125rem] leading-relaxed text-muted-foreground">
             {description}
           </p>
         ) : null}

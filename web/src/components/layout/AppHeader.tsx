@@ -38,9 +38,6 @@ export interface HeaderRuntime {
 }
 
 export interface AppHeaderProps {
-  title: string;
-  /** 标题下方的面包屑/上级分组，可选。 */
-  subtitle?: string;
   runtime: HeaderRuntime;
   onOpenMobileMenu: () => void;
   onOpenNotifications: () => void;
@@ -54,7 +51,7 @@ function RuntimeBadge({ runtime }: { runtime: HeaderRuntime }) {
     <Badge
       variant="outline"
       className={cn(
-        'hidden h-7 gap-1.5 border-border px-2.5 text-[11.5px] font-medium sm:inline-flex',
+        'hidden h-7 gap-1.5 border-border px-2.5 text-[0.71875rem] font-medium sm:inline-flex',
         runningNow ? 'text-info' : 'text-muted-foreground',
       )}
       title={runningNow ? '正在执行任务的账号数' : schedulerEnabled ? '调度已启用，空闲中' : '调度已暂停'}
@@ -72,8 +69,6 @@ function RuntimeBadge({ runtime }: { runtime: HeaderRuntime }) {
 }
 
 export function AppHeader({
-  title,
-  subtitle,
   runtime,
   onOpenMobileMenu,
   onOpenNotifications,
@@ -85,7 +80,7 @@ export function AppHeader({
   const hasProblems = runtime.problems > 0;
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b border-border bg-background/85 px-4 backdrop-blur-sm sm:px-6">
+    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b border-border/80 bg-background/80 px-4 shadow-[0_1px_2px_rgb(16_24_40/0.03)] backdrop-blur-md sm:px-6">
       <Button
         type="button"
         variant="ghost"
@@ -97,20 +92,8 @@ export function AppHeader({
         <Menu className="size-4" />
       </Button>
 
-      <div className="min-w-0 flex-1">
-        {subtitle ? (
-          <p className="truncate text-[11px] leading-tight text-subtle-foreground">{subtitle}</p>
-        ) : null}
-        {/* 移动端抽屉里没有品牌标识，把产品名挂在标题上方，避免首屏只剩「总览」两个字 */}
-        {subtitle ? null : (
-          <p className="truncate text-[11px] leading-tight text-subtle-foreground lg:hidden">
-            bili-routine-rs
-          </p>
-        )}
-        <h2 className="truncate text-[14px] font-semibold leading-tight tracking-tight text-foreground">
-          {title}
-        </h2>
-      </div>
+      {/* 页面标题由正文里的 PageHeader 承担，顶栏只留工具条，避免同一标题出现两次 */}
+      <div className="min-w-0 flex-1" />
 
       <div className="flex shrink-0 items-center gap-1">
         <RuntimeBadge runtime={runtime} />
@@ -176,7 +159,7 @@ export function AppHeader({
             })}
             <DropdownMenuSeparator />
             <DropdownMenuLabel>当前主题</DropdownMenuLabel>
-            <div className="flex items-center gap-2 px-2 pb-1.5 text-[12.5px] text-muted-foreground">
+            <div className="flex items-center gap-2 px-2 pb-1.5 text-[0.78125rem] text-muted-foreground">
               <ActiveModeIcon className="size-3.5" />
               {MODE_META[mode].label}
             </div>

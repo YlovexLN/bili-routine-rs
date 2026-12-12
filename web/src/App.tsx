@@ -14,7 +14,6 @@ import { AlertTriangle } from 'lucide-react';
 
 import { EmptyState } from '@/components/EmptyState';
 import { AppLayout } from '@/components/layout/AppLayout';
-import { findActiveNav } from '@/components/layout/navigation';
 import { RouterProvider, usePathname, useNavigate } from '@/components/layout/router';
 import { Button } from '@/components/ui/button';
 import { ToastProvider } from '@/hooks/useToast';
@@ -74,33 +73,27 @@ function Routes() {
 
   if (pathname === '/login') return <LoginPage />;
 
-  const page = ((): { title: string; subtitle?: string; node: React.ReactNode } => {
+  // 页面标题统一由各页面的 PageHeader 负责，顶栏不再重复显示
+  const node = ((): React.ReactNode => {
     switch (pathname) {
       case '/':
-        return { title: '总览', subtitle: 'bili-routine-rs 工作台', node: <DashboardPage /> };
+        return <DashboardPage />;
       case '/accounts':
-        return { title: '账号管理', subtitle: '管理 · 账号', node: <AccountsPage /> };
+        return <AccountsPage />;
       case '/tasks':
-        return { title: '每日任务', subtitle: '管理 · 任务', node: <TasksPage /> };
+        return <TasksPage />;
       case '/schedule':
-        return { title: '任务调度', subtitle: '管理 · 调度', node: <SchedulePage /> };
+        return <SchedulePage />;
       case '/logs':
-        return { title: '执行日志', subtitle: '运维 · 日志', node: <LogsPage /> };
+        return <LogsPage />;
       case '/settings':
-        return { title: '系统设置', subtitle: '运维 · 设置', node: <SettingsPage /> };
+        return <SettingsPage />;
       default:
-        return {
-          title: findActiveNav(pathname)?.label ?? '页面不存在',
-          node: <NotFoundPage />,
-        };
+        return <NotFoundPage />;
     }
   })();
 
-  return (
-    <AppLayout title={page.title} subtitle={page.subtitle}>
-      {page.node}
-    </AppLayout>
-  );
+  return <AppLayout>{node}</AppLayout>;
 }
 
 export default function App() {

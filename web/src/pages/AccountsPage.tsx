@@ -18,6 +18,8 @@
 
 import * as React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { AddAccountDialog } from '@/components/AddAccountDialog';
 import {
   columnFilteringFeature,
   createColumnHelper,
@@ -89,7 +91,6 @@ import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { useNavigate } from '@/components/layout/router';
 import { useToast } from '@/hooks/useToast';
 import { cn } from '@/lib/utils';
 import { formatDateTime, formatRelative } from '@/lib/format';
@@ -195,7 +196,7 @@ function SortHeader({
       type="button"
       onClick={column.getToggleSortingHandler()}
       className={cn(
-        'inline-flex items-center gap-1 rounded-sm text-[12px] font-medium',
+        'inline-flex items-center gap-1 rounded-sm text-[0.75rem] font-medium',
         'transition-colors hover:text-foreground focus-visible:outline-none',
         sorted ? 'text-foreground' : 'text-muted-foreground',
         className,
@@ -248,7 +249,7 @@ function buildColumns(callbacks: ColumnCallbacks) {
 
     helper.accessor((row) => row.name, {
       id: 'name',
-      header: () => <span className="text-[12px] font-medium text-muted-foreground">账号</span>,
+      header: () => <span className="text-[0.75rem] font-medium text-muted-foreground">账号</span>,
       filterFn: 'includesString',
       sortFn: 'alphanumeric',
       cell: ({ row }) => {
@@ -263,10 +264,10 @@ function buildColumns(callbacks: ColumnCallbacks) {
               status={account.enabled ? 'success' : 'muted'}
             />
             <div className="min-w-0">
-              <p className="truncate text-[13px] font-medium text-foreground" title={account.name}>
+              <p className="truncate text-[0.8125rem] font-medium text-foreground" title={account.name}>
                 {account.name}
               </p>
-              <p className="mt-0.5 flex items-center gap-1.5 truncate text-[11.5px] text-subtle-foreground">
+              <p className="mt-0.5 flex items-center gap-1.5 truncate text-[0.71875rem] text-subtle-foreground">
                 <span className="font-mono">UID {account.uid || '—'}</span>
                 {group !== UNGROUPED_LABEL ? (
                   <span className="inline-flex items-center gap-0.5">
@@ -284,12 +285,12 @@ function buildColumns(callbacks: ColumnCallbacks) {
 
     helper.accessor((row) => groupOf(row), {
       id: 'group',
-      header: () => <span className="text-[12px] font-medium text-muted-foreground">分组</span>,
+      header: () => <span className="text-[0.75rem] font-medium text-muted-foreground">分组</span>,
       filterFn: 'includesString',
       cell: ({ getValue }) => {
         const group = getValue();
         return group === UNGROUPED_LABEL ? (
-          <span className="text-[12.5px] text-subtle-foreground">{UNGROUPED_LABEL}</span>
+          <span className="text-[0.78125rem] text-subtle-foreground">{UNGROUPED_LABEL}</span>
         ) : (
           <Badge variant="outline" className="gap-1 text-muted-foreground">
             <Layers aria-hidden className="size-3" />
@@ -301,26 +302,26 @@ function buildColumns(callbacks: ColumnCallbacks) {
 
     helper.accessor((row) => runStateOf(row, runningIds), {
       id: 'state',
-      header: () => <span className="text-[12px] font-medium text-muted-foreground">状态</span>,
+      header: () => <span className="text-[0.75rem] font-medium text-muted-foreground">状态</span>,
       enableColumnFilter: false,
       cell: ({ getValue }) => <RunStateBadge state={getValue()} />,
     }),
 
     helper.accessor((row) => (row.last_run_at ? Date.parse(row.last_run_at) : 0), {
       id: 'lastRun',
-      header: () => <span className="text-[12px] font-medium text-muted-foreground">最后执行</span>,
+      header: () => <span className="text-[0.75rem] font-medium text-muted-foreground">最后执行</span>,
       enableColumnFilter: false,
       sortFn: 'basic',
       cell: ({ row }) => {
         const account = row.original;
         if (!account.last_run_at) {
-          return <span className="text-[12.5px] text-subtle-foreground">从未执行</span>;
+          return <span className="text-[0.78125rem] text-subtle-foreground">从未执行</span>;
         }
         return (
           <div className="min-w-0">
-            <p className="text-[12.5px] text-foreground">{formatRelative(account.last_run_at)}</p>
+            <p className="text-[0.78125rem] text-foreground">{formatRelative(account.last_run_at)}</p>
             <p
-              className="tabular mt-0.5 truncate text-[11px] text-subtle-foreground"
+              className="tabular mt-0.5 truncate text-[0.6875rem] text-subtle-foreground"
               title={formatDateTime(account.last_run_at)}
             >
               {formatDateTime(account.last_run_at)}
@@ -332,17 +333,17 @@ function buildColumns(callbacks: ColumnCallbacks) {
 
     helper.accessor((row) => row.note, {
       id: 'note',
-      header: () => <span className="text-[12px] font-medium text-muted-foreground">备注 / 最近结果</span>,
+      header: () => <span className="text-[0.75rem] font-medium text-muted-foreground">备注 / 最近结果</span>,
       enableColumnFilter: false,
       enableSorting: false,
       cell: ({ row }) => {
         const account = row.original;
         const text = account.last_message || account.note;
-        if (!text) return <span className="text-[12.5px] text-subtle-foreground">—</span>;
+        if (!text) return <span className="text-[0.78125rem] text-subtle-foreground">—</span>;
         return (
           <p
             className={cn(
-              'line-clamp-2 max-w-[18rem] text-[12px] leading-relaxed',
+              'line-clamp-2 max-w-[18rem] text-[0.75rem] leading-relaxed',
               account.last_status === 'failed' || account.last_status === 'relogin'
                 ? 'text-warning'
                 : 'text-muted-foreground',
@@ -357,7 +358,7 @@ function buildColumns(callbacks: ColumnCallbacks) {
 
     helper.display({
       id: 'enabled',
-      header: () => <span className="text-[12px] font-medium text-muted-foreground">启用</span>,
+      header: () => <span className="text-[0.75rem] font-medium text-muted-foreground">启用</span>,
       cell: ({ row }) => {
         const account = row.original;
         return (
@@ -470,11 +471,11 @@ function EditDialog({ account, saving, onClose, onSubmit }: EditDialogProps) {
               aria-describedby={nameError ? 'edit-name-error' : undefined}
             />
             {nameError ? (
-              <p id="edit-name-error" className="text-[12px] text-destructive">
+              <p id="edit-name-error" className="text-[0.75rem] text-destructive">
                 {nameError}
               </p>
             ) : (
-              <p className="text-[12px] text-muted-foreground">最多 64 个字符</p>
+              <p className="text-[0.75rem] text-muted-foreground">最多 64 个字符</p>
             )}
           </div>
 
@@ -489,15 +490,15 @@ function EditDialog({ account, saving, onClose, onSubmit }: EditDialogProps) {
               aria-invalid={Boolean(noteError)}
             />
             {noteError ? (
-              <p className="text-[12px] text-destructive">{noteError}</p>
+              <p className="text-[0.75rem] text-destructive">{noteError}</p>
             ) : (
-              <p className="tabular text-[12px] text-muted-foreground">{note.length} / 200</p>
+              <p className="tabular text-[0.75rem] text-muted-foreground">{note.length} / 200</p>
             )}
           </div>
 
           <div className="flex items-center gap-2 rounded-md border border-border bg-secondary/60 px-3 py-2">
             <ShieldAlert aria-hidden className="size-4 shrink-0 text-subtle-foreground" />
-            <p className="text-[12px] text-muted-foreground">
+            <p className="text-[0.75rem] text-muted-foreground">
               凭据加密存储，任何页面与日志都不会显示 Cookie / Token 明文。
             </p>
           </div>
@@ -528,7 +529,6 @@ function EditDialog({ account, saving, onClose, onSubmit }: EditDialogProps) {
 // ------------------------------------------------------------------ 页面
 
 export default function AccountsPage() {
-  const nav = useNavigate();
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -542,6 +542,7 @@ export default function AccountsPage() {
   const [pagination, setPagination] = React.useState({ pageIndex: 0, pageSize: 20 });
   const [sorting, setSorting] = React.useState<SortingState>([]);
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({});
+  const [addOpen, setAddOpen] = React.useState(false);
 
   const accountsQuery = useQuery({
     queryKey: ['accounts'],
@@ -840,7 +841,6 @@ export default function AccountsPage() {
     <div className="flex flex-col gap-5">
       <PageHeader
         title="账号管理"
-        description="管理所有 B 站账号：启用、编辑备注、单个或批量执行"
         actions={
           <>
             <Button
@@ -863,7 +863,7 @@ export default function AccountsPage() {
               </TooltipTrigger>
               <TooltipContent>后端暂未支持批量导入</TooltipContent>
             </Tooltip>
-            <Button onClick={() => nav('/login')}>
+            <Button onClick={() => setAddOpen(true)}>
               <Plus aria-hidden />
               添加账号
             </Button>
@@ -938,7 +938,7 @@ export default function AccountsPage() {
                 onClick={() => setStateFilter(option.value)}
                 aria-pressed={stateFilter === option.value}
                 className={cn(
-                  'rounded-md px-2.5 py-1 text-[12.5px] font-medium transition-colors duration-150',
+                  'rounded-md px-2.5 py-1 text-[0.78125rem] font-medium transition-colors duration-150',
                   stateFilter === option.value
                     ? 'bg-brand-muted text-brand'
                     : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
@@ -987,7 +987,7 @@ export default function AccountsPage() {
         {/* 批量操作条：有选中才出现 */}
         {selectedCount > 0 ? (
           <div className="flex flex-wrap items-center gap-2 rounded-md border border-brand/30 bg-brand-muted px-3 py-2">
-            <span className="text-[12.5px] font-medium text-foreground">
+            <span className="text-[0.78125rem] font-medium text-foreground">
               已选 <span className="tabular text-brand">{selectedCount}</span> 个账号
             </span>
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
@@ -1045,7 +1045,7 @@ export default function AccountsPage() {
           title="还没有账号"
           description="扫码登录或粘贴 Cookie 添加第一个账号，之后就能在这里批量管理与执行。"
           action={
-            <Button onClick={() => nav('/login')}>
+            <Button onClick={() => setAddOpen(true)}>
               <Plus aria-hidden />
               添加账号
             </Button>
@@ -1081,7 +1081,7 @@ export default function AccountsPage() {
                         key={header.id}
                         scope="col"
                         className={cn(
-                          'h-10 whitespace-nowrap px-3 text-[12px] font-medium text-muted-foreground',
+                          'h-10 whitespace-nowrap px-3 text-[0.75rem] font-medium text-muted-foreground',
                           header.column.id === 'select' && 'w-10 pl-4',
                           header.column.id === 'enabled' && 'w-16 text-center',
                           header.column.id === 'actions' && 'w-12 text-right',
@@ -1144,19 +1144,19 @@ export default function AccountsPage() {
 
           {/* 分页 */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-2.5">
-            <p className="tabular text-[12px] text-muted-foreground">
+            <p className="tabular text-[0.75rem] text-muted-foreground">
               {total === 0 ? '无结果' : `显示 ${rangeStart}–${rangeEnd}，共 ${total} 个账号`}
               {selectedCount > 0 ? ` · 已选 ${selectedCount}` : ''}
             </p>
             <div className="flex items-center gap-2">
-              <label className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+              <label className="flex items-center gap-1.5 text-[0.75rem] text-muted-foreground">
                 每页
                 <select
                   value={pagination.pageSize}
                   onChange={(event) =>
                     setPagination({ pageIndex: 0, pageSize: Number(event.target.value) })
                   }
-                  className="h-7 rounded-md border border-input bg-card px-1.5 text-[12px] text-foreground"
+                  className="h-7 rounded-md border border-input bg-card px-1.5 text-[0.75rem] text-foreground"
                   aria-label="每页条数"
                 >
                   {PAGE_SIZE_OPTIONS.map((size) => (
@@ -1176,7 +1176,7 @@ export default function AccountsPage() {
                 >
                   <ChevronLeft aria-hidden />
                 </Button>
-                <span className="tabular min-w-14 text-center text-[12px] text-muted-foreground">
+                <span className="tabular min-w-14 text-center text-[0.75rem] text-muted-foreground">
                   {pageIndex + 1} / {pageCount}
                 </span>
                 <Button
@@ -1194,7 +1194,7 @@ export default function AccountsPage() {
         </div>
       )}
 
-      <p className="flex items-center gap-1.5 text-[12px] text-subtle-foreground">
+      <p className="flex items-center gap-1.5 text-[0.75rem] text-subtle-foreground">
         <ShieldAlert aria-hidden className="size-3.5" />
         凭据以 AEAD 加密存储，页面与日志不会显示 Cookie / Token 明文；执行结果一律以后端返回为准。
       </p>
@@ -1270,7 +1270,7 @@ export default function AccountsPage() {
       {accountsQuery.error && accounts.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-warning/30 bg-warning/5 px-3 py-2">
           <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-warning" />
-          <p className="text-[12px] text-muted-foreground">
+          <p className="text-[0.75rem] text-muted-foreground">
             刷新失败，当前显示的是上一次的数据：{errorMessage(accountsQuery.error)}
           </p>
           <Button
@@ -1283,6 +1283,12 @@ export default function AccountsPage() {
           </Button>
         </div>
       ) : null}
+
+      <AddAccountDialog
+        open={addOpen}
+        onOpenChange={setAddOpen}
+        onAdded={invalidate}
+      />
     </div>
   );
 }

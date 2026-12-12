@@ -78,6 +78,13 @@ export interface RequestOptions {
   headers?: Record<string, string>;
   /** 是否写 `X-CSRF-Token`，默认按方法自动判断。 */
   csrf?: boolean;
+  /**
+   * 不加 `/api` 前缀，按原样请求。
+   *
+   * 用于 `/auth`、`/logout` 这类挂在根路径下的端点——它们不在 `/api` 下，
+   * 之前漏配这个开关会导致请求打到不存在的 `/api/auth` 并收到 401。
+   */
+  rootPath?: boolean;
 }
 
 const WRITE_METHODS: ReadonlySet<HttpMethod> = new Set<HttpMethod>([
@@ -104,8 +111,13 @@ export function getCsrfToken(): string | null {
   return value && value.length > 0 ? value : null;
 }
 
-function buildUrl(path: string, query?: RequestOptions['query']): string {
-  const url = path.startsWith('/api/') || path === API_BASE ? path : `${API_BASE}${path}`;
+function buildUrl(
+  path: string,
+  query?: RequestOptions['query'],
+  rootPath?: boolean,
+): string {
+  const url =
+    rootPath || path.startsWith('/api/') || path === API_BASE ? path : `${API_BASE}${path}`;
   if (!query) return url;
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
@@ -151,7 +163,7 @@ function toApiError(payload: unknown, status: number): ApiError {
  * 这是唯一一处「信任后端形状」的地方 —— 边界校验在 `endpoints.ts` 的具体调用里按需做。
  */
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, query, signal, headers, csrf } = options;
+  const { method = 'GET', body, query, signal, headers, csrf, rootPath } = options;
   const isWrite = WRITE_METHODS.has(method);
   const shouldSendCsrf = csrf ?? isWrite;
 
@@ -166,7 +178,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
   let response: Response;
   try {
-    response = await fetch(buildUrl(path, query), {
+    response = await fetch(buildUrl(path, query, rootPath), {
       method,
       credentials: 'same-origin',
       headers: finalHeaders,

@@ -1,4 +1,4 @@
-import * as React from 'react';
+﻿import * as React from 'react';
 
 import { cn } from '@/lib/utils';
 
@@ -8,7 +8,7 @@ const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLI
       ref={ref}
       type={type}
       className={cn(
-        'flex h-9 w-full rounded-lg border border-input bg-card px-3 py-1 text-[13.5px] text-foreground transition-colors',
+        'flex h-9 w-full rounded-lg border border-input bg-card px-3 py-1 text-[0.84375rem] text-foreground transition-colors',
         'placeholder:text-muted-foreground',
         'focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30',
         'disabled:cursor-not-allowed disabled:opacity-50',
