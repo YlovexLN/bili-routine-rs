@@ -198,6 +198,23 @@ cargo run --release                              # 默认 0.0.0.0:23386
 - 按钮高 36px、图标 16-20px、动画 150-200ms；主按钮可用品牌色渐变与柔和投影。
 - 标题与说明加 `text-wrap: pretty`；正文行宽上限约 68 字符。
 
+### Windows 命令与编码
+
+本机是 Windows，默认编码不一定是 UTF-8，中文容易变乱码。执行命令时遵守：
+
+- 会话里有 `fl_bash` 时**优先用它**执行命令（按 UTF-8 处理，读中文文件更稳）；
+  没有 `fl_bash` 才用 PowerShell。
+- 必须用 `Get-Content` 时，**强制带上 `-Encoding UTF8`**。
+- 需要 Node 提取文件内容时：
+
+  ```bash
+  node -e "process.stdout.write(require('fs').readFileSync(process.argv[1], 'utf8'))" "文件名"
+  ```
+
+- **永远不要假设系统默认编码是 UTF-8**。
+- PowerShell 里读写含中文的文件，优先用原生方法 `[System.IO.File]::ReadAllText('文件名')`
+  或 `[System.IO.File]::ReadAllText('文件名', [System.Text.Encoding]::UTF8)`。
+
 ## 测试产物与临时文件
 
 测试和临时验证会留下大量垃圾文件。规则是：**只能生成在项目目录内**，并按生命周期分类处理。
