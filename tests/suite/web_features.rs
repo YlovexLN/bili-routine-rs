@@ -1,4 +1,4 @@
-//! 账号分组、批量导入、失败重试、执行耗时这四项后端能力的集成测试。
+﻿//! 账号分组、批量导入、失败重试、执行耗时这四项后端能力的集成测试。
 //!
 //! 全部打到本地 mock（见 `tests/support.rs`），不访问真实 B 站。
 
@@ -155,7 +155,7 @@ fn cookie_for(uid: &str) -> String {
 #[tokio::test]
 async fn account_group_round_trips_through_the_api() {
     let mock = MockServer::start().await;
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
     let _env = isolated_env(&dir);
     let app = build(&mock, &dir);
 
@@ -233,7 +233,7 @@ async fn account_group_round_trips_through_the_api() {
 }
 
 fn temp_store() -> (Store, tempfile::TempDir) {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
     let store = Store::open(dir.path().join("bili.db")).expect("store");
     (store, dir)
 }
@@ -274,7 +274,7 @@ fn group_is_written_to_the_database_not_just_the_view() {
 #[tokio::test]
 async fn import_creates_multiple_accounts_and_keeps_cookies_secret() {
     let mock = MockServer::start().await;
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
     let _env = isolated_env(&dir);
     let app = build(&mock, &dir);
 
@@ -340,7 +340,7 @@ async fn import_does_not_abort_on_a_bad_entry() {
         ..Default::default()
     };
     let mock = MockServer::start_with(initial).await;
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
     let _env = isolated_env(&dir);
     let app = build(&mock, &dir);
 
@@ -381,7 +381,7 @@ async fn import_does_not_abort_on_a_bad_entry() {
 #[tokio::test]
 async fn import_rejects_empty_and_oversized_batches() {
     let mock = MockServer::start().await;
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
     let _env = isolated_env(&dir);
     let app = build(&mock, &dir);
 
@@ -487,7 +487,7 @@ async fn wait_for_run_to_finish(
 /// 这正是重试该生效的场景。这里让整个客户端指向一个已关闭的端口。
 #[tokio::test]
 async fn failure_is_retried_max_retries_times() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
     let _env = isolated_env(&dir);
     write_config(2);
 
@@ -548,7 +548,7 @@ async fn failure_is_retried_max_retries_times() {
 
 #[tokio::test]
 async fn max_retries_zero_means_a_single_attempt() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
     let _env = isolated_env(&dir);
     write_config(0);
 
@@ -588,7 +588,7 @@ async fn max_retries_zero_means_a_single_attempt() {
 #[tokio::test]
 async fn relogin_is_not_retried() {
     let mock = MockServer::start().await;
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
     let _env = isolated_env(&dir);
     write_config(3);
     assert_eq!(
@@ -650,7 +650,7 @@ async fn relogin_is_not_retried() {
 #[tokio::test]
 async fn run_records_expose_duration_ms() {
     let mock = MockServer::start().await;
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
     let _env = isolated_env(&dir);
     let app = build(&mock, &dir);
 

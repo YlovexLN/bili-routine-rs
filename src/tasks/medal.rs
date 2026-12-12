@@ -7,9 +7,8 @@ use crate::bilibili::model::LiveMedalItem;
 /// 规则：
 /// * 只处理未点亮的（`is_lighted == 0`）；
 /// * 今日亲密度已满的牌子不用再点亮；
-/// * 按 `medal_id` 升序，最多取 `limit` 个（避免一次点亮几百个牌子）；
-/// * `limit == 0` 表示全部。
-pub fn medals_to_light(items: &[LiveMedalItem], limit: u32) -> Vec<u64> {
+/// * 按 `medal_id` 升序全部点亮（不再有数量上限）。
+pub fn medals_to_light(items: &[LiveMedalItem]) -> Vec<u64> {
     let mut ids: Vec<u64> = items
         .iter()
         .filter(|m| !m.lit() && m.medal_id > 0 && !m.today_full())
@@ -17,9 +16,6 @@ pub fn medals_to_light(items: &[LiveMedalItem], limit: u32) -> Vec<u64> {
         .collect();
     ids.sort_unstable();
     ids.dedup();
-    if limit > 0 {
-        ids.truncate(limit as usize);
-    }
     ids
 }
 
@@ -46,18 +42,17 @@ mod tests {
     #[test]
     fn picks_only_unlit() {
         let items = vec![medal(1, true, 0, 1500), medal(2, false, 0, 1500)];
-        assert_eq!(medals_to_light(&items, 0), vec![2]);
+        assert_eq!(medals_to_light(&items), vec![2]);
     }
 
     #[test]
-    fn respects_limit() {
+    fn lights_all_sorted() {
         let items = vec![
             medal(3, false, 0, 1500),
             medal(1, false, 0, 1500),
             medal(2, false, 0, 1500),
         ];
-        assert_eq!(medals_to_light(&items, 2), vec![1, 2]);
-        assert_eq!(medals_to_light(&items, 0), vec![1, 2, 3]);
+        assert_eq!(medals_to_light(&items), vec![1, 2, 3]);
     }
 
     #[test]
@@ -68,7 +63,7 @@ mod tests {
             medal(6, false, 0, 0),
         ];
         // id=0 是异常数据；亲密度已满的跳过；day_limit=0 视为无上限，仍要点亮
-        assert_eq!(medals_to_light(&items, 0), vec![6]);
+        assert_eq!(medals_to_light(&items), vec![6]);
     }
 
     #[test]
@@ -78,12 +73,12 @@ mod tests {
             medal(9, false, 0, 1500),
             medal(4, false, 0, 1500),
         ];
-        assert_eq!(medals_to_light(&items, 0), vec![4, 9]);
+        assert_eq!(medals_to_light(&items), vec![4, 9]);
     }
 
     #[test]
     fn empty_input() {
-        assert!(medals_to_light(&[], 5).is_empty());
+        assert!(medals_to_light(&[]).is_empty());
         assert_eq!(lit_count(&[]), 0);
     }
 

@@ -38,8 +38,6 @@ pub struct RunConfig {
     pub watch_max_steps: u32,
     pub share_aid: u64,
     pub coin_keep_count: u32,
-    /// 单次最多点亮几个粉丝勋章（0 = 全部）
-    pub live_medal_max: u32,
     /// 单次最多领取几项大会员权益（0 = 全部）
     pub vip_privilege_max: u32,
     /// 批量取关的目标 mid 列表（逗号分隔，仅 ENABLE_UNFOLLOW 打开且手动运行时生效）
@@ -690,7 +688,7 @@ impl TaskRunner {
         }
 
         let lit = lit_count(&medals);
-        let targets = medals_to_light(&medals, cfg.live_medal_max);
+        let targets = medals_to_light(&medals);
         self.log(
             account_id,
             TaskKind::LiveMedal.as_str(),
@@ -1304,7 +1302,6 @@ mod tests {
             watch_max_steps: 10,
             share_aid: 1,
             coin_keep_count: 1,
-            live_medal_max: 0,
             vip_privilege_max: 0,
             unfollow_uids: String::new(),
             danmaku_enabled: false,

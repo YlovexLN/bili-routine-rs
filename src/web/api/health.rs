@@ -90,7 +90,7 @@ pub async fn version() -> Json<VersionInfo> {
     Json(VersionInfo {
         name: "bili-routine-rs",
         version: crate::VERSION,
-        license: "AGPL-3.0-only",
+        license: "AGPL-3.0",
         source: env!("CARGO_PKG_REPOSITORY"),
     })
 }

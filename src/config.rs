@@ -108,8 +108,6 @@ impl Default for DailyTaskSettings {
 #[serde(default)]
 pub struct LiveMedalTaskSettings {
     pub enabled: bool,
-    /// 单次最多点亮几个（0 = 全部）
-    pub max_light: u32,
     /// 是否给每个牌子对应的直播间发送一条弹幕
     pub danmaku: bool,
     /// 弹幕内容；留空时用「签到」
@@ -124,7 +122,6 @@ impl Default for LiveMedalTaskSettings {
     fn default() -> Self {
         Self {
             enabled: true,
-            max_light: 0,
             danmaku: false,
             danmaku_text: "签到".to_string(),
             like: false,

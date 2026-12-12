@@ -1,4 +1,4 @@
-//! Web 层集成测试：认证、CSRF、账号 CRUD、健康检查、SSE 不阻塞。
+﻿//! Web 层集成测试：认证、CSRF、账号 CRUD、健康检查、SSE 不阻塞。
 //!
 //! 使用 `tower::ServiceExt::oneshot` 直接驱动路由，不起真实端口。
 
@@ -65,7 +65,7 @@ fn build_with(mock: &MockServer, dir: &tempfile::TempDir, token: &str) -> TestAp
 
 /// 配置了 `web.token` 的应用（大部分需要认证的用例用它）。
 fn build(mock: &MockServer) -> (TestApp, tempfile::TempDir) {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
     let app = build_with(mock, &dir, WEBUI_TOKEN);
     (app, dir)
 }
@@ -496,7 +496,7 @@ fn isolated_env(dir: &tempfile::TempDir, token: Option<&str>) -> EnvGuard {
 #[tokio::test]
 async fn starts_with_defaults_when_config_toml_is_absent() {
     let mock = MockServer::start().await;
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
     let _env = isolated_env(&dir, None);
 
     // 没有 config.toml：全部走内置默认值 —— 端口 23386、无访问令牌
@@ -542,7 +542,7 @@ async fn starts_with_defaults_when_config_toml_is_absent() {
 
 #[tokio::test]
 async fn missing_config_file_plus_env_webui_token_is_enforced() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
     let _env = isolated_env(&dir, Some("env-provided-webui-token"));
 
     // 环境变量只做 Docker 覆盖：没有 config.toml 时 WEBUI_TOKEN 依然生效
@@ -556,7 +556,7 @@ async fn missing_config_file_plus_env_webui_token_is_enforced() {
 #[tokio::test]
 async fn api_accounts_requires_token_when_web_token_configured() {
     let mock = MockServer::start().await;
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
     let _env = isolated_env(&dir, Some(WEBUI_TOKEN));
 
     // 配置了 web.token → 未带令牌访问 /api/accounts 必须 401
@@ -596,7 +596,7 @@ async fn api_accounts_requires_token_when_web_token_configured() {
 #[tokio::test]
 async fn api_accounts_is_public_when_web_token_is_empty() {
     let mock = MockServer::start().await;
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
     let _env = isolated_env(&dir, None);
 
     // 未配置 web.token → 免登录，同一请求返回 200

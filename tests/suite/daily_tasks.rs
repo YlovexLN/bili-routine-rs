@@ -20,7 +20,6 @@ fn run_config() -> RunConfig {
         watch_max_steps: 2,
         share_aid: 2,
         coin_keep_count: 1,
-        live_medal_max: 0,
         vip_privilege_max: 0,
         unfollow_uids: String::new(),
         danmaku_enabled: false,
@@ -53,7 +52,7 @@ struct Harness {
 }
 
 async fn harness(mock: &MockServer) -> Harness {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = project_temp_dir("t");
     let store = Arc::new(Store::open(dir.path().join("bili.db")).expect("store"));
     let crypto = Arc::new(CryptoKey::from_bytes(&[5u8; 32]).expect("key"));
     let jar = bili_routine_rs::bilibili::CookieJar::parse_cookie_header(&test_cookie());
@@ -402,7 +401,7 @@ async fn live_medal_all_lit_is_skipped() {
 }
 
 #[tokio::test]
-async fn live_medal_respects_max_limit() {
+async fn live_medal_lights_every_unlit_medal() {
     let mock = MockServer::start_with(MockState {
         medals: vec![(10, 0), (11, 0), (12, 0)],
         reward_watch: true,
@@ -413,8 +412,7 @@ async fn live_medal_respects_max_limit() {
     .await;
     let h = harness(&mock).await;
     let cancelled = AtomicBool::new(false);
-    let mut cfg = run_config();
-    cfg.live_medal_max = 2;
+    let cfg = run_config();
 
     let summary = h
         .runner
@@ -426,7 +424,8 @@ async fn live_medal_respects_max_limit() {
         outcome_of(&summary, "live_medal"),
         Some(StepOutcome::Success)
     );
-    assert_eq!(mock.snapshot().wear_calls, vec![10, 11]);
+    // 不再有「单次最多点亮」上限：未点亮的牌子全部点亮
+    assert_eq!(mock.snapshot().wear_calls, vec![10, 11, 12]);
 }
 
 #[tokio::test]

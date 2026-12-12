@@ -89,6 +89,22 @@ impl EnvGuard {
     }
 }
 
+/// 测试专用临时目录，**落在项目内**（`<项目>/.tools/tmp/tests`）。
+///
+/// 规则见 AGENTS.md「测试产物与临时文件」：测试生成的文件只能写在项目目录里，
+/// 不得写到系统临时目录。`TempDir` 的 Drop 会把它删掉，所以一次性产物自动清理。
+pub fn project_temp_dir(tag: &str) -> tempfile::TempDir {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(".tools")
+        .join("tmp")
+        .join("tests");
+    std::fs::create_dir_all(&base).expect("创建项目内测试临时目录");
+    tempfile::Builder::new()
+        .prefix(tag)
+        .tempdir_in(&base)
+        .expect("在项目内创建临时目录")
+}
+
 impl Drop for EnvGuard {
     fn drop(&mut self) {
         for (name, value) in &self.saved {
