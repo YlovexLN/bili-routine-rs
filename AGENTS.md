@@ -279,9 +279,14 @@ cargo run --release                              # 默认 0.0.0.0:23386
 
 ## 完成定义（DoD）
 
-- `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、
-  `cargo test --workspace` 全部通过。
-- `cd web && pnpm exec tsc --noEmit && pnpm exec vite build` 通过。
+> **验收默认在 GitHub Actions 跑，不在本机跑。**
+> 推送后由 `CI` workflow 执行 fmt / clippy / test / release build / 前端产物同步 / Docker 构建，
+> 以 CI 结果为准。本机只在两种情况下执行命令：用户明确要求（例如要看前端效果），
+> 或需要复现一个只有本机才能观察的问题。未经要求不要在本机跑整套验收。
+
+- CI 的 `test` 任务通过：`cargo fmt --check`、`cargo clippy -D warnings`、
+  `cargo test --workspace`、`cargo build --release`。
+- CI 的 `frontend` 任务通过：`pnpm exec tsc --noEmit`、`vite build`，且产物与源码同步（无 diff）。
 - Docker 镜像可构建；`docker compose up -d` 后 <http://localhost:23386> 可打开 WebUI。
 - 扫码登录后重启容器，账号仍在（数据在 `./data/bili.db`）。
 - 配置改动能通过 WebUI 保存并热生效（写 `config.toml`，Cron 与任务开关立即生效）。

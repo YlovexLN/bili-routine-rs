@@ -35,8 +35,7 @@
 - **实时日志**：SSE 推送任务日志到页面，同时落库到 SQLite。
 - **配置即文件**：主配置是 `config.toml`（含中文注释的模板见
   [`config.example.toml`](config.example.toml)），改完保存即热生效；只有密钥这类不适合进文件的东西才走环境变量。
-- **轻量**：模板与静态资源编译进二进制；前端是服务端渲染 + 原生 JS + htmx（本地内联，无 CDN），
-  样式/图标/动画用 Tailwind + Lucide + Motion 预生成静态文件，运行期不依赖 Node 或前端框架。
+- **轻量**：前端产物（React + Vite 构建）编译进二进制，单文件部署，运行期不依赖 Node，也不需要 CDN。
 
 ## 功能清单与实现状态
 
@@ -144,15 +143,15 @@ WEBHOOK_URL=            # 自定义，POST JSON {title, body, source}
 
 ## 截图
 
-> 截图占位：欢迎提交 PR 补充真实截图。
+> 当前版本（浅色主题）的真实界面，1440×900 无头浏览器截取，未包含任何账号信息。
 
-| 首页（账号 + 实时日志） | 扫码登录 |
+| 总览 | 登录 |
 | --- | --- |
-| ![首页占位](docs/screenshot-index.png) | ![登录占位](docs/screenshot-login.png) |
+| ![总览](docs/screenshot-index.png) | ![登录](docs/screenshot-login.png) |
 
-| 日志页 | 设置页 |
+| 执行日志 | 系统设置 |
 | --- | --- |
-| ![日志占位](docs/screenshot-logs.png) | ![设置占位](docs/screenshot-settings.png) |
+| ![执行日志](docs/screenshot-logs.png) | ![系统设置](docs/screenshot-settings.png) |
 
 ## 快速开始（10 分钟）
 
@@ -447,7 +446,7 @@ curl -H "Authorization: Bearer $WEBUI_TOKEN" http://localhost:23386/api/accounts
 - 多阶段构建：`cargo-chef` 预编译依赖 → 运行镜像基于 `gcr.io/distroless/cc-debian12:nonroot`。
 - 运行镜像只包含二进制（+ distroless 自带的 CA 证书与 glibc），以 uid 65532 非 root 运行。
 - 时区数据由 `chrono-tz` 编译期嵌入，运行期不依赖 `/usr/share/zoneinfo`；
-  模板与静态资源由 `askama` / `rust-embed` 嵌入二进制，运行期不读盘。
+  前端静态资源由 `rust-embed` 嵌入二进制，运行期不读盘。
 - 镜像里没有 `curl`/`wget`，健康检查用二进制自身：`bili-routine-rs --healthcheck`（成功返回 0）。
 - 容器工作目录是 `/data`，也就是 `config.toml` 的查找位置（compose 把 `./config.toml` 只读挂到这里）。
 - 实测（本仓库一次 release 构建）：二进制约 **7.8 MB**；进程空闲 RSS 约 **9 MB**（`WorkingSet`）。
@@ -468,7 +467,7 @@ cargo run                                        # 默认监听 0.0.0.0:23386
 
 - 集成测试使用**本地 mock** 的 B 站服务端（`tests/support.rs`），不会访问真实接口。
 - 单元测试在各自模块内（`#[cfg(test)] mod tests`）与 `src/selftests/`。
-- 前端第三方文件：`static/vendor/htmx.min.js`（htmx 1.9.12，BSD-2-Clause）。
+- 前端产物在 `static/`，由 Vite 生成；依赖清单见 `web/package.json` 与 `web/pnpm-lock.yaml`。
 - 测试与构建脚本都不需要联网（依赖已固定，见 `Cargo.lock`）。
 - `.vscode/` 里已备好 rust-analyzer 设置、构建/测试/运行任务与调试配置；
   调试用的 `ENCRYPTION_KEY` / `WEBUI_TOKEN` 从**你自己的环境变量**读取，不会写进仓库。
@@ -482,71 +481,40 @@ cargo run                                        # 默认监听 0.0.0.0:23386
 
 ### 前端开发
 
-WebUI 是**服务端渲染**的：Askama 渲染 HTML，浏览器只加载原生 JS + htmx。
-样式与图标在开发期用 Node 工具链生成，但**构建 Rust 二进制时不需要 Node**。
+WebUI 是 **React 18 + TypeScript** 单页应用，用 Vite 6 构建；产物输出到 `static/`，
+由 `rust-embed` 编进二进制，因此**构建 Rust 时不需要 Node**。
 
-| 用途 | 工具 | 产物 | 说明 |
-| --- | --- | --- | --- |
-| 样式 | Tailwind CSS 3.4 | `static/app.css` | 按模板里出现的类名裁剪 |
-| 图标 | Lucide（`lucide-static`） | `src/templates/icons.html` | 生成的 SVG 精灵表 |
-| 动画 | Motion（`@motionone/dom`） | `static/vendor/motion.min.js` | 暴露 `window.biliMotion`，尊重「减少动态效果」偏好 |
+| 用途 | 选型 | 说明 |
+| --- | --- | --- |
+| 框架 | React 18 + TypeScript（严格模式） | 源码在 `web/src/` |
+| 构建 | Vite 6，`base=/assets/` | 产物直接输出到 `../static/` |
+| 样式 | Tailwind CSS **v4** | CSS-first 配置，**没有** `tailwind.config.js` |
+| 组件 | shadcn/ui | 源码在 `web/src/components/ui/` |
+| 图标 | Lucide React | — |
+| 路由 | 自研极简 history 路由 | `web/src/components/layout/router.tsx`，不用 react-router |
 
-前端工程在 [`web/`](web)，用 pnpm 管理。**没有** React / Vue / Vite / WASM，
-仍然满足仓库「不引入重型前端框架」的约束——上面三个依赖只用来生成静态文件，
-运行期浏览器里既没有框架也没有构建产物之外的运行时。
+主题令牌定义在 `web/src/index.css` 的 `@theme inline` 里，是 CSS 变量而不是 JS 配置。
+新增颜色必须同时写 `:root` 与 `.dark` 两套值并在 `@theme inline` 映射 `--color-*`，
+否则 Tailwind 不会生成对应类名。
 
 #### 为什么产物要提交
 
-`static/app.css`、`static/vendor/motion.min.js`、`src/templates/icons.html` 是生成物，
-但**必须提交进 git**：
+`static/` 是构建产物，但**必须提交进 git**：项目主打「单二进制、`cargo build` 不依赖 Node」，
+`rust-embed` 直接把 `static/` 编进二进制，Docker 镜像因此只有 distroless + 一个二进制。
 
-- 项目主打「单二进制、`cargo build` 不依赖 Node」；`rust-embed` / `askama` 直接把这些文件
-  编进二进制。Docker 镜像因此只有 distroless + 一个二进制（见上面「镜像与体积」）。
-- 如果改成构建时现场生成，Dockerfile 就得引入 Node 阶段跑 `pnpm install`，
-  镜像会从约 10 MB 涨到几百 MB，违背轻量约束。
+代价是：**改了前端源码必须手动重建产物**，否则嵌入的还是旧资产。
 
-代价是：**改了模板或样式后必须手动重建产物**，否则线上缺样式（Tailwind 是裁剪式生成，
-模板里新增的类名不会自己出现）。CI 的 `frontend` 任务会重跑构建并用 `git diff` 校验，
-产物不同步会直接失败。
-
-#### 改了样式或模板之后
+#### 改了前端之后
 
 ```bash
 cd web
-pnpm install          # 首次或依赖变动时
-pnpm run build        # = tailwindcss 编译 app.css + 生成图标 + esbuild 打包 motion
+pnpm add <包名>         # 加依赖用这个，不要全量 pnpm install
+pnpm exec tsc --noEmit  # 类型检查
+pnpm exec vite build    # 产物输出到 ../static/
 ```
 
-然后把重新生成的 `static/app.css`、`static/vendor/motion.min.js`、
-`src/templates/icons.html` 与源码**一起提交**。
-
-- 涉及哪些文件：模板改 `src/templates/*.html`；`static/app.js`（页面脚本）是手写文件，
-  不属于 `pnpm run build` 的产物，但其里用到的 Tailwind 类名也参与裁剪；
-  颜色/字体/断点改 `web/tailwind.config.mjs`；
-  组件级样式（`.field`、`.logbox`、`.qr-box`、`.toast` 等）改 `web/src/input.css`；
-  动画封装改 `web/src/motion.ts`。
-- `tailwind.config.mjs` 扫描的是 `../src/templates/**/*.html` 与 `../static/**/*.js`，
-  所以在 `.js` 里动态拼出的类名（如 `classList.toggle('opacity-70', ...)`）同样会被收进 CSS。
-- esbuild 的 postinstall（下载平台二进制）由 `web/pnpm-workspace.yaml` 的
-  `allowBuilds.esbuild` 与 `onlyBuiltDependencies` 放行，这两项已提交；本机 pnpm 11.9.0
-  实测 `pnpm run build` 可正常完成。如果换用其它 pnpm 版本后出现
-  `ERR_PNPM_IGNORED_BUILDS: Ignored build scripts: esbuild`，执行一次 `pnpm approve-builds`
-  放行 esbuild 即可。
-- `web/node_modules/` 已被 `.gitignore` 与 `.dockerignore` 排除，不会进仓库也不会进镜像。
-
-#### 加一个图标
-
-1. 在 `web/scripts/build-icons.mjs` 的 `ICONS` 数组里加上 lucide 图标名（如 `'trash-2'`，
-   名字取自 [lucide.dev](https://lucide.dev/icons/)）；
-2. 重新 `pnpm run build`，它会生成 `src/templates/icons.html`（**勿手改**，文件头有注释）；
-3. 模板里这样用（`base.html` 已 `{% include "icons.html" %}`）：
-
-   ```html
-   <svg class="icon"><use href="#i-trash-2"/></svg>
-   ```
-
-   `.icon` 控制基线尺寸（`h-4 w-4`），需要更大时叠加 Tailwind 尺寸类，
-   如 `<svg class="icon h-5 w-5 text-brand-400">`。图标数量以 `ICONS` 数组为准。
+然后把 `static/` 里的新产物与源码**一起提交**，再 `cargo build` 让新资产嵌入二进制。
+仅跑 `vite build` 不重新 `cargo build` 的话，页面不会变化。
 
 ### 新增一个可配置项时
 
@@ -641,4 +609,4 @@ CI 会校验 `AGENTS.md` 与 `.agents/` 结构是否完整。
 ## 致谢
 
 - [bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect)：B 站 API 的社区文档。
-- [axum](https://github.com/tokio-rs/axum)、[askama](https://github.com/djc/askama)、[rusqlite](https://github.com/rusqlite/rusqlite)、[htmx](https://htmx.org/) 等开源项目。
+- [axum](https://github.com/tokio-rs/axum)、[rusqlite](https://github.com/rusqlite/rusqlite)、[React](https://react.dev/)、[Vite](https://vite.dev/)、[Tailwind CSS](https://tailwindcss.com/) 等开源项目。

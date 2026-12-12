@@ -28,8 +28,8 @@
 - [ ] `task_logs` / `runs` 表有记录
 - [ ] 投币：先查 `coin/today/exp`，再投；重复运行不会重复投币
 - [ ] 设置页保存后 Cron 立即生效（`/api/tasks/status` 的 `scheduler.cron` 变化）
-- [ ] 每个任务页 `/tasks/<id>` 能打开并保存（10 个 id 全试一遍：
-      `daily`、`live_medal`、`live_sign`、`live_danmaku`、`vip_sign`、`vip_privilege`、
+- [ ] 每个任务页 `/tasks/<id>` 能打开并保存（8 个 id 全试一遍：
+      `daily`、`live_medal`、`vip_sign`、`vip_privilege`、
       `manga`、`silver2coin`、`unfollow`、`charge`）
 - [ ] 任务页保存后，`config.toml` 里对应的 `[tasks.<id>]` 段确实变化，且无需重启进程
 
