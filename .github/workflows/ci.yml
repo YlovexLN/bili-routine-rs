@@ -171,7 +171,14 @@ jobs:
         with:
           node-version: 22
 
-      - uses: pnpm/action-setup@v4
+      # 不用 pnpm/action-setup：它在 setup-node 之后仍然安装失败（版本本身在 npm 上存在），
+      # 直接按 package.json 的 packageManager 用 npm 全局安装，少一层黑盒。
+      - name: install pnpm
+        run: |
+          PNPM_VERSION=$(node -p "require('./web/package.json').packageManager.replace(/^pnpm@/, '')")
+          echo "installing pnpm@$PNPM_VERSION"
+          npm install -g "pnpm@$PNPM_VERSION"
+          pnpm --version
 
       - uses: actions/setup-node@v4
         with:
