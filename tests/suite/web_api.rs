@@ -1,4 +1,4 @@
-﻿//! Web 层集成测试：认证、CSRF、账号 CRUD、健康检查、SSE 不阻塞。
+//! Web 层集成测试：认证、CSRF、账号 CRUD、健康检查、SSE 不阻塞。
 //!
 //! 使用 `tower::ServiceExt::oneshot` 直接驱动路由，不起真实端口。
 
@@ -205,7 +205,12 @@ async fn token_auth_works_and_wrong_token_fails() {
 #[tokio::test]
 async fn session_login_sets_cookies_and_requires_csrf() {
     let mock = MockServer::start().await;
-    let (app, _dir) = build(&mock);
+    // 这个用例会真的 POST /api/settings，服务端要 Settings::load() + save()。
+    // 用隔离的 CONFIG_FILE/ENCRYPTION_KEY，否则在干净检出（CI 没有 config.toml、
+    // 也没导出 ENCRYPTION_KEY）时 load 直接失败，返回 500 而不是预期的 4xx。
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
+    let _env = isolated_env(&dir, Some(WEBUI_TOKEN));
+    let app = build_with(&mock, &dir, WEBUI_TOKEN);
 
     let response = app
         .router
@@ -372,7 +377,10 @@ async fn account_crud_via_api() {
 #[tokio::test]
 async fn settings_validation_rejects_bad_cron() {
     let mock = MockServer::start().await;
-    let (app, _dir) = build(&mock);
+    // 同上：这里也要先 current() 读配置，干净检出下必须给隔离的 CONFIG_FILE。
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
+    let _env = isolated_env(&dir, Some(WEBUI_TOKEN));
+    let app = build_with(&mock, &dir, WEBUI_TOKEN);
     // 新语义：/api/settings 的载荷就是整份 Settings，cron 在 settings.schedule.cron
     let mut payload = Settings::clone(&app.state.settings);
     payload.schedule.cron = "not a cron".into();
