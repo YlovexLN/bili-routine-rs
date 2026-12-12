@@ -1,7 +1,11 @@
+<p align="center">
+  <img src="web/public/icon-256.png" width="128" alt="bili-routine-rs" />
+</p>
+
 # bili-routine-rs（哔哩日常）
 
 [![CI](https://github.com/OWNER/bili-routine-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/bili-routine-rs/actions/workflows/ci.yml)
-[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.75%2B-orange.svg)](https://www.rust-lang.org/)
 
 > **非官方项目，仅用于个人学习与账号日常任务，遵守 B 站服务条款，风险自负。**
@@ -51,7 +55,7 @@
 | 漫画：记一次阅读 | — | ⛔ | — | 需要模拟翻页阅读，属模拟用户行为，不做 |
 | 大会员漫画权益：漫读券 | **开** | ✅ | `[tasks.vip_privilege]` | 走权益接口 `type=3`（漫画福利券） |
 | 银瓜子换硬币：每天一次 | **开** | ✅ | `[tasks.silver2coin]` | 先查钱包，< 700 跳过；端点未收录于公开文档，见下 |
-| 直播粉丝牌：点亮 | **开** | ✅ | `[tasks.live_medal]` | 只点亮未点亮的，受 `max_light` 限制 |
+| 直播粉丝牌：点亮 | **开** | ✅ | `[tasks.live_medal]` | 只点亮未点亮的，全部点亮 |
 | 直播粉丝牌：发弹幕 | **关** | ✅ | `[tasks.live_medal]` `danmaku` | 直播间取自账号已有粉丝牌，`POST /msg/send`；被禁言/拉黑/隐藏/未开播的牌子跳过 |
 | 运行结果推送（7 渠道） | 按配置 | ✅ | `[notify]` | 见「推送」一节 |
 | 批量取关 | **关** | ✅ | `[tasks.unfollow]` | 仅手动运行、仅处理 `uids` 列出的 mid |
@@ -324,7 +328,6 @@ WebUI 提供了图形化入口：
 | `tasks.daily.share_aid` | int | `1705676063` | 分享/观看使用的视频 av 号 |
 | `tasks.daily.coin_keep_count` | int | `1` | 投币后至少保留的硬币数（0 = 不保留） |
 | `tasks.live_medal.enabled` | bool | `true` | 点亮未点亮的粉丝牌（弹幕/点赞也受此开关控制） |
-| `tasks.live_medal.max_light` | int | `0` | 单次最多点亮几个，0 = 全部 |
 | `tasks.live_medal.danmaku` | bool | `false` | 给每个牌子对应的直播间发弹幕 |
 | `tasks.live_medal.danmaku_text` | string | `"签到"` | 弹幕内容，最多 100 字，留空用「签到」 |
 | `tasks.live_medal.like` | bool | `false` | 给每个牌子对应的直播间点赞（无官方文档，失败跳过） |
