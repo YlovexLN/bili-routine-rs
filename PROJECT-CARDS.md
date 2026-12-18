@@ -1,4 +1,4 @@
-<!-- deep-ptc:project-cards v1 next=R11,F1,Q1,T22 -->
+<!-- deep-ptc:project-cards v1 next=R11,F1,Q1,T23 -->
 # Project cards
 
 > Maintained by Deep PTC in DeepSeek Harness: edit in a Deep PTC conversation, view 特点卡片 / Project cards.
@@ -15,7 +15,7 @@
 
 
 ## Completed tasks / 已完成任务
-<!-- card id=tasks kind=tasks rev=21 updated=2026-12-12T15:32:32.779Z -->
+<!-- card id=tasks kind=tasks rev=22 updated=2026-12-12T15:39:29.697Z -->
 
 - **T1** [done] 初始化 git 仓库，提交全部应纳入的文件，推送到 https://github.com/YlovexLN/bili-r — 初始化 git 仓库，166 文件提交并推送到 GitHub main（0344df1）；.gitignore 补充忽略 config.toml，密钥/数据/缓存均未入库。 (12/01)
 - **T2** [done] 把「直播签到」和「直播间弹幕」不再作为独立任务列出，归并到直播粉丝牌功能下，因为要签到/发弹幕的直播间就是按账号已有粉丝 — 直播任务并入粉丝牌并推送：任务 10→8，新增按粉丝牌房间发弹幕与点赞，2 个提交推到 GitHub main（8c84e53）。 (12/02)
@@ -38,6 +38,7 @@
 - **T19** [done] 把当前工作区的改动提交并推送到 origin/main。 (12/12)
 - **T20** [done] 删除 docs/ 下 17 张旧界面截图，用当前界面重拍 4 张替换 README 展示。 (12/12)
 - **T21** [done] 提交并推送本次仓库整理的改动。 (12/12)
+- **T22** [done] 把当前工作区剩余的改动提交并推送。 (12/12)
 
 
 ## 测试产物与临时文件
