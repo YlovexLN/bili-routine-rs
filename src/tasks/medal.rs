@@ -175,12 +175,18 @@ mod tests {
         let empty = HashSet::new();
         let black = parse_uid_filter("103").expect("black");
         let kept = filter_medals(&all, &empty, &black, 21);
-        assert_eq!(kept.iter().map(|m| m.target_id).collect::<Vec<_>>(), vec![101]);
+        assert_eq!(
+            kept.iter().map(|m| m.target_id).collect::<Vec<_>>(),
+            vec![101]
+        );
 
         // 白名单生效时黑名单被忽略
         let white = parse_uid_filter("103").expect("white");
         let kept = filter_medals(&all, &white, &black, 21);
-        assert_eq!(kept.iter().map(|m| m.target_id).collect::<Vec<_>>(), vec![103]);
+        assert_eq!(
+            kept.iter().map(|m| m.target_id).collect::<Vec<_>>(),
+            vec![103]
+        );
     }
 
     #[test]

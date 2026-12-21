@@ -894,7 +894,8 @@ impl TaskRunner {
                     }
                 }
                 if n + 1 < times && cfg.room_interval_ms > 0 {
-                    tokio::time::sleep(Duration::from_millis(cfg.room_interval_ms.max(1_500))).await;
+                    tokio::time::sleep(Duration::from_millis(cfg.room_interval_ms.max(1_500)))
+                        .await;
                 }
             }
             if sent_in_room > 0 {
@@ -903,7 +904,9 @@ impl TaskRunner {
                     account_id,
                     TaskKind::LiveMedal.as_str(),
                     LogLevel::Info,
-                    format!("已在「{anchor}」的直播间 {room_id} 发送 {sent_in_room}/{times} 条弹幕"),
+                    format!(
+                        "已在「{anchor}」的直播间 {room_id} 发送 {sent_in_room}/{times} 条弹幕"
+                    ),
                 );
             } else if skipped_room {
                 skip += 1;

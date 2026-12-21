@@ -114,7 +114,12 @@ pub async fn create(
         body.group.as_deref(),
     )?;
     // 若用户显式填写了备注名（非空），以用户指定的名字覆盖
-    if let Some(custom_name) = body.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(custom_name) = body
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         account = account::update(
             &state.store,
             account.id,
@@ -228,7 +233,12 @@ async fn import_one(state: &AppState, item: ImportItem) -> Result<bool, (String,
         item.group.as_deref(),
     )
     .map_err(|err| (err.code().to_string(), err.to_string()))?;
-    if let Some(custom_name) = item.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(custom_name) = item
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let _ = account::update(
             &state.store,
             account.id,
