@@ -4,7 +4,7 @@
 
 # bili-routine-rs（哔哩日常）
 
-[![CI](https://github.com/OWNER/bili-routine-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/bili-routine-rs/actions/workflows/ci.yml)
+[![CI](https://github.com/YlovexLN/bili-routine-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/YlovexLN/bili-routine-rs/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.75%2B-orange.svg)](https://www.rust-lang.org/)
 
@@ -16,13 +16,11 @@
 ## 功能
 
 - **扫码登录**：WebUI 内生成二维码，手机 App 扫码确认即可完成登录，Cookie 加密入库。
-- **多账号管理**：启用/禁用、改名、删除、查看最近运行结果。
-- **10 个可独立配置的任务**，每个任务在 WebUI 有专属设置页（`/tasks/<id>`），也能直接写进 `config.toml`：
+- **多账号管理**：启用/禁用、改名、分组、批量导入、删除、查看最近运行结果。
+- **8 个可独立配置的任务**，均可在 WebUI 的 `/tasks` 页展开配置，也能直接写进 `config.toml`：
   - **每日任务**（全部先查后做，已完成的自动跳过）：登录检查、模拟观看（heartbeat 分多次上报）、
     分享视频、投币（先查今日投币经验，再计算最少需要投几枚，不会重复投、不会把硬币花光）
-  - **直播粉丝牌**：拉取全部粉丝勋章 → 只点亮「未点亮」的（只调用公开 Web 接口，**不送礼物、不产生任何消费**）
-  - **直播签到**
-  - **直播间弹幕**（默认关）
+  - **直播粉丝牌**：拉取全部粉丝勋章 → 只点亮「未点亮」的，并可按牌子对应的直播间发弹幕 / 点赞（默认关，只调用公开 Web 接口，**不送礼物、不产生任何消费**）
   - **大会员大积分签到**（非大会员自动跳过）
   - **大会员权益领取**（B 币券 / 漫读券等）
   - **哔哩哔哩漫画**：每日签到（先查状态，已签到跳过）
@@ -118,25 +116,22 @@
 
 支持 7 个渠道，配置后每次运行结束推送一条汇总（定时与手动都会推）。
 
-推送是本项目**唯一留在环境变量里的例外历史包袱**：渠道名与凭据目前仍从环境变量读取，
-`config.toml` 里的 `[notify]` 段会被保存下来、也在设置页可见，但**不会生效**（见「已知问题」）。
+渠道名与凭据直接配置在 `config.toml` 的 `[notify]` 段，或在 WebUI 的「系统设置 → 推送通知」中填写保存；
+保存后**立即热生效**，无需重启进程。凭据在 API 响应中以 `__KEEP__` 脱敏，不会回传明文。
 
-```dotenv
+```toml
+[notify]
 # 逗号分隔，可选 telegram / wecom / dingtalk / bark / pushplus / serverchan / webhook
-NOTIFY_CHANNELS=telegram,webhook
-
-# 各渠道凭据（用哪个填哪个，没填的渠道会自动跳过，不会报错）
-TELEGRAM_BOT_TOKEN=
-TELEGRAM_CHAT_ID=
-WECOM_WEBHOOK=          # 企业微信群机器人地址
-DINGTALK_WEBHOOK=       # 钉钉群机器人地址
-BARK_URL=               # 形如 https://api.day.app/你的key
-PUSHPLUS_TOKEN=
-SERVERCHAN_SENDKEY=     # sctp 开头会自动走 sctapi.ftqq.com
-WEBHOOK_URL=            # 自定义，POST JSON {title, body, source}
+channels = "telegram,webhook"
+telegram_bot_token = ""
+telegram_chat_id = ""
+wecom_webhook = ""       # 企业微信群机器人地址
+dingtalk_webhook = ""    # 钉钉群机器人地址
+bark_url = ""            # 形如 https://api.day.app/你的key
+pushplus_token = ""
+serverchan_sendkey = ""  # sctp 开头会自动走 sctapi.ftqq.com
+webhook_url = ""         # 自定义，POST JSON {title, body, source}
 ```
-
-使用 Docker 部署时，把这些写进 `.env` 即可（compose 文件中需要把它们传给容器）。
 
 推送内容只包含「账号名 + 每步结果 + 错误摘要」，发送前统一做脱敏；
 渠道地址必须是 `http(s)`，避免配置里出现 `file://` 之类的协议。
@@ -238,9 +233,9 @@ WebUI 提供了图形化入口：
 
 | 页面 | 作用 |
 | --- | --- |
-| `/tasks` | 任务总览：10 张卡片，显示每个任务当前是否开启，默认关闭的会标出来 |
-| `/tasks/<id>` | 单个任务的设置页：开关 + 该任务专属参数（如观看时长、投币保留数、直播间号） |
-| `/settings` | 全局设置：监听地址、Cron、并发数、请求延迟、时区、当前配置文件路径、推送渠道名 |
+| `/tasks` | 每日任务：8 个任务，支持行内开关即时生效与展开行编辑专属参数 |
+| `/schedule` | 任务调度：定时开关、Cron、并发数、失败重试、任务间隔与时区 |
+| `/settings` | 系统设置：外观主题、服务监听、WebUI 令牌、推送渠道与凭据、系统状态 |
 
 8 个任务 id（= `config.toml` 里的段名 = 页面 URL 的最后一段）：
 
@@ -311,11 +306,13 @@ WebUI 提供了图形化入口：
 | `schedule.enabled` | bool | `true` | 是否启用定时任务 |
 | `schedule.cron` | string | `"0 9 * * *"` | 5 段 Cron：分 时 日 月 星期 |
 | `schedule.max_concurrency` | int | `1` | 多账号并发数，1–8；单账号内部始终串行 |
+| `schedule.max_retries` | int | `0` | 账号整体失败后最多重试次数（0–3，0 = 不重试） |
 | `network.delay_min_secs` | int | `3` | 任务间随机延迟下限（秒） |
 | `network.delay_max_secs` | int | `10` | 随机延迟上限（秒），不得小于下限 |
 | `network.base_url` | string | `"https://api.bilibili.com"` | B 站 API 地址，仅自测/代理时改 |
 | `network.live_base_url` | string | `"https://api.live.bilibili.com"` | 直播接口地址 |
 | `network.manga_base_url` | string | `"https://manga.bilibili.com"` | 漫画接口地址 |
+| `network.passport_base_url` | string | `"https://passport.bilibili.com"` | 通行证/扫码登录接口地址 |
 | `tasks.daily.enabled` | bool | `true` | 每日任务总开关 |
 | `tasks.daily.login_check` | bool | `true` | 登录状态检查 |
 | `tasks.daily.watch` | bool | `true` | 模拟观看 |
@@ -329,7 +326,12 @@ WebUI 提供了图形化入口：
 | `tasks.live_medal.enabled` | bool | `true` | 点亮未点亮的粉丝牌（弹幕/点赞也受此开关控制） |
 | `tasks.live_medal.danmaku` | bool | `false` | 给每个牌子对应的直播间发弹幕 |
 | `tasks.live_medal.danmaku_text` | string | `"签到"` | 弹幕内容，最多 100 字，留空用「签到」 |
-| `tasks.live_medal.like` | bool | `false` | 给每个牌子对应的直播间点赞（无官方文档，失败跳过） |
+| `tasks.live_medal.danmaku_count` | int | `1` | 单直播间发送弹幕条数（1–10） |
+| `tasks.live_medal.like` | bool | `false` | 给每个牌子对应的直播间点赞（点赞 30 次可点亮，失败跳过） |
+| `tasks.live_medal.like_count` | int | `30` | 单直播间点赞次数（1–1000，按每批最多 50 次分批上报） |
+| `tasks.live_medal.whitelist_uids` | string | `""` | 主播 UID 白名单（逗号分隔；非空时仅处理白名单内主播，黑名单失效） |
+| `tasks.live_medal.blacklist_uids` | string | `""` | 主播 UID 黑名单（逗号分隔；白名单为空时跳过这些主播） |
+| `tasks.live_medal.skip_level` | int | `0` | 自动跳过达到该等级及以上的粉丝牌（0 = 不限制，如 21） |
 | `tasks.live_medal.room_interval_ms` | int | `800` | 每个直播间请求之间的额外等待（毫秒） |
 | `tasks.vip_sign.enabled` | bool | `true` | 大会员大积分签到 |
 | `tasks.vip_privilege.enabled` | bool | `true` | 大会员权益领取 |
@@ -341,27 +343,19 @@ WebUI 提供了图形化入口：
 | `tasks.charge.enabled` | bool | `false` | B 币券充电 |
 | `tasks.charge.up_mid` | int | `0` | 充电对象 UP 主 mid，0 表示不执行 |
 | `tasks.charge.bp_num` | int | `5` | 每次充电贝壳数，2–9999 |
-| `notify.channels` | string | `""` | 推送渠道，逗号分隔，留空不推送（⚠️ 当前不生效，见「已知问题」） |
-| `notify.telegram_bot_token` … `notify.webhook_url` | string | `""` | 各渠道凭据（⚠️ 同上，当前不生效） |
+| `notify.channels` | string | `""` | 推送渠道，逗号分隔，留空不推送（保存后热生效） |
+| `notify.telegram_bot_token` … `notify.webhook_url` | string | `""` | 各渠道凭据（保存后热生效，API 响应返回 `__KEEP__` 脱敏） |
 
 > 环境变量优先级**高于** `config.toml`。也就是说容器里设了 `PORT`，`web.bind` 的端口部分就会被它覆盖。
 > 想让 `config.toml` 说了算，就不要在 `.env` / `compose` 里设同名变量。
 
-## 已知问题（文档与代码的一致性）
+## 配置与部署注意事项
 
-迁移到 `config.toml` 的过程中，以下几处代码还没有跟上，先在这里如实说明，避免踩坑：
-
-1. **推送配置不读 `config.toml`。** `[notify]` 段能被保存、能在设置页看到，但实际推送走的是
-   环境变量 `NOTIFY_CHANNELS` 及各渠道凭据（`Notifier::from_env()`）。配置了 `[notify]` 却收不到推送时，
-   请改用环境变量。
-2. **`CONFIG_FILE` 覆盖对 `Settings::load()` 有效，但对 WebUI 保存无效。**
-   `Settings::save()` 直接写死默认的 `config.toml`。用 `CONFIG_FILE` 指向别的路径时，
-   启动会读那个文件，但在 WebUI 里保存会写回工作目录下的 `config.toml`，两边就分叉了。
-   容器部署不受影响（默认路径正好是 `/data/config.toml`）。
-3. **`CONFIG_FILE` 在 `apply_env_overrides()` 里只是一句空操作**（读出来又丢掉）。
-   真正决定路径的是 `config_path()`，结果是一样的，只是这段代码容易误读。
-4. **`config.toml` 里的 `db_path` 不参与容器部署。** compose 用 `DB_PATH=/data/bili.db` 覆盖它，
-   因为容器的工作目录是 `/data`，相对路径会落到数据卷里，不如显式写绝对路径清晰。
+1. **推送、调度与访问令牌支持热生效**：在 WebUI 保存设置后，会写入当前 `CONFIG_FILE`（默认 `config.toml`），
+   定时调度、推送渠道与凭据、WebUI 访问令牌均立即生效；修改 `web.bind`、`db_path`、`timezone` 或 `schedule.max_concurrency` 需要重启生效。
+2. **容器内的 `config.toml` 挂载**：默认 `docker-compose.yml` 以只读挂载 `./config.toml:/data/config.toml:ro`；
+   若需要在容器内通过 WebUI 持久化保存配置，请把挂载改为可读写（去掉 `:ro`）。
+3. **`config.toml` 里的 `db_path` 在容器部署中被 `DB_PATH=/data/bili.db` 覆盖**，确保 SQLite 稳定落在数据卷内。
 
 ## Cron 配置
 
@@ -399,14 +393,16 @@ curl -H "Authorization: Bearer $WEBUI_TOKEN" http://localhost:23386/api/accounts
 | GET | `/api/health` | 健康检查（服务状态、版本、数据库连通性），**无需认证** |
 | GET | `/api/version` | 版本与许可证信息，**无需认证** |
 | GET | `/api/accounts` | 账号列表（不含 Cookie） |
-| POST | `/api/accounts` | 添加账号：`{"cookie": "..."}` 或 `{"qrcode_key": "..."}` |
-| PATCH | `/api/accounts/:id` | 改名 / 启用禁用 / 更新 Cookie |
+| POST | `/api/accounts` | 添加账号：`{"cookie": "..."}` 或 `{"qrcode_key": "..."}`（可选 `name` / `group`） |
+| POST | `/api/accounts/import` | 批量导入账号（最多 50 条，逐条校验并随机延迟） |
+| PATCH | `/api/accounts/:id` | 改名 / 改分组 / 改备注 / 启用禁用 / 更新 Cookie |
 | DELETE | `/api/accounts/:id` | 删除账号 |
 | POST | `/api/accounts/:id/run` | 手动运行单个账号；`id=0` 且 `{"all": true}` 运行全部启用账号 |
 | GET | `/api/login/qrcode` | 生成登录二维码（返回 SVG 与一次性 key） |
 | GET | `/api/login/poll?qrcode_key=...` | 轮询扫码状态 |
 | GET | `/api/logs/stream` | SSE 实时日志流 |
 | GET | `/api/logs/recent?limit=100` | 最近日志 |
+| GET | `/api/logs/runs?limit=50` | 最近运行记录（含触发方式、状态与耗时 `duration_ms`） |
 | GET | `/api/tasks/status` | 调度状态 + 各账号今日任务完成情况 |
 | GET | `/api/settings` | 读取整份配置 |
 | POST | `/api/settings` | 保存整份配置（写 `config.toml`） |
@@ -558,10 +554,9 @@ A：正常。`WEBUI_TOKEN` 现在是可选的，没配置就免登录，适合�
 A：B 站登录态失效，去「扫码登录」重新扫一次即可，会覆盖旧 Cookie 而不会产生重复账号。
 
 **Q：粉丝牌日常具体做了什么？会花我的钱吗？**
-A：只做两件事，都不花钱：(1) 用 `GetMyMedals` 拉出你所有粉丝勋章，**只点亮「未点亮」**的那些
-（`fansMedal/wear`），已点亮或今日亲密度已满的跳过；(2) 直播签到（先查 `WebGetSignInfo`，
-已签到/活动已下线都会自动跳过）。**不送任何礼物**——包括免费礼物，因为送礼涉及真实消费和余额
-校验，本项目不做。想看亲密度增长，请手动在直播间看播或送礼。
+A：基于账号已有的粉丝勋章列表（`GetMyMedals`），默认**只点亮「未点亮」**的勋章（`fansMedal/wear`），
+已点亮或今日亲密度已满的自动跳过；可选开启给对应直播间发弹幕或点赞（默认均关闭，单房间禁言/未开播仅跳过该房间）。
+**不送任何礼物**——包括免费礼物，因为送礼涉及真实消费和余额校验，本项目不做。
 
 **Q：投币数量为什么不是固定 5 枚？**
 A：程序先查今日投币经验（每枚 10 经验、每日上限 50），再计算还差几枚，并受硬币余额与

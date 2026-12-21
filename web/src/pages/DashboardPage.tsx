@@ -1,18 +1,4 @@
-/**
- * 总览页。
- *
- * 数据来源（后端没有聚合接口，聚合全在前端算）：
- * * `GET /api/accounts`        —— 账号总数 / 正常账号数 / 最近执行
- * * `GET /api/tasks/status`    —— 调度器快照（下次执行、运行中账号）+ 每账号今日任务完成位
- * * `GET /api/logs/recent`     —— 最近执行记录（表格）+ 今日失败数
- *
- * 口径（见 {@link computeTodayStats} / {@link summarize}）：
- * * 今日已完成账号 = 今日至少有一条 `success` 日志的账号数
- * * 今日完成率     = 已完成的启用账号 / 已启用的账号
- * * 失败任务数     = 今日 `failed` 日志条数
- *
- * 页面**不放图表**：规格明确禁止堆砌无意义图表，这里只有指标卡 + 一张最近执行表 + 快捷操作。
- */
+/** 总览页：指标卡、最近执行记录与快捷操作。 */
 
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -52,23 +38,17 @@ import { useToast } from '@/hooks/useToast';
 import { cn } from '@/lib/utils';
 import { formatDateTime, formatRelative } from '@/lib/format';
 
-/** 一次拉多少条日志。后端上限 500，取满以覆盖一天的量。 */
 const STATS_LOG_LIMIT = 500;
 
 // ------------------------------------------------------------------ 统计口径
 
 interface TodayStats {
-  /** 今日成功日志条数（任务维度，一条 = 一次成功动作） */
   success: number;
-  /** 今日失败日志条数 */
   failed: number;
-  /** 成功率 = success / (success + failed)；无数据时为 null */
   rate: number | null;
-  /** 今日成功日志覆盖到的账号 id */
   doneAccountIds: Set<number>;
 }
 
-/** 日志是否属于「本机今天」（按浏览器本地时区切日）。 */
 function isToday(iso: string, now: Date): boolean {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return false;
@@ -79,12 +59,6 @@ function isToday(iso: string, now: Date): boolean {
   );
 }
 
-/**
- * 从近期日志算今日统计。
- *
- * `skipped` / `info` 不计入成功率分母：它们既不是成功也不是失败。
- * 样本上限是最近 `STATS_LOG_LIMIT` 条，日志量特别大的一天会低估。
- */
 function computeTodayStats(logs: readonly LogEntry[], now: Date = new Date()): TodayStats {
   let success = 0;
   let failed = 0;
@@ -109,7 +83,6 @@ function computeTodayStats(logs: readonly LogEntry[], now: Date = new Date()): T
   };
 }
 
-/** 把后端账号状态映射成统一的中文文案 + 徽标颜色。 */
 const ACCOUNT_STATUS: Record<AccountStatus, { label: string; variant: 'success' | 'warning' | 'destructive' }> = {
   success: { label: '执行成功', variant: 'success' },
   partial: { label: '部分完成', variant: 'warning' },
@@ -168,7 +141,7 @@ function RecentRow({ entry, accountName }: { entry: LogEntry; accountName: strin
         )}
       />
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {entry.account_id !== null ? (
             <AccountAvatar name={accountName ?? `#${entry.account_id}`} seed={entry.account_id} size="xs" />
           ) : (
@@ -179,7 +152,7 @@ function RecentRow({ entry, accountName }: { entry: LogEntry; accountName: strin
           <span className="truncate text-[0.8125rem] font-medium text-foreground">
             {accountName ?? (entry.account_id === null ? '系统' : `账号 #${entry.account_id}`)}
           </span>
-          <Badge variant="outline" className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
+          <Badge variant="outline" className="shrink-0 font-mono text-[0.65625rem] text-muted-foreground">
             {entry.task_type}
           </Badge>
           <span className={cn('shrink-0 text-[0.71875rem] font-medium', level)}>{label}</span>

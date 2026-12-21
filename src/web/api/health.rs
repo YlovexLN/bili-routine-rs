@@ -60,14 +60,21 @@ pub async fn health(State(state): State<AppState>) -> Json<HealthReport> {
             "degraded",
         ),
     };
+    let scheduler_status = state.scheduler.status().await;
+    // 未曾调用 reload/bootstrap（例如单测中直接构造 Scheduler）时，cron 为空，回退到配置默认值
+    let scheduler_enabled = if scheduler_status.cron.is_empty() {
+        state.settings.schedule.enabled
+    } else {
+        scheduler_status.enabled
+    };
     Json(HealthReport {
         status,
         version: crate::VERSION,
         uptime_secs: uptime_secs(),
         db,
         scheduler: SchedulerHealth {
-            enabled: state.settings.schedule.enabled,
-            running_accounts: state.scheduler.running().snapshot().len(),
+            enabled: scheduler_enabled,
+            running_accounts: scheduler_status.running_accounts.len(),
         },
     })
 }

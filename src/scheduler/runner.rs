@@ -100,13 +100,27 @@ impl Scheduler {
     }
 
     /// 推送一次运行汇总（未配置任何渠道时是空操作）。
+    ///
+    /// 优先从最新 `config.toml` 的 `[notify]` 构造，保证 WebUI 保存后无需重启即热生效；
+    /// 若配置未启用渠道则回退到构造时注入的 notifier（测试或旧环境变量场景）。
     async fn notify_summary(&self, trigger: RunTrigger, summaries: &[RunSummary]) {
-        let Some(notifier) = &self.notifier else {
-            return;
-        };
         if summaries.is_empty() {
             return;
         }
+        let configured = match Settings::load() {
+            Ok(settings) => match crate::notify::Notifier::from_config(&settings.notify) {
+                Ok(opt) => opt,
+                Err(err) => {
+                    tracing::warn!(error = %err, "解析推送配置失败，本次跳过推送");
+                    None
+                }
+            },
+            Err(_) => None,
+        };
+        let fallback = self.notifier.clone();
+        let Some(notifier) = configured.or(fallback) else {
+            return;
+        };
         let mut body = String::new();
         for summary in summaries {
             body.push_str(&format!(
@@ -411,7 +425,12 @@ pub fn run_config_from(settings: &Settings) -> RunConfig {
         unfollow_uids: t.unfollow.uids.clone(),
         danmaku_enabled: t.live_medal.danmaku,
         danmaku_text: t.live_medal.danmaku_text.clone(),
+        danmaku_count: t.live_medal.danmaku_count,
         live_like_enabled: t.live_medal.like,
+        live_like_count: t.live_medal.like_count,
+        medal_whitelist_uids: t.live_medal.whitelist_uids.clone(),
+        medal_blacklist_uids: t.live_medal.blacklist_uids.clone(),
+        medal_skip_level: t.live_medal.skip_level,
         room_interval_ms: t.live_medal.room_interval_ms,
         charge_up_mid: t.charge.up_mid,
         charge_bp_num: t.charge.bp_num,

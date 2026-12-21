@@ -1,17 +1,4 @@
-/*
- * BiliTask 设计令牌（Tailwind v4）。
- *
- * 设计语言：Linear / Vercel 风格的开发者工具 Dashboard。
- * * 层级靠「背景明度差 + 1px 边框」表达，不靠阴影和渐变。
- * * 品牌粉 #FB7299 只用于主要操作、选中态、重要数据与品牌标识。
- *
- * 变量分两层：
- * 1. `:root` / `.dark` 里的原始变量（纯 hex），主题切换只改这一层；
- * 2. `@theme inline` 把原始变量映射成 `--color-*`，供 `bg-background`、
- *    `text-muted-foreground`、`border-border-hover` 这类工具类使用。
- *
- * 修改配色时只改第一层，不要在两处同时写颜色。
- */
+/* bili-routine-rs 设计令牌（Tailwind v4）：改配色改 :root/.dark，新增颜色需在 @theme inline 映射。 */
 
 @import 'tailwindcss';
 @import 'tw-animate-css';

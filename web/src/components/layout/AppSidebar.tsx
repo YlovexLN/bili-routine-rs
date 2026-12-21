@@ -1,13 +1,4 @@
-/**
- * 应用侧边栏：品牌标识 + 分组导航 + 底部版本与运行状态。
- *
- * 三种形态：
- * * 桌面展开（≥ lg）：固定宽 240px，常驻。
- * * 桌面折叠：宽 64px，只留图标 + Tooltip，状态存 `bilitask-sidebar-collapsed`。
- * * 移动端（< lg）：从左侧滑出的抽屉 + 遮罩，Esc / 点遮罩 / 点导航关闭。
- *
- * 选中态是「二级背景 + 左侧 2px 品牌粉竖条 + 图标变粉」，不是整块粉底。
- */
+/** 应用侧边栏（桌面展开 / 桌面折叠 / 移动端抽屉）。 */
 
 import * as React from 'react';
 import { ChevronLeft, ChevronRight, Github } from 'lucide-react';
@@ -19,13 +10,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import type { NavItem } from '@/components/layout/navigation';
 import { cn } from '@/lib/utils';
 
-/** 运行状态摘要，由 `AppShell` 从 `/api/tasks/status` 算好后传进来。 */
 export interface RuntimeSummary {
-  /** 正在运行的账号数。 */
   running: number;
-  /** 调度器是否启用。 */
   schedulerEnabled: boolean;
-  /** 版本号，拿不到时为 `null`。 */
   version: string | null;
 }
 
@@ -174,7 +161,7 @@ function RuntimeFooter({
           <TooltipContent side="right">{statusText}</TooltipContent>
         </Tooltip>
         {version ? (
-          <span className="font-mono text-[10px] text-subtle-foreground">{version}</span>
+          <span className="font-mono text-[0.625rem] text-subtle-foreground">{version}</span>
         ) : null}
       </div>
     );
@@ -319,7 +306,9 @@ export function Sidebar({
             </Button>
           </div>
           <NavList collapsed={false} onNavigate={onCloseMobile} />
-          <RuntimeFooter collapsed={false} runtime={runtime} />
+          <div className="mt-auto border-t border-border/70 px-3 py-2.5">
+            <RuntimeFooter collapsed={false} runtime={runtime} />
+          </div>
         </aside>
       </div>
     </>

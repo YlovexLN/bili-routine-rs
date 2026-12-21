@@ -1,13 +1,4 @@
-/**
- * 路由表 + 全局 Provider。
- *
- * 不引入 react-router：路由由 `@/components/layout/router` 的极简 history 实现接管。
- * 服务端 `src/web/spa.rs` 对任何非 `/api`、非 `/assets` 的路径回退 `index.html`。
- *
- * Provider 顺序（从外到内）：
- * `RouterProvider` → `QueryClientProvider` → `ToastProvider` → 页面
- * 路由在最外层，因为页面标题、导航选中态都要读 pathname。
- */
+/** 应用根组件：路由表与全局 Provider。 */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
@@ -29,11 +20,9 @@ import TasksPage from '@/pages/TasksPage';
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      // 本地单用户后台：切页面回来不该再转一次圈
       staleTime: 10_000,
       refetchOnWindowFocus: false,
       retry: (failureCount, error) => {
-        // 401/403 重试没意义（要重新登录或补 CSRF），网络抖动才重试
         if (error instanceof ApiError && error.status >= 400 && error.status < 500) return false;
         return failureCount < 2;
       },
@@ -42,7 +31,6 @@ const queryClient = new QueryClient({
   },
 });
 
-/** 未匹配路径的兜底页。 */
 function NotFoundPage() {
   const nav = useNavigate();
   const pathname = usePathname();
@@ -62,18 +50,11 @@ function NotFoundPage() {
   );
 }
 
-/**
- * 按当前路径选择页面。
- *
- * `/login` 是唯一不使用 `AppLayout` 的路由：登录页自己占满整屏，也不需要侧边栏。
- * 嵌套路由（目前只有 `/tasks/:id`）用 `startsWith` 判断。
- */
 function Routes() {
   const pathname = usePathname();
 
   if (pathname === '/login') return <LoginPage />;
 
-  // 页面标题统一由各页面的 PageHeader 负责，顶栏不再重复显示
   const node = ((): React.ReactNode => {
     switch (pathname) {
       case '/':

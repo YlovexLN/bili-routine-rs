@@ -10,7 +10,7 @@ edition = "2021"
 rust-version = "1.75"
 license = "AGPL-3.0-only"
 authors = ["bili-routine-rs contributors"]
-repository = "https://github.com/OWNER/bili-routine-rs"
+repository = "https://github.com/YlovexLN/bili-routine-rs"
 
 [workspace.dependencies]
 # 依赖尽量精简：不为“以后可能用到”引入额外功能或重型运行时。
@@ -60,4 +60,3 @@ strip = true
 [profile.dev]
 # Tests need unwinding; dev profile keeps defaults.
 debug = 1
-

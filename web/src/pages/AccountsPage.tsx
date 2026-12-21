@@ -1,25 +1,10 @@
-/**
- * 账号管理。
- *
- * 数据：`GET /api/accounts`（TanStack Query 缓存 + 变更后失效重取）。
- * 写操作全部走后端接口，**前端不假定成功**：一律按响应更新，失败弹 toast。
- *
- * 后端契约（`src/web/api/accounts.rs`）：
- * * `PATCH /api/accounts/:id` 是局部更新：只提交要改的字段
- * * `POST /api/accounts` 按 uid 去重，已存在则更新 Cookie 并返回 `created: false`
- * * `POST /api/accounts/:id/run` 即使被拒（账号已禁用 / 已在运行）也返回 200 +
- *   `accepted: false`，必须看 `accepted` 而不是 HTTP 状态
- *
- * 凭证脱敏：`Account` 响应里根本没有 cookie 字段（`#[serde(skip_serializing)]`），
- * 页面上**不提供**查看 Cookie 的入口，也不把粘贴的 Cookie 回填进任何 state。
- *
- * 可选字段 `group` / 批量导入接口由后端后续提供，这里按可选处理，读不到就降级。
- */
+/** 账号管理页：账号列表、分组筛选、编辑、批量操作与导入。 */
 
 import * as React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { AddAccountDialog } from '@/components/AddAccountDialog';
+import { BulkImportDialog } from '@/components/BulkImportDialog';
 import {
   columnFilteringFeature,
   createColumnHelper,
@@ -90,34 +75,16 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useToast } from '@/hooks/useToast';
 import { cn } from '@/lib/utils';
 import { formatDateTime, formatRelative } from '@/lib/format';
 
-// ------------------------------------------------------------------ 可选字段
-//
-// 后端正在加：账号 `group`、批量导入接口。字段没到之前读到的都是 undefined，
-// 页面对应位置显示「未分组」/ 禁用导入按钮，不会报错。
+type AccountRow = Account;
 
-/** `Account` 的可选扩展字段（后端 group 上线后自动生效）。 */
-interface AccountExtras {
-  /** 分组名；空串或缺失视为「未分组」 */
-  group?: string | null;
-}
-
-type AccountRow = Account & AccountExtras;
-
-/** 分组筛选值：`GROUP_ALL` 表示不筛；`GROUP_NONE` 表示只看未分组。 */
 const GROUP_ALL = '__all__';
 const GROUP_NONE = '__none__';
 
 const UNGROUPED_LABEL = '未分组';
-
-// ------------------------------------------------------------------ 状态文案
-//
-// 规格第 8 章：任务状态文案统一。账号的 `last_status` 是「一次运行的结果」，
-// 所以用「执行成功 / 执行失败」；未运行过单独一档。
 
 type AccountRunState = 'disabled' | 'running' | 'never' | AccountStatus;
 
@@ -418,13 +385,15 @@ function buildColumns(callbacks: ColumnCallbacks) {
 
 interface EditDialogProps {
   account: AccountRow | null;
+  existingGroups: readonly string[];
   saving: boolean;
   onClose: () => void;
-  onSubmit: (patch: { name: string; note: string }) => void;
+  onSubmit: (patch: { name: string; note: string; group: string }) => void;
 }
 
-function EditDialog({ account, saving, onClose, onSubmit }: EditDialogProps) {
+function EditDialog({ account, existingGroups, saving, onClose, onSubmit }: EditDialogProps) {
   const [name, setName] = React.useState('');
+  const [group, setGroup] = React.useState('');
   const [note, setNote] = React.useState('');
   const [touched, setTouched] = React.useState(false);
 
@@ -432,19 +401,22 @@ function EditDialog({ account, saving, onClose, onSubmit }: EditDialogProps) {
   React.useEffect(() => {
     if (!account) return;
     setName(account.name);
+    setGroup(account.group ?? '');
     setNote(account.note);
     setTouched(false);
   }, [account]);
 
   const trimmedName = name.trim();
+  const trimmedGroup = group.trim();
   const nameError =
     touched && trimmedName.length === 0
       ? '昵称不能为空'
       : trimmedName.length > 64
         ? '昵称最多 64 个字符'
         : null;
+  const groupError = trimmedGroup.length > 32 ? '分组名最多 32 个字符' : null;
   const noteError = note.length > 200 ? '备注最多 200 个字符' : null;
-  const invalid = Boolean(nameError || noteError);
+  const invalid = Boolean(nameError || groupError || noteError);
 
   return (
     <Dialog open={account !== null} onOpenChange={(open) => (!open && !saving ? onClose() : null)}>
@@ -452,7 +424,7 @@ function EditDialog({ account, saving, onClose, onSubmit }: EditDialogProps) {
         <DialogHeader>
           <DialogTitle>编辑账号</DialogTitle>
           <DialogDescription>
-            只改昵称与备注。Cookie 无法在此查看或修改；登录失效请重新扫码登录。
+            修改昵称、分组与备注。Cookie 无法在此查看或修改；登录失效请重新扫码登录。
           </DialogDescription>
         </DialogHeader>
 
@@ -476,6 +448,33 @@ function EditDialog({ account, saving, onClose, onSubmit }: EditDialogProps) {
               </p>
             ) : (
               <p className="text-[0.75rem] text-muted-foreground">最多 64 个字符</p>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="edit-group">分组</Label>
+            <Input
+              id="edit-group"
+              value={group}
+              maxLength={32}
+              list="account-group-suggestions"
+              placeholder="留空表示未分组，例如「主号」「小号」"
+              onChange={(event) => setGroup(event.target.value)}
+              aria-invalid={Boolean(groupError)}
+            />
+            {existingGroups.length > 0 ? (
+              <datalist id="account-group-suggestions">
+                {existingGroups.map((item) => (
+                  <option key={item} value={item} />
+                ))}
+              </datalist>
+            ) : null}
+            {groupError ? (
+              <p className="text-[0.75rem] text-destructive">{groupError}</p>
+            ) : (
+              <p className="tabular text-[0.75rem] text-muted-foreground">
+                {trimmedGroup.length} / 32（清空即移出分组）
+              </p>
             )}
           </div>
 
@@ -513,7 +512,7 @@ function EditDialog({ account, saving, onClose, onSubmit }: EditDialogProps) {
               if (saving) return;
               setTouched(true);
               if (invalid) return;
-              onSubmit({ name: trimmedName, note: note.trim() });
+              onSubmit({ name: trimmedName, group: trimmedGroup, note: note.trim() });
             }}
             loading={saving}
             disabled={invalid}
@@ -543,6 +542,7 @@ export default function AccountsPage() {
   const [sorting, setSorting] = React.useState<SortingState>([]);
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({});
   const [addOpen, setAddOpen] = React.useState(false);
+  const [importOpen, setImportOpen] = React.useState(false);
 
   const accountsQuery = useQuery({
     queryKey: ['accounts'],
@@ -550,7 +550,6 @@ export default function AccountsPage() {
     refetchInterval: 20_000,
   });
 
-  // 运行中账号列表来自调度器快照（与总览页共用同一 query key，切页面不重复请求）
   const statusQuery = useQuery({
     queryKey: ['tasks', 'status'],
     queryFn: ({ signal }) => tasksApi.status(signal),
@@ -572,7 +571,13 @@ export default function AccountsPage() {
   // ---------------------------------------------------------------- 变更
 
   const patchMutation = useMutation({
-    mutationFn: ({ id, patch }: { id: number; patch: { name?: string; note?: string; enabled?: boolean } }) =>
+    mutationFn: ({
+      id,
+      patch,
+    }: {
+      id: number;
+      patch: { name?: string; note?: string; group?: string; enabled?: boolean };
+    }) =>
       accountsApi.update(id, patch),
     onSuccess: () => invalidate(),
   });
@@ -590,7 +595,6 @@ export default function AccountsPage() {
     async (account: AccountRow, enabled: boolean) => {
       setBusyId(account.id);
       try {
-        // 后端返回的账号才是事实来源，用它确认最终状态
         const result = await patchMutation.mutateAsync({ id: account.id, patch: { enabled } });
         const actual = result.account.enabled;
         toast.success(actual ? `已启用「${account.name}」` : `已禁用「${account.name}」`);
@@ -637,7 +641,7 @@ export default function AccountsPage() {
   );
 
   const handleEditSubmit = React.useCallback(
-    async (patch: { name: string; note: string }) => {
+    async (patch: { name: string; group: string; note: string }) => {
       if (!editing) return;
       try {
         await patchMutation.mutateAsync({ id: editing.id, patch });
@@ -779,15 +783,9 @@ export default function AccountsPage() {
     [busyId, handleRun, handleToggleEnabled, runningIds],
   );
 
-  // 筛选结果变化时回到第一页，避免停在空页上
   React.useEffect(() => {
     setPagination((previous) => ({ ...previous, pageIndex: 0 }));
   }, [search, groupFilter, stateFilter]);
-
-  /**
-   * 页码上限：筛选或批量删除后 `pageIndex` 可能超出总页数，越界会导致渲染出空表。
-   * 先按数据量算出合法页码再交给表格。
-   */
   const maxPageIndex = Math.max(
     0,
     Math.ceil(filteredAccounts.length / pagination.pageSize) - 1,
@@ -826,13 +824,6 @@ export default function AccountsPage() {
     };
   }, [accounts]);
 
-  const handleBulkImport = React.useCallback(() => {
-    // 后端 POST /api/accounts/import 尚未提供，不提供假装可用的导入流程
-    toast.info('批量导入后端暂未支持', {
-      description: '请先用扫码登录逐个添加账号。该能力上线后此处会变为可用。',
-    });
-  }, [toast]);
-
   // ---------------------------------------------------------------- 渲染
 
   const loading = accountsQuery.isPending && accounts.length === 0;
@@ -851,18 +842,10 @@ export default function AccountsPage() {
               <RefreshCw aria-hidden />
               刷新
             </Button>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                {/* 后端无导入接口：按钮禁用而非伪装成功 */}
-                <span tabIndex={0}>
-                  <Button variant="outline" disabled onClick={handleBulkImport}>
-                    <Upload aria-hidden />
-                    批量导入
-                  </Button>
-                </span>
-              </TooltipTrigger>
-              <TooltipContent>后端暂未支持批量导入</TooltipContent>
-            </Tooltip>
+            <Button variant="outline" onClick={() => setImportOpen(true)}>
+              <Upload aria-hidden />
+              批量导入
+            </Button>
             <Button onClick={() => setAddOpen(true)}>
               <Plus aria-hidden />
               添加账号
@@ -910,7 +893,7 @@ export default function AccountsPage() {
       {/* 工具条 */}
       <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[12rem] flex-1">
+          <div className="relative w-full sm:min-w-[12rem] sm:flex-1">
             <Search
               aria-hidden
               className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground"
@@ -1071,7 +1054,110 @@ export default function AccountsPage() {
         />
       ) : (
         <div className="overflow-hidden rounded-lg border border-border bg-card">
-          <div className="overflow-x-auto">
+          {/* 移动端卡片列表 */}
+          <div className="divide-y divide-border md:hidden">
+            {pageRows.map((row) => {
+              const account = row.original;
+              const state = runStateOf(account, runningIds);
+              const group = groupOf(account);
+              const isBusy = busyId === account.id;
+              const isRunning = runningIds.includes(account.id);
+              const selected = row.getIsSelected();
+              return (
+                <div
+                  key={row.id}
+                  className={cn(
+                    'flex flex-col gap-3 p-4 transition-colors',
+                    selected && 'bg-brand-muted',
+                    !account.enabled && !selected && 'opacity-75',
+                  )}
+                >
+                  <div className="flex items-start gap-3">
+                    <input
+                      type="checkbox"
+                      checked={selected}
+                      onChange={row.getToggleSelectedHandler()}
+                      aria-label={`选择 ${account.name}`}
+                      className="mt-1 size-4 shrink-0 cursor-pointer rounded border-border accent-brand"
+                    />
+                    <AccountAvatar name={account.name} seed={account.id} size="sm" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-[0.875rem] font-medium text-foreground">
+                          {account.name}
+                        </span>
+                        {group !== UNGROUPED_LABEL ? (
+                          <Badge variant="secondary" className="text-[0.6875rem]">
+                            {group}
+                          </Badge>
+                        ) : null}
+                      </div>
+                      <p className="mt-0.5 font-mono text-[0.71875rem] text-muted-foreground">
+                        UID {account.uid || '—'}
+                      </p>
+                      {account.note ? (
+                        <p className="mt-1 line-clamp-2 text-[0.75rem] text-muted-foreground">
+                          {account.note}
+                        </p>
+                      ) : null}
+                    </div>
+                    <Switch
+                      checked={account.enabled}
+                      disabled={isBusy}
+                      onCheckedChange={(value) => void handleToggleEnabled(account, value)}
+                      aria-label={account.enabled ? `禁用 ${account.name}` : `启用 ${account.name}`}
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+                    <div className="flex flex-wrap items-center gap-2 text-[0.75rem]">
+                      <RunStateBadge state={state} />
+                      {account.last_run_at ? (
+                        <span className="text-muted-foreground" title={formatDateTime(account.last_run_at)}>
+                          {formatRelative(account.last_run_at)}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!account.enabled || isRunning || isBusy}
+                        loading={isBusy}
+                        onClick={() => void handleRun(account)}
+                      >
+                        <Play className="size-3.5" aria-hidden />
+                        执行
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setEditing(account)}
+                        aria-label={`编辑 ${account.name}`}
+                      >
+                        <Pencil className="size-3.5" aria-hidden />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-destructive hover:text-destructive"
+                        onClick={() => {
+                          setDeleteConfirmText('');
+                          setDeleting(account);
+                        }}
+                        aria-label={`删除 ${account.name}`}
+                      >
+                        <Trash2 className="size-3.5" aria-hidden />
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* 桌面端表格 */}
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full min-w-[68rem] border-collapse text-left">
               <thead className="border-b border-border bg-secondary/50">
                 {table.getHeaderGroups().map((group) => (
@@ -1201,6 +1287,7 @@ export default function AccountsPage() {
 
       <EditDialog
         account={editing}
+        existingGroups={groupOptions.names}
         saving={patchMutation.isPending}
         onClose={() => setEditing(null)}
         onSubmit={(patch) => void handleEditSubmit(patch)}
@@ -1288,6 +1375,12 @@ export default function AccountsPage() {
         open={addOpen}
         onOpenChange={setAddOpen}
         onAdded={invalidate}
+      />
+
+      <BulkImportDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        onImported={invalidate}
       />
     </div>
   );

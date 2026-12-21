@@ -1,12 +1,4 @@
-/**
- * WebUI 登录页：只做一件事——用访问令牌换取会话。
- *
- * 添加 B 站账号（扫码 / Cookie）不属于登录，放在「账号管理」页的对话框里。
- *
- * 协议：`POST /auth` -- `{token}`，成功后服务端 `Set-Cookie` 下发会话（HttpOnly）与 CSRF。
- *
- * 注意：**未配置 `WEBUI_TOKEN` 时后端免登录**，`/login` 下发的会话是直接可用的。
- */
+/** WebUI 令牌登录页。 */
 
 import { useCallback, useState } from 'react';
 import { ExternalLink, KeyRound, Loader2, TriangleAlert } from 'lucide-react';

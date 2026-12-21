@@ -31,11 +31,15 @@ pub const DEFAULT_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 pub const WEB_REFERER: &str = "https://www.bilibili.com/";
 pub const WEB_ORIGIN: &str = "https://www.bilibili.com/";
+pub const LIVE_REFERER: &str = "https://live.bilibili.com/";
+pub const LIVE_ORIGIN: &str = "https://live.bilibili.com";
 
 /// 直播相关接口的主机名与主站不同，单独记一个 base。
 pub const DEFAULT_LIVE_BASE_URL: &str = "https://api.live.bilibili.com";
 /// 漫画（哔哩哔哩漫画）接口主机。
 pub const DEFAULT_MANGA_BASE_URL: &str = "https://manga.bilibili.com";
+/// 扫码登录等通行证接口主机（不能打到 api.bilibili.com，否则 404）。
+pub const DEFAULT_PASSPORT_BASE_URL: &str = "https://passport.bilibili.com";
 
 #[derive(Clone)]
 pub struct BiliClient {
@@ -43,6 +47,7 @@ pub struct BiliClient {
     base_url: String,
     live_base_url: String,
     manga_base_url: String,
+    passport_base_url: String,
     user_agent: String,
 }
 
@@ -52,6 +57,7 @@ impl std::fmt::Debug for BiliClient {
         f.debug_struct("BiliClient")
             .field("base_url", &self.base_url)
             .field("live_base_url", &self.live_base_url)
+            .field("passport_base_url", &self.passport_base_url)
             .finish()
     }
 }
@@ -70,6 +76,7 @@ impl BiliClient {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             live_base_url: DEFAULT_LIVE_BASE_URL.to_string(),
             manga_base_url: DEFAULT_MANGA_BASE_URL.to_string(),
+            passport_base_url: DEFAULT_PASSPORT_BASE_URL.to_string(),
             user_agent: DEFAULT_USER_AGENT.to_string(),
         })
     }
@@ -81,6 +88,11 @@ impl BiliClient {
 
     pub fn with_manga_base_url(mut self, url: impl Into<String>) -> Self {
         self.manga_base_url = url.into().trim_end_matches('/').to_string();
+        self
+    }
+
+    pub fn with_passport_base_url(mut self, url: impl Into<String>) -> Self {
+        self.passport_base_url = url.into().trim_end_matches('/').to_string();
         self
     }
 
@@ -97,6 +109,10 @@ impl BiliClient {
         &self.live_base_url
     }
 
+    pub fn passport_base_url(&self) -> &str {
+        &self.passport_base_url
+    }
+
     fn url(&self, path: &str) -> String {
         format!("{}{}", self.base_url, path)
     }
@@ -107,6 +123,10 @@ impl BiliClient {
 
     fn manga_url(&self, path: &str) -> String {
         format!("{}{}", self.manga_base_url, path)
+    }
+
+    fn passport_url(&self, path: &str) -> String {
+        format!("{}{}", self.passport_base_url, path)
     }
 
     fn headers(&self, cookie: Option<&CookieJar>) -> AppResult<HeaderMap> {
@@ -178,7 +198,9 @@ impl BiliClient {
         query: &[(&str, String)],
         cookie: Option<&CookieJar>,
     ) -> AppResult<T> {
-        let headers = self.headers(cookie)?;
+        let mut headers = self.headers(cookie)?;
+        headers.insert(REFERER, HeaderValue::from_static(LIVE_REFERER));
+        headers.insert(ORIGIN, HeaderValue::from_static(LIVE_ORIGIN));
         let response = self
             .http
             .get(self.live_url(path))
@@ -204,7 +226,9 @@ impl BiliClient {
         form: &[(&str, String)],
         cookie: Option<&CookieJar>,
     ) -> AppResult<T> {
-        let headers = self.headers(cookie)?;
+        let mut headers = self.headers(cookie)?;
+        headers.insert(REFERER, HeaderValue::from_static(LIVE_REFERER));
+        headers.insert(ORIGIN, HeaderValue::from_static(LIVE_ORIGIN));
         let response = self
             .http
             .post(self.live_url(path))
@@ -228,6 +252,24 @@ impl BiliClient {
             .post(self.manga_url(path))
             .headers(headers)
             .form(form)
+            .send()
+            .await?;
+        Self::decode::<T>(path, response).await
+    }
+
+    /// 通行证接口（`passport.bilibili.com`），用于扫码登录二维码生成与轮询。
+    pub(crate) async fn passport_get_json<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        cookie: Option<&CookieJar>,
+    ) -> AppResult<T> {
+        let headers = self.headers(cookie)?;
+        let response = self
+            .http
+            .get(self.passport_url(path))
+            .headers(headers)
+            .query(query)
             .send()
             .await?;
         Self::decode::<T>(path, response).await

@@ -1,18 +1,4 @@
-/**
- * 执行日志。
- *
- * 数据：`GET /api/logs/recent?limit=`（历史）+ `GET /api/logs/stream`（SSE 实时）。
- * SSE 事件形状见 `src/scheduler/event.rs` 的 `EventEnvelope`：
- * * `task_log`          —— `log` 字段带 `task_type/status/message/account_id`
- * * `run_started` / `run_finished` / `scheduler_changed` / `error` —— 只有 `message`
- *
- * 关键取舍：
- * * 实时事件里 `account_id` 有、`account_name` 没有（后端 `LogEvent` 不带名字），
- *   所以账号名要从 `/api/accounts` 建表反查；查不到就显示 `#id`。
- * * 历史日志按 id 倒序返回，前端翻成时间正序拼在实时流前面。
- * * 自动滚动：贴底时跟随；用户往上滚就暂停并浮出「回到最新」，滚回底部自动恢复。
- * * 清屏只清前端缓冲，**不删后端记录**——按钮文案明确写「清屏」而不是「清空日志」。
- */
+/** 执行日志：历史日志、SSE 实时流与运行记录。 */
 
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -20,8 +6,10 @@ import {
   ArrowDownToLine,
   Ban,
   CircleDot,
+  Clock3,
   Copy,
   Filter,
+  History,
   Pause,
   Play,
   RefreshCw,
@@ -36,7 +24,7 @@ import {
 
 import { errorMessage } from '@/api/client';
 import { accountsApi, logsApi } from '@/api/endpoints';
-import type { LogEntry, LogLevel } from '@/api/types';
+import type { LogEntry, LogLevel, RunRecord } from '@/api/types';
 import { PageHeader } from '@/components/PageHeader';
 import { EmptyState } from '@/components/EmptyState';
 import { Badge } from '@/components/ui/badge';
@@ -49,15 +37,14 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useSse } from '@/hooks/useSse';
 import type { SseLine } from '@/hooks/useSse';
 import { useToast } from '@/hooks/useToast';
 import { cn } from '@/lib/utils';
 import { formatClock, formatDateTime } from '@/lib/format';
 
-/** 初次加载拉多少条历史。后端上限 500。 */
 const HISTORY_LIMIT = 500;
-/** 实时缓冲上限。 */
 const SSE_BUFFER = 800;
 
 // ------------------------------------------------------------------ 归一化
@@ -66,33 +53,34 @@ type Tone = LogLevel | 'event' | 'error';
 
 interface LogRow {
   key: string;
-  /** RFC3339；SSE 事件只有本地接收时间 */
   at: string;
-  /** 级别 */
   tone: Tone;
-  /** 任务类型或事件名 */
   task: string;
   status: string;
   message: string;
   accountId: number | null;
   accountName: string | null;
-  /** 耗时毫秒；后端 `duration_ms` 上线后才有 */
   durationMs: number | null;
-  /** 来自实时流还是历史接口 */
   source: 'history' | 'live';
 }
 
-/** 级别 → 文案 + 终端配色。规格第 8 章的状态文案在此统一。 */
 const LEVEL_META: Record<Tone, { label: string; text: string; tag: string; badge: 'success' | 'destructive' | 'secondary' | 'outline' | 'warning' }> = {
-  success: { label: '执行成功', text: 'text-emerald-400', tag: 'bg-emerald-500/15 text-emerald-300', badge: 'success' },
-  failed: { label: '执行失败', text: 'text-red-400', tag: 'bg-red-500/15 text-red-300', badge: 'destructive' },
+  success: { label: '执行成功', text: 'text-success', tag: 'bg-success/15 text-success', badge: 'success' },
+  failed: { label: '执行失败', text: 'text-destructive', tag: 'bg-destructive/15 text-destructive', badge: 'destructive' },
   skipped: { label: '已跳过', text: 'text-subtle-foreground', tag: 'bg-muted-foreground/15 text-subtle-foreground', badge: 'secondary' },
-  info: { label: '信息', text: 'text-sky-400', tag: 'bg-sky-500/15 text-sky-300', badge: 'outline' },
-  event: { label: '事件', text: 'text-muted-foreground', tag: 'bg-muted-foreground/20 text-muted-foreground', badge: 'outline' },
-  error: { label: '错误', text: 'text-red-400', tag: 'bg-red-500/15 text-red-300', badge: 'destructive' },
+  info: { label: '信息', text: 'text-info', tag: 'bg-info/15 text-info', badge: 'outline' },
+  event: { label: '事件', text: 'text-muted-foreground', tag: 'bg-muted-foreground/15 text-muted-foreground', badge: 'outline' },
+  error: { label: '错误', text: 'text-destructive', tag: 'bg-destructive/15 text-destructive', badge: 'destructive' },
 };
 
-/** SSE 事件类别 → 中文。 */
+const RUN_STATUS_META: Record<string, { label: string; variant: 'success' | 'warning' | 'destructive' | 'default' | 'secondary' }> = {
+  success: { label: '全部完成', variant: 'success' },
+  partial: { label: '部分完成', variant: 'warning' },
+  failed: { label: '执行失败', variant: 'destructive' },
+  relogin: { label: '需重新登录', variant: 'warning' },
+  running: { label: '执行中', variant: 'default' },
+};
+
 const EVENT_LABEL: Record<string, string> = {
   task_log: '任务日志',
   run_started: '开始执行',
@@ -107,10 +95,6 @@ function levelOf(status: string): LogLevel {
     : 'info';
 }
 
-/**
- * 后端日志条目可能带 `duration_ms`（后加字段）。这里用类型守卫读，读不到就是 null，
- * 不猜、不补 0。
- */
 function readDuration(entry: LogEntry): number | null {
   const raw = (entry as LogEntry & { duration_ms?: unknown }).duration_ms;
   return typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
@@ -213,19 +197,20 @@ const LogLine = React.memo(function LogLine({
       type="button"
       onClick={() => onSelect(row)}
       className={cn(
-        'grid w-full grid-cols-[auto_auto_auto_1fr_auto] items-start gap-2 px-3 py-1 text-left',
+        'flex w-full flex-col gap-1 px-3 py-2 text-left sm:grid sm:grid-cols-[auto_auto_auto_1fr_auto] sm:items-start sm:gap-2 sm:py-1',
         'border-b border-border font-mono text-[0.75rem] leading-5 transition-colors duration-150',
         'hover:bg-secondary/60 focus-visible:bg-secondary focus-visible:outline-none',
         active && 'bg-secondary',
       )}
     >
+      <div className="flex flex-wrap items-center gap-1.5 sm:contents">
       <span className="tabular shrink-0 select-none text-subtle-foreground" title={formatDateTime(row.at)}>
         {formatClock(row.at)}
       </span>
 
       <span
         className={cn(
-          'shrink-0 select-none rounded px-1.5 text-[10.5px] font-semibold uppercase leading-4',
+          'shrink-0 select-none rounded px-1.5 text-[0.65625rem] font-semibold uppercase leading-4',
           meta.tag,
         )}
       >
@@ -235,13 +220,19 @@ const LogLine = React.memo(function LogLine({
       <span className="max-w-[9rem] shrink-0 truncate text-subtle-foreground" title={accountLabel}>
         {accountLabel}
       </span>
+      {row.durationMs !== null ? (
+        <span className="tabular ml-auto shrink-0 select-none text-muted-foreground sm:hidden">
+          {formatDuration(row.durationMs)}
+        </span>
+      ) : null}
+      </div>
 
-      <span className="min-w-0">
+      <span className="min-w-0 break-words">
         <span className="mr-1.5 text-subtle-foreground">[{row.task}]</span>
         <span className={cn('whitespace-pre-wrap break-words', meta.text)}>{row.message}</span>
       </span>
 
-      <span className="tabular shrink-0 select-none text-muted-foreground">
+      <span className="tabular hidden shrink-0 select-none text-muted-foreground sm:inline">
         {row.durationMs === null ? '' : formatDuration(row.durationMs)}
       </span>
     </button>
@@ -253,6 +244,7 @@ const LogLine = React.memo(function LogLine({
 export default function LogsPage() {
   const { toast } = useToast();
 
+  const [view, setView] = React.useState<'stream' | 'runs'>('stream');
   const [search, setSearch] = React.useState('');
   const [levelFilter, setLevelFilter] = React.useState<'all' | LogLevel>('all');
   const [accountFilter, setAccountFilter] = React.useState<'all' | number>('all');
@@ -269,6 +261,12 @@ export default function LogsPage() {
   const historyQuery = useQuery({
     queryKey: ['logs', 'recent', HISTORY_LIMIT],
     queryFn: ({ signal }) => logsApi.recent(HISTORY_LIMIT, signal),
+  });
+
+  const runsQuery = useQuery({
+    queryKey: ['logs', 'runs', 100],
+    queryFn: ({ signal }) => logsApi.runs(100, signal),
+    refetchInterval: view === 'runs' ? 15_000 : false,
   });
 
   const accountsQuery = useQuery({
@@ -371,7 +369,8 @@ export default function LogsPage() {
     setAtBottom(true);
     reconnect();
     void historyQuery.refetch();
-  }, [historyQuery, reconnect]);
+    void runsQuery.refetch();
+  }, [historyQuery, reconnect, runsQuery]);
 
   const handleCopy = React.useCallback(async () => {
     const text = visible
@@ -404,6 +403,22 @@ export default function LogsPage() {
   }, []);
 
   const loading = historyQuery.isPending && rows.length === 0;
+  const runs: RunRecord[] = runsQuery.data ?? [];
+  const filteredRuns = React.useMemo(() => {
+    const keyword = search.trim().toLowerCase();
+    return runs.filter((run) => {
+      if (accountFilter !== 'all' && run.account_id !== accountFilter) return false;
+      if (!inRange(run.started_at, range, now)) return false;
+      if (!keyword) return true;
+      const accountLabel =
+        run.account_id === null ? '系统' : (accountNameById.get(run.account_id) ?? `#${run.account_id}`);
+      return (
+        run.message.toLowerCase().includes(keyword) ||
+        run.status.toLowerCase().includes(keyword) ||
+        accountLabel.toLowerCase().includes(keyword)
+      );
+    });
+  }, [accountFilter, accountNameById, now, range, runs, search]);
 
   return (
     <div className="flex flex-col gap-4">
@@ -418,26 +433,48 @@ export default function LogsPage() {
               {connected ? <Wifi aria-hidden className="size-3" /> : <WifiOff aria-hidden className="size-3" />}
               {connected ? '实时已连接' : '实时未连接'}
             </Badge>
-            <Button variant="outline" onClick={handleReload} loading={historyQuery.isFetching}>
+            <Button variant="outline" onClick={handleReload} loading={historyQuery.isFetching || runsQuery.isFetching}>
               <RefreshCw aria-hidden />
               重新加载
             </Button>
-            <Button variant="outline" onClick={() => void handleCopy()} disabled={visible.length === 0}>
-              <Copy aria-hidden />
-              复制
-            </Button>
-            <Button variant="ghost" onClick={handleClear} disabled={rows.length === 0}>
-              <Trash2 aria-hidden />
-              清屏
-            </Button>
+            {view === 'stream' ? (
+              <>
+                <Button variant="outline" onClick={() => void handleCopy()} disabled={visible.length === 0}>
+                  <Copy aria-hidden />
+                  复制
+                </Button>
+                <Button variant="ghost" onClick={handleClear} disabled={rows.length === 0}>
+                  <Trash2 aria-hidden />
+                  清屏
+                </Button>
+              </>
+            ) : null}
           </>
         }
       />
 
+      <Tabs value={view} onValueChange={(next) => setView(next === 'runs' ? 'runs' : 'stream')}>
+        <TabsList>
+          <TabsTrigger value="stream">
+            <ScrollText aria-hidden />
+            实时日志
+          </TabsTrigger>
+          <TabsTrigger value="runs">
+            <History aria-hidden />
+            运行记录
+            {runs.length > 0 ? (
+              <Badge variant="secondary" className="tabular ml-1">
+                {runs.length}
+              </Badge>
+            ) : null}
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="stream" className="mt-4 flex flex-col gap-4">
       {/* 筛选条 */}
       <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[12rem] flex-1">
+          <div className="relative w-full sm:min-w-[12rem] sm:flex-1">
             <Search
               aria-hidden
               className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground"
@@ -456,7 +493,7 @@ export default function LogsPage() {
             <select
               value={levelFilter}
               onChange={(event) => setLevelFilter(event.target.value as 'all' | LogLevel)}
-              className="h-9 rounded-lg border border-input bg-card px-2 text-foreground"
+              className="h-9 rounded-lg border border-input bg-card px-2 text-[0.8125rem] text-foreground"
               aria-label="按级别筛选"
             >
               <option value="all">全部级别</option>
@@ -472,7 +509,7 @@ export default function LogsPage() {
             onChange={(event) =>
               setAccountFilter(event.target.value === 'all' ? 'all' : Number(event.target.value))
             }
-            className="h-9 rounded-lg border border-input bg-card px-2 text-foreground"
+            className="h-9 max-w-full rounded-lg border border-input bg-card px-2 text-[0.8125rem] text-foreground"
             aria-label="按账号筛选"
           >
             <option value="all">全部账号</option>
@@ -486,7 +523,7 @@ export default function LogsPage() {
           <select
             value={taskFilter}
             onChange={(event) => setTaskFilter(event.target.value)}
-            className="h-9 rounded-lg border border-input bg-card px-2 text-foreground"
+            className="h-9 max-w-full rounded-lg border border-input bg-card px-2 text-[0.8125rem] text-foreground"
             aria-label="按任务筛选"
           >
             <option value="all">全部任务</option>
@@ -500,7 +537,7 @@ export default function LogsPage() {
           <select
             value={range}
             onChange={(event) => setRange(event.target.value as RangeKey)}
-            className="h-9 rounded-lg border border-input bg-card px-2 text-foreground"
+            className="h-9 rounded-lg border border-input bg-card px-2 text-[0.8125rem] text-foreground"
             aria-label="按时间范围筛选"
           >
             {RANGE_OPTIONS.map((option) => (
@@ -529,18 +566,18 @@ export default function LogsPage() {
 
       {/* 终端 */}
       <div className="overflow-hidden rounded-lg border border-border bg-card">
-        <div className="flex items-center gap-2 border-b border-border bg-card px-3 py-2">
-          <span aria-hidden className="flex gap-1.5">
-            <span className="size-2.5 rounded-full bg-red-500/70" />
-            <span className="size-2.5 rounded-full bg-amber-500/70" />
-            <span className="size-2.5 rounded-full bg-emerald-500/70" />
+        <div className="flex flex-wrap items-center gap-2 border-b border-border bg-card px-3 py-2">
+          <span aria-hidden className="flex shrink-0 gap-1.5">
+            <span className="size-2.5 rounded-full bg-destructive/70" />
+            <span className="size-2.5 rounded-full bg-warning/70" />
+            <span className="size-2.5 rounded-full bg-success/70" />
           </span>
-          <span className="ml-1 inline-flex items-center gap-1.5 font-mono text-subtle-foreground">
-            <ScrollText aria-hidden className="size-3.5" />
-            bili-routine-rs · execution log
+          <span className="ml-1 inline-flex min-w-0 items-center gap-1.5 truncate font-mono text-[0.75rem] text-subtle-foreground">
+            <ScrollText aria-hidden className="size-3.5 shrink-0" />
+            <span className="truncate">bili-routine-rs · log</span>
           </span>
-          <div className="ml-auto flex items-center gap-2">
-            <span className="font-mono text-subtle-foreground">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <span className="hidden font-mono text-[0.75rem] text-subtle-foreground sm:inline">
               {paused ? '已暂停' : atBottom ? '自动滚动中' : '已停止跟随'}
             </span>
             <Button
@@ -637,20 +674,20 @@ export default function LogsPage() {
           ) : null}
 
           {paused ? (
-            <div className="pointer-events-none absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 font-mono text-amber-300">
+            <div className="pointer-events-none absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-md border border-warning/40 bg-warning/10 px-2 py-1 font-mono text-warning">
               <Ban aria-hidden className="size-3" />
               已暂停
             </div>
           ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border bg-card px-3 py-1.5 font-mono text-subtle-foreground">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border bg-card px-3 py-1.5 font-mono text-[0.71875rem] text-subtle-foreground">
           <span className="inline-flex items-center gap-1">
-            <CircleDot aria-hidden className="size-2.5 text-emerald-400" />
+            <CircleDot aria-hidden className="size-2.5 text-success" />
             执行成功
           </span>
           <span className="inline-flex items-center gap-1">
-            <CircleDot aria-hidden className="size-2.5 text-red-400" />
+            <CircleDot aria-hidden className="size-2.5 text-destructive" />
             执行失败
           </span>
           <span className="inline-flex items-center gap-1">
@@ -658,12 +695,152 @@ export default function LogsPage() {
             已跳过
           </span>
           <span className="inline-flex items-center gap-1">
-            <CircleDot aria-hidden className="size-2.5 text-sky-400" />
+            <CircleDot aria-hidden className="size-2.5 text-info" />
             信息
           </span>
           <span className="ml-auto">点击任意一行查看完整内容</span>
         </div>
       </div>
+        </TabsContent>
+
+        <TabsContent value="runs" className="mt-4 flex flex-col gap-4">
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3">
+            <div className="relative w-full sm:min-w-[12rem] sm:flex-1">
+              <Search
+                aria-hidden
+                className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground"
+              />
+              <Input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="搜索账号或执行摘要"
+                aria-label="搜索运行记录"
+                className="h-9 pl-8"
+              />
+            </div>
+            <select
+              value={String(accountFilter)}
+              onChange={(event) =>
+                setAccountFilter(event.target.value === 'all' ? 'all' : Number(event.target.value))
+              }
+              className="h-9 max-w-full rounded-lg border border-input bg-card px-2 text-[0.8125rem] text-foreground"
+              aria-label="按账号筛选运行记录"
+            >
+              <option value="all">全部账号</option>
+              {(accountsQuery.data ?? []).map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={range}
+              onChange={(event) => setRange(event.target.value as RangeKey)}
+              className="h-9 rounded-lg border border-input bg-card px-2 text-[0.8125rem] text-foreground"
+              aria-label="按时间筛选运行记录"
+            >
+              {RANGE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="overflow-hidden rounded-lg border border-border bg-card">
+            {runsQuery.isPending && runs.length === 0 ? (
+              <div className="flex flex-col gap-2 p-4">
+                {Array.from({ length: 6 }, (_, index) => (
+                  <div key={index} className="flex gap-3">
+                    <span className="h-4 w-24 animate-pulse rounded bg-secondary" />
+                    <span className="h-4 flex-1 animate-pulse rounded bg-secondary" />
+                  </div>
+                ))}
+              </div>
+            ) : runsQuery.error && runs.length === 0 ? (
+              <div className="p-4">
+                <EmptyState
+                  tone="error"
+                  icon={TriangleAlert}
+                  title="运行记录加载失败"
+                  description={errorMessage(runsQuery.error)}
+                  action={
+                    <Button size="sm" variant="outline" onClick={() => void runsQuery.refetch()}>
+                      重试
+                    </Button>
+                  }
+                />
+              </div>
+            ) : filteredRuns.length === 0 ? (
+              <div className="p-4">
+                <EmptyState
+                  icon={History}
+                  title={runs.length === 0 ? '暂无运行记录' : '没有符合条件的运行记录'}
+                  description={
+                    runs.length === 0
+                      ? '执行一次任务后，这里会记录每次运行的触发方式、结果与耗时。'
+                      : '调整筛选条件后再查看。'
+                  }
+                />
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[44rem] border-collapse text-left">
+                  <thead className="border-b border-border bg-secondary/50 text-[0.75rem] text-muted-foreground">
+                    <tr>
+                      <th className="px-4 py-2.5 font-medium">开始时间</th>
+                      <th className="px-4 py-2.5 font-medium">账号</th>
+                      <th className="px-4 py-2.5 font-medium">触发方式</th>
+                      <th className="px-4 py-2.5 font-medium">状态</th>
+                      <th className="px-4 py-2.5 font-medium">耗时</th>
+                      <th className="px-4 py-2.5 font-medium">摘要</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border text-[0.8125rem]">
+                    {filteredRuns.map((run) => {
+                      const meta = RUN_STATUS_META[run.status] ?? {
+                        label: run.status,
+                        variant: 'secondary' as const,
+                      };
+                      const accountLabel =
+                        run.account_id === null
+                          ? '系统'
+                          : (accountNameById.get(run.account_id) ?? `#${run.account_id}`);
+                      return (
+                        <tr key={run.id} className="min-h-13 transition-colors hover:bg-secondary/40">
+                          <td className="tabular whitespace-nowrap px-4 py-3 font-mono text-[0.75rem] text-muted-foreground">
+                            {formatDateTime(run.started_at)}
+                          </td>
+                          <td className="max-w-[10rem] truncate px-4 py-3 font-medium text-foreground" title={accountLabel}>
+                            {accountLabel}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3">
+                            <Badge variant="outline">
+                              {run.trigger === 'schedule' ? '定时触发' : '手动触发'}
+                            </Badge>
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3">
+                            <Badge variant={meta.variant}>{meta.label}</Badge>
+                          </td>
+                          <td className="tabular whitespace-nowrap px-4 py-3 font-mono text-[0.75rem] text-foreground">
+                            <span className="inline-flex items-center gap-1">
+                              <Clock3 aria-hidden className="size-3 text-subtle-foreground" />
+                              {run.duration_ms === null ? '运行中' : formatDuration(run.duration_ms)}
+                            </span>
+                          </td>
+                          <td className="max-w-[24rem] truncate px-4 py-3 text-[0.75rem] text-muted-foreground" title={run.message}>
+                            {run.message || '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </TabsContent>
+      </Tabs>
 
       {/* 单条详情 */}
       <Dialog open={selected !== null} onOpenChange={(open) => (!open ? setSelected(null) : null)}>

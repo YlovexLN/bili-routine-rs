@@ -1,18 +1,4 @@
-/**
- * 系统设置。
- *
- * 后端契约（`src/web/api/settings.rs`）：
- * * `GET  /api/settings` → `{settings}`，7 个推送凭据与 `web.token` 被替换成 `__KEEP__`
- * * `POST /api/settings` → **整份覆盖** `config.toml`，保存后热重载调度器
- *   ⇒ 必须先 GET 再改再提交，否则没带的字段会被写成默认值
- *
- * 凭据占位符语义（`src/web/pages.rs` 的 `masked()` / `unmask()`）：
- * * 已配置 → `__KEEP__`；提交 `__KEEP__` = 不修改，提交空串 = 清空
- * * 所以占位符**绝不能**回填到输入框里当成真值显示
- *
- * 「语言」与「数据管理 → 导出」后端没有对应接口，规格明确禁止虚构能力：
- * 这两处用 `EmptyState` 说明「后端暂未支持」，不放任何假按钮。
- */
+/** 系统设置页：读写 `config.toml`（脱敏凭据以 `__KEEP__` 占位，不回填明文）。 */
 
 import * as React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -68,10 +54,7 @@ import type { ThemeMode } from '@/hooks/useTheme';
 import { useToast } from '@/hooks/useToast';
 import { cn } from '@/lib/utils';
 
-// ------------------------------------------------------------------ 推送凭据
-//
-// 与后端 `mask_notify()` 的字段列表严格一一对应，多一个少一个都会导致
-// 「已配置」判断错位。
+// 与后端 mask_notify() 凭据字段一一对应
 
 type NotifyCredentialKey =
   | 'telegram_bot_token'
@@ -201,7 +184,6 @@ function formatUptime(seconds: number): string {
   return `${minutes} 分 ${seconds % 60} 秒`;
 }
 
-/** 表单字段错误集合：key = 字段路径。 */
 type FieldErrors = Record<string, string>;
 
 // ------------------------------------------------------------------ 表单零件
@@ -415,7 +397,6 @@ export default function SettingsPage() {
   const draftRef = React.useRef<Settings | null>(null);
   draftRef.current = draft;
 
-  /** 改非脱敏字段。 */
   const patch = React.useCallback((mutate: (next: Settings) => void) => {
     setDraft((previous) => {
       if (!previous) return previous;
@@ -431,7 +412,6 @@ export default function SettingsPage() {
     setDirty(true);
   }, []);
 
-  /** 勾选/取消推送渠道。 */
   const toggleChannel = React.useCallback(
     (channel: string) => {
       const current = draftRef.current;
@@ -449,10 +429,6 @@ export default function SettingsPage() {
 
   // ---------------------------------------------------------------- 校验
 
-  /**
-   * 前端只挡「后端一定会拒」的组合，省一次往返。
-   * 规则与 `src/config.rs` 的 `Settings::validate()` 保持一致。
-   */
   const validate = React.useCallback((payload: Settings): FieldErrors => {
     const next: FieldErrors = {};
 
@@ -476,6 +452,7 @@ export default function SettingsPage() {
       ['network.base_url', payload.network.base_url],
       ['network.live_base_url', payload.network.live_base_url],
       ['network.manga_base_url', payload.network.manga_base_url],
+      ['network.passport_base_url', payload.network.passport_base_url],
     ] as const) {
       if (!/^https?:\/\//.test(value.trim())) {
         next[key] = '必须是 http(s) 地址';
@@ -535,7 +512,6 @@ export default function SettingsPage() {
     const id = toast.loading('正在保存配置…');
     try {
       const saved = await settingsApi.save(payload);
-      // 后端返回值才是事实来源
       setDraft(cloneSettings(saved.settings));
       setCredentialDrafts({});
       setTokenDraft(undefined);
@@ -676,7 +652,7 @@ export default function SettingsPage() {
       />
 
       <Tabs defaultValue="theme">
-        <TabsList className="h-auto flex-wrap justify-start">
+        <TabsList className="h-auto w-full flex-wrap justify-start sm:w-auto">
           <TabsTrigger value="theme">
             <Palette aria-hidden />
             主题
@@ -923,6 +899,26 @@ export default function SettingsPage() {
                 className="font-mono text-[0.75rem]"
               />
             </FormRow>
+            <Separator />
+            <FormRow
+              label="通行证 API"
+              htmlFor="passport-base-url"
+              hint="扫码登录接口域名，一般不需要改"
+              error={errors['network.passport_base_url']}
+            >
+              <Input
+                id="passport-base-url"
+                value={settings.network.passport_base_url}
+                onChange={(event) =>
+                  patch((next) => {
+                    next.network.passport_base_url = event.target.value;
+                  })
+                }
+                spellCheck={false}
+                aria-invalid={Boolean(errors['network.passport_base_url'])}
+                className="font-mono text-[0.75rem]"
+              />
+            </FormRow>
           </SectionCard>
 
           <SectionCard
@@ -984,7 +980,7 @@ export default function SettingsPage() {
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative min-w-[14rem] flex-1 sm:max-w-[20rem]">
+                  <div className="relative w-full sm:min-w-[14rem] sm:flex-1 sm:max-w-[20rem]">
                     <Input
                       id="web-token"
                       type={tokenVisible ? 'text' : 'password'}
@@ -1045,7 +1041,7 @@ export default function SettingsPage() {
               ) : null}
             </FormRow>
             <Separator />
-            <FormRow label="数据库路径" htmlFor="db-path" hint="只读，改请编辑 config.toml">
+            <FormRow label="数据库路径" htmlFor="db-path" hint="只读，如需修改请编辑 config.toml 或设置 DB_PATH 后重启">
               <Input
                 id="db-path"
                 value={settings.db_path}
@@ -1133,7 +1129,7 @@ export default function SettingsPage() {
                               ? '已配置，留空表示不修改'
                               : field.placeholder
                         }
-                        className="min-w-[12rem] flex-1 font-mono text-[0.75rem] sm:max-w-[22rem]"
+                        className="w-full font-mono text-[0.75rem] sm:min-w-[12rem] sm:flex-1 sm:max-w-[22rem]"
                       />
                       {cleared ? (
                         <Badge variant="warning">将清空</Badge>

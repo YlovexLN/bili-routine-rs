@@ -6,6 +6,8 @@
 //!   所有写操作必须带 `x-csrf-token` 头（双提交模式）。
 //! * `Authorization: Bearer <token>` 与 `X-Webui-Token` 供脚本/CLI 使用。
 
+use std::sync::RwLock;
+
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, Method};
 use axum::middleware::Next;
@@ -339,33 +341,49 @@ mod tests {
 
 /// 可选的 WebUI 访问令牌守卫。
 ///
-/// * 未配置令牌 → [`WebuiGuard::Disabled`]，任何请求直接放行（仅适合本机使用）；
-/// * 已配置 → [`WebuiGuard::Required`]，必须通过令牌或会话校验。
-#[derive(Debug, Clone)]
-pub enum WebuiGuard {
-    Disabled,
-    Required(std::sync::Arc<WebuiToken>),
+/// * 未配置令牌 → 内部为 `None`，任何请求直接放行（仅适合本机使用）；
+/// * 已配置 → 内部保存摘要，必须通过令牌或会话校验。
+/// * 支持通过 [`WebuiGuard::update`] 在 WebUI 保存设置后热生效。
+#[derive(Debug)]
+pub struct WebuiGuard {
+    inner: RwLock<Option<std::sync::Arc<WebuiToken>>>,
 }
 
 impl WebuiGuard {
     pub fn new(token: &str) -> Self {
+        Self {
+            inner: RwLock::new(Self::build(token)),
+        }
+    }
+
+    fn build(token: &str) -> Option<std::sync::Arc<WebuiToken>> {
         let trimmed = token.trim();
         if trimmed.is_empty() {
-            Self::Disabled
+            None
         } else {
-            Self::Required(std::sync::Arc::new(WebuiToken::new(trimmed)))
+            Some(std::sync::Arc::new(WebuiToken::new(trimmed)))
         }
     }
 
     pub fn required(&self) -> bool {
-        matches!(self, Self::Required(_))
+        self.inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
     }
 
     pub fn verify(&self, candidate: &str) -> bool {
-        match self {
-            Self::Disabled => true,
-            Self::Required(t) => t.verify(candidate),
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
+        match guard.as_ref() {
+            None => true,
+            Some(t) => t.verify(candidate),
         }
+    }
+
+    /// 热更新访问令牌（传空串表示切换为免登录）。
+    pub fn update(&self, token: &str) {
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        *guard = Self::build(token);
     }
 }
 

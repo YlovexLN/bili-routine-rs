@@ -1,6 +1,72 @@
-//! 粉丝勋章的“点亮计划”。纯函数，便于穷举边界。
+//! 粉丝勋章的筛选、点亮与点赞分批计划。纯函数，便于穷举边界。
+
+use std::collections::HashSet;
 
 use crate::bilibili::model::LiveMedalItem;
+use crate::error::{AppError, AppResult};
+
+/// 每次调用 `likeReportV3` 上报的最大点赞数（与网页端节奏一致）。
+pub const LIKE_BATCH_SIZE: u32 = 50;
+
+/// 解析黑白名单的主播 UID（逗号/空格/换行分隔，均为正整数）。
+pub fn parse_uid_filter(raw: &str) -> AppResult<HashSet<u64>> {
+    let mut set = HashSet::new();
+    for part in raw.split([',', '，', ' ', '\n', '\r', ';', '；']) {
+        let token = part.trim();
+        if token.is_empty() {
+            continue;
+        }
+        let uid: u64 = token
+            .parse()
+            .map_err(|_| AppError::BadRequest(format!("存在非法 UID：`{token}`")))?;
+        if uid == 0 {
+            return Err(AppError::BadRequest("UID 不能为 0".into()));
+        }
+        set.insert(uid);
+    }
+    Ok(set)
+}
+
+/// 按白名单 / 黑名单与等级阈值筛选需要执行每日任务的粉丝牌。
+///
+/// 规则：
+/// 1. 若 `skip_level > 0`，跳过 `level >= skip_level` 的粉丝牌；
+/// 2. 若 `whitelist` 非空，只保留 `target_id` 在白名单里的粉丝牌（黑名单失效）；
+/// 3. 否则跳过 `target_id` 在 `blacklist` 里的粉丝牌。
+pub fn filter_medals(
+    items: &[LiveMedalItem],
+    whitelist: &HashSet<u64>,
+    blacklist: &HashSet<u64>,
+    skip_level: u32,
+) -> Vec<LiveMedalItem> {
+    let min_skip = i64::from(skip_level);
+    items
+        .iter()
+        .filter(|m| {
+            if min_skip > 0 && m.level >= min_skip {
+                return false;
+            }
+            if !whitelist.is_empty() {
+                whitelist.contains(&m.target_id)
+            } else {
+                !blacklist.contains(&m.target_id)
+            }
+        })
+        .cloned()
+        .collect()
+}
+
+/// 把单直播间点赞总数拆成每批不超过 [`LIKE_BATCH_SIZE`] 的序列（总和 capped 到上限）。
+pub fn like_batches(total: u32) -> Vec<u32> {
+    let mut remaining = total.min(crate::config::MAX_LIVE_LIKE_COUNT);
+    let mut out = Vec::new();
+    while remaining > 0 {
+        let step = remaining.min(LIKE_BATCH_SIZE);
+        out.push(step);
+        remaining -= step;
+    }
+    out
+}
 
 /// 从勋章列表里挑出**需要点亮**的勋章 id。
 ///
@@ -90,5 +156,40 @@ mod tests {
             medal(3, false, 0, 0),
         ];
         assert_eq!(lit_count(&items), 2);
+    }
+
+    #[test]
+    fn filter_respects_whitelist_blacklist_and_level() {
+        let mut m1 = medal(1, false, 0, 1500);
+        m1.target_id = 101;
+        m1.level = 10;
+        let mut m2 = medal(2, false, 0, 1500);
+        m2.target_id = 102;
+        m2.level = 21;
+        let mut m3 = medal(3, false, 0, 1500);
+        m3.target_id = 103;
+        m3.level = 15;
+        let all = vec![m1, m2, m3];
+
+        // 跳过 >= 21 级 + 黑名单 103 → 只剩 101
+        let empty = HashSet::new();
+        let black = parse_uid_filter("103").expect("black");
+        let kept = filter_medals(&all, &empty, &black, 21);
+        assert_eq!(kept.iter().map(|m| m.target_id).collect::<Vec<_>>(), vec![101]);
+
+        // 白名单生效时黑名单被忽略
+        let white = parse_uid_filter("103").expect("white");
+        let kept = filter_medals(&all, &white, &black, 21);
+        assert_eq!(kept.iter().map(|m| m.target_id).collect::<Vec<_>>(), vec![103]);
+    }
+
+    #[test]
+    fn like_batches_splits_and_caps_at_1000() {
+        assert_eq!(like_batches(0), Vec::<u32>::new());
+        assert_eq!(like_batches(30), vec![30]);
+        assert_eq!(like_batches(120), vec![50, 50, 20]);
+        let capped = like_batches(2000);
+        assert_eq!(capped.iter().sum::<u32>(), 1000);
+        assert!(capped.iter().all(|&b| b <= LIKE_BATCH_SIZE));
     }
 }

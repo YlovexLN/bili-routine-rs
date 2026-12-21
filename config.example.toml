@@ -51,6 +51,7 @@ delay_max_secs = 10
 base_url = "https://api.bilibili.com"
 live_base_url = "https://api.live.bilibili.com"
 manga_base_url = "https://manga.bilibili.com"
+passport_base_url = "https://passport.bilibili.com"
 
 # ---------------------------------------------------------------- 任务
 # 每个任务都可以单独开关，也可以在 WebUI 的 /tasks/<id> 页里改（保存后立即生效）。
@@ -78,12 +79,22 @@ coin_keep_count = 1
 # 要操作的直播间就是账号已有的粉丝牌，不需要另填房间号；
 # 被禁言、被拉黑、直播间隐藏或未开播的牌子会自动跳过，不影响其他牌子。
 enabled = true
-# 给每个牌子对应的直播间发弹幕
+# 给每个牌子对应的直播间发弹幕（默认关闭）
 danmaku = false
 # 弹幕内容（最多 100 字；留空用「签到」）
 danmaku_text = "签到"
-# 给每个牌子对应的直播间点赞（该接口无官方文档，失败一律按跳过处理）
+# 每个直播间发送弹幕条数（1–10，默认 1）
+danmaku_count = 1
+# 给每个牌子对应的直播间点赞（默认关闭；点赞 30 次可点亮灯牌，失败一律按跳过处理）
 like = false
+# 每个直播间点赞次数（1–1000，默认 30；按每批最多 50 次分批上报）
+like_count = 30
+# 主播 UID 白名单（逗号分隔）；非空时只处理白名单内的粉丝牌，黑名单失效
+whitelist_uids = ""
+# 主播 UID 黑名单（逗号分隔）；白名单为空时跳过这些主播的粉丝牌
+blacklist_uids = ""
+# 自动跳过达到该等级及以上的粉丝牌（0 = 不限制；例如 21 表示跳过 21 级及以上）
+skip_level = 0
 # 每个直播间之间的额外等待（毫秒），牌子多时别设太小
 room_interval_ms = 800
 

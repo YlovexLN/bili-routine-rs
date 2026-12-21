@@ -106,13 +106,25 @@ pub async fn create(
 
     // 用 nav 校验 Cookie 并拿到昵称；失败则不落库
     let nav = state.client.require_login(&cookie).await?;
-    let (account, created) = account::upsert_login(
+    let (mut account, created) = account::upsert_login(
         &state.store,
         &state.crypto,
         &nav,
         &cookie,
         body.group.as_deref(),
     )?;
+    // 若用户显式填写了备注名（非空），以用户指定的名字覆盖
+    if let Some(custom_name) = body.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        account = account::update(
+            &state.store,
+            account.id,
+            AccountPatch {
+                name: Some(custom_name.to_string()),
+                ..Default::default()
+            },
+            &state.crypto,
+        )?;
+    }
     logs::insert(
         &state.store,
         Some(account.id),
@@ -216,6 +228,18 @@ async fn import_one(state: &AppState, item: ImportItem) -> Result<bool, (String,
         item.group.as_deref(),
     )
     .map_err(|err| (err.code().to_string(), err.to_string()))?;
+    if let Some(custom_name) = item.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let _ = account::update(
+            &state.store,
+            account.id,
+            AccountPatch {
+                name: Some(custom_name.to_string()),
+                ..Default::default()
+            },
+            &state.crypto,
+        )
+        .map_err(|err| (err.code().to_string(), err.to_string()))?;
+    }
 
     let _ = logs::insert(
         &state.store,

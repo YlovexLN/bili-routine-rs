@@ -1,9 +1,4 @@
-/**
- * 添加 B 站账号的对话框：扫码登录 / 粘贴 Cookie。
- *
- * 这两个入口**不属于 WebUI 登录**，所以放在账号管理页，而不是 /login。
- * Cookie 永远只发给后端，不会写进任何前端状态持久化。
- */
+/** 添加 B 站账号对话框（扫码 / 粘贴 Cookie）。 */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Cookie, Loader2, QrCode, RefreshCw, TriangleAlert } from 'lucide-react';
@@ -26,15 +21,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/useToast';
 import { cn } from '@/lib/utils';
 
-/** 轮询间隔（毫秒）。B 站二维码约 180 秒过期，2 秒一次足够及时。 */
 const POLL_INTERVAL_MS = 2_000;
 
-/**
- * 校验粘贴的 Cookie 串。
- *
- * 只做形态校验，真正的校验靠后端调 `/x/web-interface/nav`：
- * 必须是 `k=v; k=v` 形式，且至少带 `SESSDATA`。
- */
 function validateCookie(raw: string): string | null {
   const text = raw.trim();
   if (!text) return '请粘贴 Cookie';
@@ -51,20 +39,18 @@ function validateCookie(raw: string): string | null {
   return null;
 }
 
-/** 扫码轮询的状态机。 */
 type QrPhase = 'idle' | 'loading' | 'waiting' | 'scanned' | 'expired' | 'done' | 'error';
 
 export interface AddAccountDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** 成功添加后回调，用于刷新账号列表。 */
   onAdded?: () => void;
 }
 
 export function AddAccountDialog({ open, onOpenChange, onAdded }: AddAccountDialogProps) {
   const { toast } = useToast();
+  const [tab, setTab] = useState<'qrcode' | 'cookie'>('qrcode');
 
-  // ---------- 扫码
   const [qrPhase, setQrPhase] = useState<QrPhase>('idle');
   const [qrSvg, setQrSvg] = useState<string | null>(null);
   const [qrKey, setQrKey] = useState<string | null>(null);
@@ -74,9 +60,9 @@ export function AddAccountDialog({ open, onOpenChange, onAdded }: AddAccountDial
   /** 关闭对话框 / 换二维码后作废在途的轮询 */
   const qrGeneration = useRef(0);
 
-  // ---------- 粘贴 Cookie
   const [cookieText, setCookieText] = useState('');
   const [cookieName, setCookieName] = useState('');
+  const [cookieGroup, setCookieGroup] = useState('');
   const [cookiePending, setCookiePending] = useState(false);
   const [cookieError, setCookieError] = useState<string | null>(null);
 
@@ -87,10 +73,19 @@ export function AddAccountDialog({ open, onOpenChange, onAdded }: AddAccountDial
     }
   }, []);
 
+  const resetQr = useCallback(() => {
+    stopPolling();
+    qrGeneration.current += 1;
+    setQrPhase('idle');
+    setQrSvg(null);
+    setQrKey(null);
+    setQrError(null);
+    setQrMessage(null);
+  }, [stopPolling]);
+
   const finishQrLogin = useCallback(
     async (qrcodeKey: string, uname: string | undefined, mid: number | undefined) => {
       try {
-        // 不传 name，让后端用 nav 拿到的昵称
         await accountsApi.create({ qrcode_key: qrcodeKey });
         const who = uname ?? (mid !== undefined ? String(mid) : '账号');
         setQrPhase('done');
@@ -172,24 +167,30 @@ export function AddAccountDialog({ open, onOpenChange, onAdded }: AddAccountDial
     }
   }, [pollOnce, stopPolling]);
 
-  // 打开时拉起二维码；关闭时停掉轮询并清空，避免下次打开残留过期二维码
+  // 仅在关闭对话框时停止轮询并重置状态；不自动请求二维码，由用户点击「获取二维码」主动触发
   useEffect(() => {
     if (!open) {
-      stopPolling();
-      qrGeneration.current += 1;
-      setQrPhase('idle');
-      setQrSvg(null);
-      setQrKey(null);
-      setQrError(null);
-      setQrMessage(null);
+      resetQr();
+      setTab('qrcode');
       setCookieText('');
       setCookieName('');
+      setCookieGroup('');
       setCookieError(null);
       return;
     }
-    void startQr();
     return stopPolling;
-  }, [open, startQr, stopPolling]);
+  }, [open, resetQr, stopPolling]);
+
+  const handleTabChange = useCallback(
+    (value: string) => {
+      const next = value === 'cookie' ? 'cookie' : 'qrcode';
+      setTab(next);
+      if (next === 'cookie') {
+        resetQr();
+      }
+    },
+    [resetQr],
+  );
 
   const handleCookieSubmit = useCallback(
     async (event: React.FormEvent<HTMLFormElement>) => {
@@ -206,6 +207,7 @@ export function AddAccountDialog({ open, onOpenChange, onAdded }: AddAccountDial
         const result = await accountsApi.create({
           cookie: cookieText.trim(),
           name: cookieName.trim() || undefined,
+          group: cookieGroup.trim() || undefined,
         });
         const who = result.account?.name ?? '账号';
         toast.success(
@@ -213,6 +215,7 @@ export function AddAccountDialog({ open, onOpenChange, onAdded }: AddAccountDial
         );
         setCookieText('');
         setCookieName('');
+        setCookieGroup('');
         onAdded?.();
         onOpenChange(false);
       } catch (error) {
@@ -221,7 +224,7 @@ export function AddAccountDialog({ open, onOpenChange, onAdded }: AddAccountDial
         setCookiePending(false);
       }
     },
-    [cookieName, cookiePending, cookieText, onAdded, onOpenChange, toast],
+    [cookieGroup, cookieName, cookiePending, cookieText, onAdded, onOpenChange, toast],
   );
 
   const qrStatus = (() => {
@@ -253,7 +256,7 @@ export function AddAccountDialog({ open, onOpenChange, onAdded }: AddAccountDial
           </DialogDescription>
         </DialogHeader>
 
-        <Tabs defaultValue="qrcode">
+        <Tabs value={tab} onValueChange={handleTabChange}>
           <TabsList className="grid w-full grid-cols-2">
             <TabsTrigger value="qrcode">
               <QrCode aria-hidden />
@@ -389,6 +392,21 @@ export function AddAccountDialog({ open, onOpenChange, onAdded }: AddAccountDial
                   placeholder="留空则使用 B 站昵称"
                   className="mt-1.5 max-w-[20rem]"
                   maxLength={64}
+                />
+              </div>
+
+              <div>
+                <Label htmlFor="add-cookie-group" className="text-[0.8125rem] font-medium">
+                  分组 <span className="text-subtle-foreground">（可选）</span>
+                </Label>
+                <Input
+                  id="add-cookie-group"
+                  value={cookieGroup}
+                  disabled={cookiePending}
+                  onChange={(event) => setCookieGroup(event.target.value)}
+                  placeholder="留空则归入未分组"
+                  className="mt-1.5 max-w-[20rem]"
+                  maxLength={32}
                 />
               </div>
 

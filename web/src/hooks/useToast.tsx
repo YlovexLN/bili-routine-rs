@@ -1,17 +1,4 @@
-/**
- * 极简 Toast：Context + `useToast()` + `<Toaster />`。
- *
- * * `<ToastProvider>` 包住应用树，内部自动渲染 `<Toaster />`，页面不用再挂一次。
- * * 不依赖任何 UI 组件库，样式用 Tailwind 类名。
- *
- * ```tsx
- * const { toast } = useToast();
- * toast.success('已保存');
- * toast.error(err);                       // err 为 unknown 也行，内部取后端中文文案
- * const id = toast.loading('运行中…');
- * toast.update(id, { variant: 'success', title: '完成' });
- * ```
- */
+/** Toast 通知 Context 与 Provider。 */
 
 import {
   createContext,
@@ -31,11 +18,8 @@ export type ToastVariant = 'success' | 'error' | 'loading' | 'info';
 export interface ToastItem {
   id: string;
   variant: ToastVariant;
-  /** 标题；`toast.error(unknown)` 时自动从异常里取出 */
   title: string;
-  /** 次要说明 */
   description?: string;
-  /** 自动消失毫秒数；`null` 表示不自动消失（loading 默认如此） */
   duration: number | null;
 }
 
@@ -70,11 +54,17 @@ function nextId(): string {
 }
 
 const VARIANT_STYLES: Record<ToastVariant, string> = {
-  success:
-    'border-emerald-500/40 bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100',
-  error: 'border-red-500/40 bg-red-50 text-red-900 dark:bg-red-950 dark:text-red-100',
-  loading: 'border-slate-400/40 bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100',
-  info: 'border-sky-500/40 bg-sky-50 text-sky-900 dark:bg-sky-950 dark:text-sky-100',
+  success: 'border-success/40 bg-card text-foreground',
+  error: 'border-destructive/40 bg-card text-foreground',
+  loading: 'border-border bg-card text-foreground',
+  info: 'border-info/40 bg-card text-foreground',
+};
+
+const VARIANT_TONE: Record<ToastVariant, string> = {
+  success: 'text-success',
+  error: 'text-destructive',
+  loading: 'text-brand',
+  info: 'text-info',
 };
 
 const VARIANT_ICON: Record<ToastVariant, string> = {
@@ -84,7 +74,6 @@ const VARIANT_ICON: Record<ToastVariant, string> = {
   info: 'i',
 };
 
-/** 渲染 toast 列表。`<ToastProvider>` 内部已自动挂载，一般不需要直接用。 */
 export function Toaster({
   items,
   onDismiss,
@@ -95,7 +84,7 @@ export function Toaster({
   if (items.length === 0) return null;
   return (
     <div
-      className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-full max-w-sm flex-col gap-2"
+      className="pointer-events-none fixed inset-x-4 bottom-4 z-50 flex flex-col gap-2 sm:inset-x-auto sm:right-4 sm:w-full sm:max-w-sm"
       role="region"
       aria-label="通知"
     >
@@ -103,21 +92,21 @@ export function Toaster({
         <div
           key={item.id}
           role={item.variant === 'error' ? 'alert' : 'status'}
-          className={`pointer-events-auto flex items-start gap-3 rounded-lg border px-3 py-2 text-sm shadow-lg ${VARIANT_STYLES[item.variant]}`}
+          className={`pointer-events-auto flex items-start gap-3 rounded-lg border px-3.5 py-2.5 text-[0.8125rem] shadow-md ${VARIANT_STYLES[item.variant]}`}
         >
-          <span aria-hidden className="mt-0.5 font-mono text-xs opacity-70">
+          <span aria-hidden className={`mt-0.5 font-mono text-[0.75rem] font-semibold ${VARIANT_TONE[item.variant]}`}>
             {VARIANT_ICON[item.variant]}
           </span>
           <div className="min-w-0 flex-1">
             <p className="break-words font-medium">{item.title}</p>
             {item.description ? (
-              <p className="mt-0.5 break-words text-xs opacity-80">{item.description}</p>
+              <p className="mt-0.5 break-words text-[0.75rem] text-muted-foreground">{item.description}</p>
             ) : null}
           </div>
           <button
             type="button"
             onClick={() => onDismiss(item.id)}
-            className="shrink-0 rounded px-1 text-xs opacity-60 hover:opacity-100"
+            className="shrink-0 rounded px-1 text-[0.75rem] text-muted-foreground transition-colors hover:text-foreground"
             aria-label="关闭通知"
           >
             ✕
@@ -128,7 +117,6 @@ export function Toaster({
   );
 }
 
-/** Toast 提供者。`children` 之外不需要传任何东西。 */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const timers = useRef<Map<string, number>>(new Map());

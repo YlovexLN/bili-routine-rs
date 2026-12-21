@@ -22,7 +22,9 @@ async fn persist(state: &AppState, mut settings: Settings) -> AppResult<Settings
     settings.validate()?;
     validate_cron(&settings.schedule.cron)
         .map_err(|e| AppError::BadRequest(format!("Cron 表达式无效：{e}")))?;
+    crate::notify::Notifier::from_config(&settings.notify)?;
     settings.save()?;
+    state.webui_token.update(&settings.web.token);
     if let Err(err) = state
         .scheduler
         .reload(settings.schedule.enabled, &settings.schedule.cron)

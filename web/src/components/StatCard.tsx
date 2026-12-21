@@ -1,15 +1,4 @@
-﻿/**
- * 指标卡。
- *
- * 规格要求「禁止彩色数据卡片堆砌」，所以默认外观是**中性**的：`bg-card` + 1px 边框，
- * 数值用 `text-foreground`。颜色只通过 `tone` 落到很小的面积上（图标、数值或趋势文字），
- * 只有 `tone="brand"` 时才把数值染成品牌粉 —— 留给真正「重要数据」用。
- *
- * ```tsx
- * <StatCard label="已启用账号" value={3} total={5} icon={Users} />
- * <StatCard label="今日完成" value="86%" tone="success" trend="up" hint="较昨日 +4%" />
- * ```
- */
+/** 中性指标卡（仅 `tone="brand"` 将数值染为品牌粉）。 */
 
 import * as React from 'react';
 import type { LucideIcon } from 'lucide-react';
@@ -21,25 +10,14 @@ export type StatTone = 'neutral' | 'brand' | 'success' | 'warning' | 'destructiv
 
 export interface StatCardProps {
   label: string;
-  /** 主数值。数字会自动加千分位。 */
   value: React.ReactNode;
-  /** 分母（如账号总数），展示为 `value / total`。 */
   total?: number | string;
-  /** 单位后缀，如 `个`、`次`。 */
   unit?: string;
-  /** 左上角图标，16-20px。 */
   icon?: LucideIcon;
-  /**
-   * 强调色。默认 `neutral`（中性）；只有 `brand` 会把数值染成品牌粉，
-   * 其他色调只染图标与趋势文字。
-   */
   tone?: StatTone;
   trend?: 'up' | 'down' | 'flat';
-  /** 趋势旁边的说明，如 `较昨日 +4%`。 */
   hint?: React.ReactNode;
-  /** 右上角的额外元素（如状态点、小 badge）。 */
   extra?: React.ReactNode;
-  /** 底部附加内容（如进度条）。 */
   children?: React.ReactNode;
   className?: string;
 }
@@ -155,7 +133,6 @@ export function StatCard({
   );
 }
 
-/** 指标卡容器：统一卡片间距 16-20px 与响应式列数。 */
 export function StatGrid({
   children,
   className,

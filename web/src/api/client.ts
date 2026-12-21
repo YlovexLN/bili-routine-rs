@@ -1,30 +1,15 @@
-/**
- * 统一的 fetch 封装。
- *
- * * 所有请求带 `credentials: 'same-origin'`（会话 Cookie 是 HttpOnly，JS 读不到也不需要读）。
- * * 写操作自动从可读的 `bili_csrf` Cookie 取值，写进 `X-CSRF-Token` 头（双提交）。
- * * 解析后端的 `{ok:true,data}` / `{ok:false,code,error}`，失败抛 `ApiError`。
- * * 401 抛 `UnauthorizedError`，上层据此跳 `/login`。
- */
+/** 统一 fetch 封装：同源 Cookie、双提交 CSRF、解包 `{ok, data}` 与统一 `ApiError`。 */
 
 import type { ApiErr, ApiErrorCode, ApiOk } from './types';
 import { isApiErr, isApiOk } from './types';
 
-/** CSRF Cookie 名，见 `src/web/mod.rs` 的 `CSRF_COOKIE`。 */
 export const CSRF_COOKIE = 'bili_csrf';
-/** CSRF 请求头，见 `src/web/mod.rs` 的 `CSRF_HEADER`。 */
 export const CSRF_HEADER = 'X-CSRF-Token';
-/** 会话 Cookie 名（HttpOnly），见 `src/web/mod.rs` 的 `SESSION_COOKIE`。 */
 export const SESSION_COOKIE = 'bili_session';
-
-/** API 根路径。`vite.config.ts` 的 `base` 是 `/assets/`，接口仍在站点根。 */
 export const API_BASE = '/api';
 
-/** 统一错误。`message` 来自后端 `error` 字段，已经是可展示的中文。 */
 export class ApiError extends Error {
-  /** 后端稳定错误码，UI 用它判断分支，不要匹配中文文案。 */
   readonly code: ApiErrorCode | string;
-  /** HTTP 状态码；网络层失败时为 0。 */
   readonly status: number;
 
   constructor(code: ApiErrorCode | string, message: string, status: number) {
@@ -34,13 +19,11 @@ export class ApiError extends Error {
     this.status = status;
   }
 
-  /** 凭据无效（需要重新登录）。 */
   get isUnauthorized(): boolean {
     return this.status === 401 || this.code === 'unauthorized';
   }
 }
 
-/** 401 / 会话失效。单独成类，便于 `instanceof` 判断后跳登录。 */
 export class UnauthorizedError extends ApiError {
   constructor(message = '需要登录', code: ApiErrorCode | string = 'unauthorized') {
     super(code, message, 401);
@@ -48,7 +31,6 @@ export class UnauthorizedError extends ApiError {
   }
 }
 
-/** CSRF 校验失败（403 + `forbidden`）。通常意味着会话已过期或被替换。 */
 export class CsrfError extends ApiError {
   constructor(message = '缺少或无效的 CSRF 令牌') {
     super('forbidden', message, 403);
@@ -56,7 +38,6 @@ export class CsrfError extends ApiError {
   }
 }
 
-/** 网络层失败（断网、DNS、CORS），没有后端错误码。 */
 export class NetworkError extends ApiError {
   constructor(message = '网络请求失败') {
     super('network_error', message, 0);
@@ -68,22 +49,12 @@ export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
 export interface RequestOptions {
   method?: HttpMethod;
-  /** 会被 JSON.stringify；GET 时忽略。 */
   body?: unknown;
-  /** 附加查询参数，值为 `undefined` / `null` 的键会被丢掉。 */
   query?: Record<string, string | number | boolean | null | undefined>;
-  /** 外部取消信号。 */
   signal?: AbortSignal;
-  /** 额外请求头。 */
   headers?: Record<string, string>;
-  /** 是否写 `X-CSRF-Token`，默认按方法自动判断。 */
   csrf?: boolean;
-  /**
-   * 不加 `/api` 前缀，按原样请求。
-   *
-   * 用于 `/auth`、`/logout` 这类挂在根路径下的端点——它们不在 `/api` 下，
-   * 之前漏配这个开关会导致请求打到不存在的 `/api/auth` 并收到 401。
-   */
+  /** 不加 `/api` 前缀（用于 `/auth`、`/logout` 等根路径端点）。 */
   rootPath?: boolean;
 }
 
@@ -93,7 +64,6 @@ const WRITE_METHODS: ReadonlySet<HttpMethod> = new Set<HttpMethod>([
   'DELETE',
 ]);
 
-/** 读取一个 Cookie 的值；读不到返回 `null`（`document.cookie` 不暴露 HttpOnly）。 */
 export function readCookie(name: string): string | null {
   if (typeof document === 'undefined' || !document.cookie) return null;
   for (const part of document.cookie.split(';')) {
@@ -105,7 +75,6 @@ export function readCookie(name: string): string | null {
   return null;
 }
 
-/** 当前 CSRF 令牌；未登录（Cookie 不存在）时为 `null`。 */
 export function getCsrfToken(): string | null {
   const value = readCookie(CSRF_COOKIE);
   return value && value.length > 0 ? value : null;
@@ -138,7 +107,6 @@ async function parseBody(response: Response): Promise<unknown> {
   }
 }
 
-/** 把失败响应转成 `ApiError`。后端 `error` 是中文文案，可直接展示。 */
 function toApiError(payload: unknown, status: number): ApiError {
   if (isApiErr(payload)) {
     const err: ApiErr = payload;
@@ -156,12 +124,7 @@ function toApiError(payload: unknown, status: number): ApiError {
   return new ApiError(`http_${status}`, `请求失败（HTTP ${status}）`, status);
 }
 
-/**
- * 发起一次 API 请求并解包 `{ok:true,data}`。
- *
- * 成功返回 `data` 字段；失败抛 `ApiError` 子类。`T` 由调用方按 `api/types.ts` 指定，
- * 这是唯一一处「信任后端形状」的地方 —— 边界校验在 `endpoints.ts` 的具体调用里按需做。
- */
+/** 发起 API 请求并解包 `{ok: true, data}`；`/api/health` 等裸对象端点原样返回。 */
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, query, signal, headers, csrf, rootPath } = options;
   const isWrite = WRITE_METHODS.has(method);
@@ -200,11 +163,9 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     return (payload as ApiOk<T>).data;
   }
 
-  // 少数端点（`/api/health`、`/api/version`）直接返回裸对象，不带 `{ok,data}` 包装
   return payload as T;
 }
 
-/** 便捷方法。 */
 export const http = {
   get: <T>(path: string, options?: Omit<RequestOptions, 'method' | 'body'>) =>
     request<T>(path, { ...options, method: 'GET' }),
@@ -216,7 +177,6 @@ export const http = {
     request<T>(path, { ...options, method: 'DELETE' }),
 };
 
-/** 把任意异常转成可展示的文案。 */
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return error.message;
   if (error instanceof Error) return error.message;

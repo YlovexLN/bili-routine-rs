@@ -1,6 +1,6 @@
 services:
   bili-routine-rs:
-    image: ghcr.io/OWNER/bili-routine-rs:latest
+    image: ghcr.io/YlovexLN/bili-routine-rs:latest
     build:
       context: .
       dockerfile: Dockerfile

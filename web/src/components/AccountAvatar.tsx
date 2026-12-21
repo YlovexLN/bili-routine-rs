@@ -1,34 +1,17 @@
-﻿/**
- * 账号首字母头像。
- *
- * 昵称首字母放在圆形色块里。色块用**固定调色板**按账号 id 取模，保证同一个账号
- * 每次渲染颜色一致；调色板刻意避开品牌粉 —— 粉只留给主操作与选中态，
- * 否则一排彩色头像会把品牌色稀释掉。
- *
- * ```tsx
- * <AccountAvatar name="老番茄" seed={42} />
- * ```
- */
+/** 账号首字母头像（避开品牌粉的固定确定性调色板）。 */
 
 import { cn } from '@/lib/utils';
 
 export type AvatarSize = 'xs' | 'sm' | 'md' | 'lg';
 
 export interface AccountAvatarProps {
-  /** 昵称；空字符串会退化成占位符。 */
   name: string;
-  /** 颜色种子，一般传账号 id（同一个账号颜色稳定）。不传则用昵称哈希。 */
   seed?: number | string;
   size?: AvatarSize;
-  /** 右下角状态点。 */
   status?: 'success' | 'warning' | 'destructive' | 'info' | 'muted';
   className?: string;
 }
 
-/**
- * 10 组低饱和色块（暗色下同样够对比度）。
- * 每组是「浅色底 + 深色字」，亮暗主题共用一套，靠透明度自适应。
- */
 const PALETTE: readonly string[] = [
   'bg-slate-500/15 text-slate-600 dark:bg-slate-400/20 dark:text-slate-300',
   'bg-blue-500/15 text-blue-600 dark:bg-blue-400/20 dark:text-blue-300',
@@ -43,10 +26,10 @@ const PALETTE: readonly string[] = [
 ];
 
 const SIZE: Record<AvatarSize, { box: string; text: string; dot: string }> = {
-  xs: { box: 'size-6 text-[10px]', text: 'text-[10px]', dot: 'size-1.5' },
+  xs: { box: 'size-6 text-[0.625rem]', text: 'text-[0.625rem]', dot: 'size-1.5' },
   sm: { box: 'size-8 text-[0.75rem]', text: 'text-[0.75rem]', dot: 'size-2' },
   md: { box: 'size-10 text-[0.875rem]', text: 'text-[0.875rem]', dot: 'size-2.5' },
-  lg: { box: 'size-12 text-[17px]', text: 'text-[17px]', dot: 'size-3' },
+  lg: { box: 'size-12 text-[1.0625rem]', text: 'text-[1.0625rem]', dot: 'size-3' },
 };
 
 const STATUS_DOT: Record<NonNullable<AccountAvatarProps['status']>, string> = {
@@ -57,7 +40,6 @@ const STATUS_DOT: Record<NonNullable<AccountAvatarProps['status']>, string> = {
   muted: 'bg-subtle-foreground',
 };
 
-/** 字符串 → 稳定的非负整数（FNV-1a 变体）。 */
 function hashString(value: string): number {
   let hash = 2166136261;
   for (let i = 0; i < value.length; i += 1) {
@@ -67,10 +49,7 @@ function hashString(value: string): number {
   return hash >>> 0;
 }
 
-/**
- * 取首字符：优先中文/其他文字的**第一个字**，拉丁字母取首个大写字母。
- * 用 `Array.from` 而不是 `[0]`，避免把 emoji、组合字符切成半个。
- */
+/** 用 Array.from 取首字符，避免把 emoji 或组合字符切半。 */
 export function avatarInitial(name: string): string {
   const trimmed = name.trim();
   if (!trimmed) return '?';

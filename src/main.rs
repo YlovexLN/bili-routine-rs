@@ -62,7 +62,8 @@ async fn main() -> anyhow::Result<()> {
     )
     .context("初始化 B 站客户端失败")?
     .with_live_base_url(settings.network.live_base_url.clone())
-    .with_manga_base_url(settings.network.manga_base_url.clone());
+    .with_manga_base_url(settings.network.manga_base_url.clone())
+    .with_passport_base_url(settings.network.passport_base_url.clone());
 
     let concurrency = settings.schedule.max_concurrency as usize;
     let runner = TaskRunner::new(

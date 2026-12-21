@@ -1,24 +1,4 @@
-/**
- * 每日任务页（路由 `/tasks`）：一行一个任务，开关即时生效，展开行才出现参数表单。
- *
- * 调度配置不在这里，见 `pages/SchedulePage.tsx`（路由 `/schedule`）——
- * 规格第 6.4 条要求两者分开，两条路由各挂一个页面。
- *
- * 后端契约（`src/web/api/settings.rs`）：
- * * `GET  /api/tasks/:id` → `{task, config}`，`config` 是该任务结构体的 JSON
- * * `POST /api/tasks/:id` → **浅合并**，只覆盖提交的键，未提交的保持原值
- *
- * 所以这里有两条互不覆盖的提交流：
- * 1. 行右开关 → 只提交 `{enabled}`，即时落盘并热重载
- * 2. 展开行里的「保存参数」→ 只提交参数键，绝不带 `enabled`
- *
- * 任务清单与字段全部来自 `src/config.rs` 的 `TasksConfig`（10 个任务、字段名与
- * `settings.rs` 的 `task_value` / `apply_task_patch` 一致），这里只补中文名与说明。
- * 「适用账号」「最近执行时间」「执行结果」用现有接口拼出来，不虚构后端没有的能力：
- * * 执行状态 / 运行中：`GET /api/tasks/status` 的 `scheduler` + `accounts[].running`
- * * 最近执行结果：`GET /api/logs/recent`（日志的 `task_type` 见 `src/tasks/mod.rs` 的
- *   `TaskKind::as_str`，与本页的 `logTypes` 一一对应）
- */
+/** 每日任务页：开关与参数分别走 `/api/tasks/:id` 浅合并提交，互不覆盖。 */
 
 import { useCallback, useMemo, useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -70,22 +50,18 @@ import { useSse } from '@/hooks/useSse';
 import { cn } from '@/lib/utils';
 import { formatDateTime, formatRelative } from '@/lib/format';
 
-/** 与报表相关的日志拉取条数（后端上限 500）。 */
 const RECENT_LOG_LIMIT = 500;
 
 // ------------------------------------------------------------------ 任务元数据
 
 type FieldKind = 'bool' | 'number' | 'text';
 
-/** 参数区的一个字段。`key` 在运行时是该任务配置结构体的键名。 */
 interface FieldDef {
   key: string;
   label: string;
   hint?: string;
   kind: FieldKind;
-  /** 输入框宽度档位，避免输入框拉满整行 */
   width: 'narrow' | 'wide';
-  /** 校验范围（后端字段全是无符号整数） */
   min?: number;
   max?: number;
   placeholder?: string;
@@ -94,24 +70,13 @@ interface FieldDef {
 interface TaskMeta {
   id: TaskId;
   name: string;
-  /** 一行说明，始终显示在任务名下面 */
   description: string;
-  /** 配置入口在哪、参数影响什么 */
   detail: string;
-  /** 类别筛选用 */
   category: 'content' | 'live' | 'vip' | 'extra' | 'manual';
   icon: LucideIcon;
-  /** 默认关闭或有副作用 */
   risky: boolean;
-  /** 危险任务的额外提醒，展开后显示在参数区顶部 */
   riskNote?: string;
-  /** 额外限制：值是 0 时不执行、或只在手动运行时执行 */
   note?: string;
-  /**
-   * 该任务在执行器里写的日志 `task_type`
-   * （`src/tasks/mod.rs` 的 `TaskKind::as_str`）。
-   * `daily` 一条配置覆盖 4 个子任务，所以有多个。
-   */
   logTypes: readonly string[];
 }
 
@@ -130,14 +95,14 @@ const TASK_META: Record<TaskId, TaskMeta> = {
     id: 'live_medal',
     name: '直播粉丝牌',
     description:
-      '拉取全部粉丝勋章，点亮未点亮的那些；并可给每个牌子对应的直播间发弹幕、点赞。不送礼物、不产生任何消费。',
+      '拉取账号已有粉丝牌，按黑白名单与等级阈值筛选后，执行点亮、自定义次数点赞（默认 30 次、上限 1000 次）及可选发弹幕。不送礼物、不产生消费。',
     detail:
-      '要操作的直播间就是账号已有的粉丝牌，不需要另填房间号。被禁言、被拉黑、直播间隐藏或未开播的牌子会自动跳过，不影响其他牌子。',
+      '填写主播 UID 白名单后只执行白名单内的粉丝牌（黑名单失效）；未填白名单时按黑名单排除。设置「跳过等级」可自动跳过 21 级等已达标的牌子。单房间禁言/未开播只跳过该房间。',
     category: 'live',
     icon: HeartHandshake,
     risky: true,
     riskNote:
-      '开启弹幕后会在多个公开直播间发出可见弹幕，开启点赞会给每个牌子直播间点赞。建议把「直播间间隔」保持在 800ms 以上，避免被判定为刷屏。点赞接口没有官方文档，失败会按跳过处理，不保证一定成功。',
+      '点赞 30 次即可维持灯牌点亮（单直播间上限 1000 次，按每批最多 50 次分批上报）；发弹幕默认关闭，开启后会在公开直播间发出可见弹幕。建议把「直播间间隔」保持在 800ms 以上；点赞接口失败会按跳过处理。',
     logTypes: ['live_medal'],
   },
   vip_sign: {
@@ -207,7 +172,6 @@ const TASK_META: Record<TaskId, TaskMeta> = {
   },
 };
 
-/** 展示顺序 = `src/config.rs` 的 `TasksConfig` 字段顺序，也就是任务执行顺序。 */
 const TASK_ORDER: readonly TaskId[] = TASK_IDS;
 
 // ------------------------------------------------------------------ 参数字段定义
@@ -220,10 +184,6 @@ function defineFields<K extends TaskId>(fields: FieldsFor<K>): readonly FieldDef
   return fields;
 }
 
-/**
- * 每个任务的参数字段（不含 `enabled`，它由行右的开关单独负责）。
- * 键名逐个对齐 `src/config.rs` 的结构体字段，`defineFields` 在编译期做校验。
- */
 const TASK_FIELDS: Record<TaskId, readonly FieldDef[]> = {
   daily: defineFields<'daily'>([
     { key: 'login_check', label: '登录状态检查', kind: 'bool', width: 'narrow' },
@@ -251,18 +211,36 @@ const TASK_FIELDS: Record<TaskId, readonly FieldDef[]> = {
   ]),
   live_medal: defineFields<'live_medal'>([
     {
-      key: 'danmaku',
-      label: '给每个牌子直播间发弹幕',
-      hint: '房间来自粉丝牌',
+      key: 'like',
+      label: '给每个牌子直播间点赞',
+      hint: '默认关；点赞 30 次可点亮灯牌，失败跳过',
       kind: 'bool',
       width: 'narrow',
     },
     {
-      key: 'like',
-      label: '给每个牌子直播间点赞',
-      hint: '接口无文档，失败跳过',
+      key: 'like_count',
+      label: '单直播间点赞次数',
+      hint: '1–1000，默认 30（分批上报，每批最多 50）',
+      kind: 'number',
+      width: 'narrow',
+      min: 1,
+      max: 1000,
+    },
+    {
+      key: 'danmaku',
+      label: '给每个牌子直播间发弹幕',
+      hint: '默认关；房间来自粉丝牌',
       kind: 'bool',
       width: 'narrow',
+    },
+    {
+      key: 'danmaku_count',
+      label: '单直播间弹幕条数',
+      hint: '1–10，默认 1',
+      kind: 'number',
+      width: 'narrow',
+      min: 1,
+      max: 10,
     },
     {
       key: 'danmaku_text',
@@ -271,6 +249,31 @@ const TASK_FIELDS: Record<TaskId, readonly FieldDef[]> = {
       kind: 'text',
       width: 'wide',
       placeholder: '签到',
+    },
+    {
+      key: 'skip_level',
+      label: '跳过达到等级的牌子',
+      hint: '0 = 不限制；例如填 21 表示跳过 ≥21 级',
+      kind: 'number',
+      width: 'narrow',
+      min: 0,
+      max: 120,
+    },
+    {
+      key: 'whitelist_uids',
+      label: '主播 UID 白名单',
+      hint: '逗号分隔；填写后仅处理白名单内主播（黑名单失效）',
+      kind: 'text',
+      width: 'wide',
+      placeholder: '留空则不启用白名单，例如 12345,67890',
+    },
+    {
+      key: 'blacklist_uids',
+      label: '主播 UID 黑名单',
+      hint: '逗号分隔；白名单为空时跳过这些主播',
+      kind: 'text',
+      width: 'wide',
+      placeholder: '留空则不排除任何主播，例如 12345,67890',
     },
     {
       key: 'room_interval_ms',
@@ -334,11 +337,8 @@ const CATEGORIES: readonly { key: CategoryKey; label: string }[] = [
 // ------------------------------------------------------------------ 日志 → 执行结果
 
 interface TaskRunInfo {
-  /** 最近一条日志 */
   latest: LogEntry;
-  /** 最近一次失败的日志（若有） */
   latestFailed: LogEntry | null;
-  /** 当日成功次数 */
   successToday: number;
 }
 
@@ -352,12 +352,6 @@ function isToday(iso: string, now: Date): boolean {
   );
 }
 
-/**
- * 按任务的 `logTypes` 把日志归并成「最近执行结果」。
- *
- * 日志按 `created_at` 倒序传入（后端 `logs::recent` 是 `ORDER BY id DESC`），
- * 所以第一个命中的就是最近一条。
- */
 function buildRunIndex(
   logs: readonly LogEntry[],
   now: Date,
@@ -424,7 +418,6 @@ function sameValues(a: DraftValues, b: DraftValues): boolean {
 
 type Patch = Record<string, string | number | boolean>;
 
-/** 把草稿还原成后端要的 JSON 片段；校验不过时返回第一条问题。 */
 function toPatch(
   id: TaskId,
   draft: DraftValues,
@@ -466,12 +459,9 @@ export default function DailyTasksPage() {
   const { toast } = useToast();
   const [expanded, setExpanded] = useState<Partial<Record<TaskId, boolean>>>({});
   const [filter, setFilter] = useState<CategoryKey>('all');
-  /** 正在切开关的任务（逐个，互不阻塞） */
   const [toggling, setToggling] = useState<Partial<Record<TaskId, boolean>>>({});
-  /** 正在手动运行的任务 id */
   const [runningTask, setRunningTask] = useState<TaskId | null>(null);
 
-  // 10 个任务的配置并发拉；单个失败只影响它自己那一行
   const configQueries = useQueries({
     queries: TASK_ORDER.map((id) => ({
       queryKey: ['tasks', 'config', id] as const,
@@ -581,11 +571,6 @@ export default function DailyTasksPage() {
     }
   }, [liveAccounts.length, queryClient, toast]);
 
-  /**
-   * 「运行」按钮。后端只支持按账号运行（`POST /api/accounts/:id/run`），
-   * 没有按任务单独触发的接口，所以这里的按钮真实含义是「立即运行全部启用账号」，
-   * 文案与 toast 都照实说明，不做假的单任务执行。
-   */
   const handleRun = useCallback(
     async (id: TaskId) => {
       if (runningTask) return;
@@ -808,7 +793,7 @@ function SchedulerHint({
 
 // ------------------------------------------------------------------ 表头
 
-const GRID = 'grid grid-cols-[34px_minmax(0,2.1fr)_72px_104px_minmax(0,1.15fr)_104px_128px] gap-x-3';
+const GRID = 'flex flex-col gap-3 lg:grid lg:grid-cols-[34px_minmax(0,2.1fr)_72px_104px_minmax(0,1.15fr)_104px_128px] lg:items-center lg:gap-x-3 lg:gap-y-0';
 
 function TaskTableHeader() {
   return (
@@ -834,19 +819,19 @@ function TaskRowSkeleton() {
     <div
       className={cn(
         GRID,
-        'items-center border-b border-border px-4 py-3 last:border-b-0',
+        'border-b border-border px-4 py-3 last:border-b-0',
       )}
     >
-      <Skeleton className="ml-auto h-4 w-3" />
+      <Skeleton className="ml-auto hidden h-4 w-3 lg:block" />
       <div className="space-y-1.5 py-1">
         <Skeleton className="h-4 w-32" />
         <Skeleton className="h-3 w-3/4" />
       </div>
-      <Skeleton className="mx-auto h-5 w-9 rounded-full" />
-      <Skeleton className="h-4 w-16" />
-      <Skeleton className="h-4 w-24" />
-      <Skeleton className="h-5 w-16 rounded-full" />
-      <Skeleton className="ml-auto h-8 w-24 rounded-md" />
+      <Skeleton className="hidden h-5 w-9 rounded-full lg:mx-auto lg:block" />
+      <Skeleton className="hidden h-4 w-16 lg:block" />
+      <Skeleton className="hidden h-4 w-24 lg:block" />
+      <Skeleton className="hidden h-5 w-16 rounded-full lg:block" />
+      <Skeleton className="h-8 w-24 rounded-md lg:ml-auto" />
     </div>
   );
 }
@@ -931,7 +916,7 @@ function TaskRow({
         expanded && 'bg-secondary/40',
       )}
     >
-      <div className={cn(GRID, 'items-center px-4 py-3')}>
+      <div className={cn(GRID, 'px-4 py-3.5 lg:py-3')}>
         {/* 序号 */}
         <span className="tabular hidden text-right text-[0.75rem] text-subtle-foreground lg:block">
           {order}
@@ -988,10 +973,24 @@ function TaskRow({
               {meta.description}
             </p>
           </div>
+          <div className="ml-auto shrink-0 lg:hidden">
+            {loadError ? (
+              <Switch checked={false} disabled aria-label={`「${meta.name}」配置读取失败`} />
+            ) : config ? (
+              <Switch
+                checked={enabled}
+                disabled={toggling}
+                aria-label={`${enabled ? '停用' : '启用'}「${meta.name}」`}
+                onCheckedChange={(next) => onEnabledChange(next, enabled)}
+              />
+            ) : (
+              <Skeleton className="h-5 w-9 rounded-full" />
+            )}
+          </div>
         </div>
 
         {/* 启用开关：即时生效 */}
-        <div className="flex items-center justify-center">
+        <div className="hidden items-center justify-center lg:flex">
           {loadError ? (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1014,10 +1013,10 @@ function TaskRow({
         </div>
 
         {/* 适用账号 */}
-        <div className="min-w-0">{accountBadge}</div>
+        <div className="hidden min-w-0 lg:block">{accountBadge}</div>
 
         {/* 最近执行 */}
-        <div className="min-w-0 text-[0.78125rem]">
+        <div className="hidden min-w-0 text-[0.78125rem] lg:block">
           {runInfo ? (
             <>
               <span
@@ -1038,7 +1037,22 @@ function TaskRow({
         </div>
 
         {/* 执行状态 */}
-        <div className="min-w-0">{statusCell}</div>
+        <div className="hidden min-w-0 lg:block">{statusCell}</div>
+
+        {/* 移动端状态与元信息条 */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/60 pt-2.5 text-[0.75rem] lg:hidden">
+          <span className="inline-flex items-center gap-1.5">{statusCell}</span>
+          <span className="text-border" aria-hidden>·</span>
+          <span className="text-muted-foreground">{accountBadge}</span>
+          {runInfo ? (
+            <>
+              <span className="text-border" aria-hidden>·</span>
+              <span className="text-muted-foreground" title={formatDateTime(runInfo.latest.created_at)}>
+                {formatRelative(runInfo.latest.created_at)}
+              </span>
+            </>
+          ) : null}
+        </div>
 
         {/* 操作 */}
         <div className="flex items-center justify-end gap-1.5">
@@ -1304,7 +1318,6 @@ function ParamField({
           onChange={(event) => onChange(event.target.value)}
           className={cn(
             field.kind === 'number' && 'font-mono',
-            // 输入框限宽，不拉满整行
             field.width === 'narrow' ? 'max-w-[8.5rem]' : 'max-w-[15rem]',
           )}
         />

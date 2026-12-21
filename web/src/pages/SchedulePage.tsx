@@ -1,22 +1,4 @@
-/**
- * 任务调度：只管「什么时候跑、跑多快、哪个时区」。
- *
- * 单独成页是为了把调度配置和任务参数分开（任务本身的开关与参数在「每日任务」页）。
- *
- * 后端字段（`src/config.rs`）：
- * * `schedule.enabled` / `schedule.cron` / `schedule.max_concurrency`
- * * `network.delay_min_secs` / `network.delay_max_secs`
- * * `settings.timezone`
- * * `schedule.max_retries` —— 后端已支持（`u32`，0 = 不重试，上限 3）
- *
- * 保存走 `POST /api/settings`（整份覆盖 `config.toml` 并热重载调度器），
- * 所以这里先 `GET /api/settings` 拿到整份配置，只改调度相关字段再整份提交。
- * 推送凭据在 GET 时已被替换成 `__KEEP__` 占位符，原样传回即表示「不修改」。
- *
- * 「下一次执行时间预览」有两条来源：
- * 1. 后端已注册的定时任务：`GET /api/tasks/status` 的 `scheduler.next_run`（权威值）
- * 2. 表单里改了但还没保存的 Cron：前端按 `schedule.cron` + 时区推算（标注「预览」）
- */
+/** 任务调度页：管理 Cron、并发数、重试次数、任务间隔与时区。 */
 
 import { useCallback, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -37,7 +19,7 @@ import {
 
 import { errorMessage } from '@/api/client';
 import { logsApi, settingsApi, tasksApi } from '@/api/endpoints';
-import type { ScheduleConfig, Settings } from '@/api/types';
+import type { Settings } from '@/api/types';
 import { PageHeader } from '@/components/PageHeader';
 import { StatCard, StatGrid } from '@/components/StatCard';
 import { Badge } from '@/components/ui/badge';
@@ -61,22 +43,11 @@ import { useToast } from '@/hooks/useToast';
 import { cn } from '@/lib/utils';
 import { formatDateTime, formatRelative } from '@/lib/format';
 
-/**
- * 后端还在给 `schedule` 加字段；读不到 `max_retries` 时按 0 显示。
- *
- * `api/types.ts` 的 `ScheduleConfig` 尚未补上该字段，所以这里在类型上放宽一位；
- * 等类型同步后可以直接改用 `ScheduleConfig['max_retries']`。
- */
-type ScheduleConfigWithRetries = ScheduleConfig & { max_retries?: number };
-
-/** 与 `src/config.rs` 的 `validate()` 保持一致。 */
 const MIN_CONCURRENCY = 1;
 const MAX_CONCURRENCY = 8;
-/** `src/config.rs` 的 `MAX_RETRIES_LIMIT`：超过后端会直接拒绝保存。 */
 const MAX_RETRIES = 3;
 const MAX_DELAY_SECS = 600;
 
-/** 常用时区（后端用 IANA 名称，`chrono_tz` 解析）。 */
 const TIMEZONES: readonly string[] = [
   'Asia/Shanghai',
   'Asia/Hong_Kong',
@@ -92,7 +63,6 @@ const TIMEZONES: readonly string[] = [
 
 // ------------------------------------------------------------------ Cron
 
-/** 星期字段的取值：0 和 7 都表示周日。 */
 const CRON_WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
 
 const CRON_PRESETS: readonly { label: string; cron: string; hint: string }[] = [
@@ -105,16 +75,11 @@ const CRON_PRESETS: readonly { label: string; cron: string; hint: string }[] = [
 
 interface CronParseResult {
   ok: boolean;
-  /** 出错时给用户看的原因 */
   problem?: string;
-  /** 「分 时」的直读结果，给常见形态做自然语言描述 */
   minutes?: string;
   hours?: string;
-  /** 能识别成「每天 / 工作日 / 每周某天」时的描述 */
   pattern?: 'daily' | 'weekdays' | 'weekly' | 'interval' | 'unknown';
-  /** pattern 命中时，每天要跑的分钟数（本地该时区的 0..1439） */
   minuteOffsets?: number[];
-  /** pattern 命中且是每周时，命中的星期（0=周日） */
   days?: number[];
 }
 
@@ -165,13 +130,7 @@ function range(lo: number, hi: number): number[] {
   return out;
 }
 
-/**
- * 轻量解析 5 段 Cron，只为「预览下一次执行时间」。
- *
- * 只覆盖标准写法（`*`、`a`、`a-b`、`a,b`、`* / n`、`a-b/n`）。
- * 后端的 `tokio-cron-scheduler` 才是一次真正的校验 —— 这里解析不出来时
- * 提示「请以保存后的结果为最终依据」，不回显错误结论。
- */
+/** 轻量解析 5 段 Cron，用于预览下次执行时间（最终校验由后端调度器完成）。 */
 function parseCron(expression: string): CronParseResult {
   const parts = expression.trim().split(/\s+/);
   if (parts.length !== 5) {
@@ -241,12 +200,7 @@ function isWeekdays(values: Set<number>): boolean {
 
 // ------------------------------------------------------------------ 时区
 
-/**
- * 某一时刻在指定 IANA 时区的 UTC 偏移（毫秒）；时区名非法时返回 `null`。
- *
- * 偏移必须是**整分钟**。`Intl` 在 `hour: 2-digit` 下可能给出 `24`（表示当天 24 点），
- * 直接塞进 `Date.UTC` 会整体多出一天，所以这里显式归一化并把非整分钟视为解析失败。
- */
+/** 计算某时刻在目标 IANA 时区的 UTC 偏移（毫秒），非法时区返回 `null`。 */
 function zoneOffsetMs(instant: number, timeZone: string): number | null {
   try {
     const formatter = new Intl.DateTimeFormat('en-US', {
@@ -290,14 +244,7 @@ function isValidTimeZone(timeZone: string): boolean {
   return zoneOffsetMs(Date.now(), timeZone) !== null;
 }
 
-/**
- * 把「该时区当地 00:00 起的第 N 分钟」换算成真实时刻。
- *
- * `dayStart` 是 `zonedDayStart` 的结果（已经是 UTC 真实时刻），所以直接加偏移即可，
- * 不能再套一次时区偏移 —— 那会整体多减一次 offset。
- * 唯一需要修正的是夏令时跳变落在当天的情况：若算出的时刻墙上时间不等于目标分钟数，
- * 就用「目标墙钟 − 实际偏移」重新落一次。
- */
+/** 将当地 00:00 起的第 N 分钟换算为 UTC 时刻（处理夏令时跳变）。 */
 function localMinuteToInstant(
   dayStart: number,
   offsetMinutes: number,
@@ -320,28 +267,18 @@ function localMinuteToInstant(
   return new Date(corrected);
 }
 
-/**
- * 某个真实时刻在指定时区的「墙上时间」，用 `Date.UTC` 编码以便直接读 `getUTC*`。
- * 时区名非法时返回 `null`。
- */
 function zonedWallClock(instant: number, timeZone: string): Date | null {
   const offset = zoneOffsetMs(instant, timeZone);
   if (offset === null) return null;
   return new Date(instant + offset);
 }
 
-/** 该时区的星期几（0=周日）。按当地墙上时间取，不能用 UTC 的 `getUTCDay`。 */
 function zonedWeekday(instant: number, timeZone: string): number | null {
   const wall = zonedWallClock(instant, timeZone);
   return wall ? wall.getUTCDay() : null;
 }
 
-/**
- * 该时区「包含 `now` 的那一天 00:00」对应的 UTC 毫秒时间戳。
- *
- * `now + offset` 得到的是**墙上时间**，它的年月日就是当地的年月日；
- * 把这一天的年月日再按 UTC 编码，减去偏移，就回到真实时刻。
- */
+/** 返回目标时区当天 00:00 对应的 UTC 毫秒时间戳。 */
 function zonedDayStart(now: number, timeZone: string): number | null {
   const wall = zonedWallClock(now, timeZone);
   if (!wall) return null;
@@ -357,13 +294,10 @@ function zonedDayStart(now: number, timeZone: string): number | null {
 }
 
 interface NextRunPreview {
-  /** 预览到的时刻；表达式无法推算时为 null */
   instant: Date | null;
-  /** 预览不到时的原因 */
   reason: string | null;
 }
 
-/** 按解析结果推算下一次执行时间（最多向后看 14 天）。 */
 function previewNextRun(
   parsed: CronParseResult,
   timeZone: string,
@@ -420,12 +354,11 @@ interface ScheduleDraft {
   delayMin: string;
   delayMax: string;
   timezone: string;
-  /** 后端还没有这个字段时保持 `null`，界面上说明「后端未提供」 */
-  maxRetries: string | null;
+  maxRetries: string;
 }
 
 function toDraft(settings: Settings): ScheduleDraft {
-  const schedule = settings.schedule as ScheduleConfigWithRetries;
+  const schedule = settings.schedule;
   return {
     enabled: schedule.enabled,
     cron: schedule.cron,
@@ -433,11 +366,10 @@ function toDraft(settings: Settings): ScheduleDraft {
     delayMin: String(settings.network.delay_min_secs),
     delayMax: String(settings.network.delay_max_secs),
     timezone: settings.timezone,
-    maxRetries: typeof schedule.max_retries === 'number' ? String(schedule.max_retries) : null,
+    maxRetries: String(schedule.max_retries ?? 0),
   };
 }
 
-/** 深拷贝一份 Settings（后端整份覆盖，改之前必须复制）。 */
 function cloneSettings(source: Settings): Settings {
   const tasks: Record<string, Record<string, unknown>> = {};
   for (const [id, value] of Object.entries(source.tasks)) {
@@ -491,24 +423,20 @@ function validateDraft(draft: ScheduleDraft): ValidationIssue[] {
   if (!isValidTimeZone(draft.timezone.trim())) {
     issues.push({ field: 'timezone', message: '无法识别该时区，请用 IANA 名称，如 Asia/Shanghai' });
   }
-  if (draft.maxRetries !== null) {
-    const retries = toInteger(draft.maxRetries);
-    if (retries === null || retries > MAX_RETRIES) {
-      issues.push({ field: 'maxRetries', message: `重试次数必须是 0–${MAX_RETRIES} 的整数` });
-    }
+  const retries = toInteger(draft.maxRetries);
+  if (retries === null || retries > MAX_RETRIES) {
+    issues.push({ field: 'maxRetries', message: `重试次数必须是 0–${MAX_RETRIES} 的整数` });
   }
   return issues;
 }
 
 function applyDraft(base: Settings, draft: ScheduleDraft): Settings {
   const next = cloneSettings(base);
-  const schedule = next.schedule as ScheduleConfigWithRetries;
+  const schedule = next.schedule;
   schedule.enabled = draft.enabled;
   schedule.cron = draft.cron.trim();
   schedule.max_concurrency = toInteger(draft.maxConcurrency) ?? schedule.max_concurrency;
-  if (draft.maxRetries !== null) {
-    schedule.max_retries = toInteger(draft.maxRetries) ?? 0;
-  }
+  schedule.max_retries = toInteger(draft.maxRetries) ?? 0;
   next.network.delay_min_secs = toInteger(draft.delayMin) ?? next.network.delay_min_secs;
   next.network.delay_max_secs = toInteger(draft.delayMax) ?? next.network.delay_max_secs;
   next.timezone = draft.timezone.trim();
@@ -905,11 +833,7 @@ export default function SchedulePage() {
                   <FieldRow
                     label="失败重试次数"
                     htmlFor="schedule-retries"
-                    hint={
-                      draft.maxRetries === null
-                        ? '后端版本尚未提供该字段，当前按 0（不重试）处理'
-                        : `0–${MAX_RETRIES}，0 表示不重试；只对偶发失败生效`
-                    }
+                    hint={`0–${MAX_RETRIES}，0 表示不重试；只对偶发失败生效`}
                     error={touched.maxRetries ? issueOf('maxRetries') : null}
                   >
                     <Input
@@ -919,8 +843,7 @@ export default function SchedulePage() {
                       min={0}
                       max={MAX_RETRIES}
                       step={1}
-                      value={draft.maxRetries ?? '0'}
-                      disabled={draft.maxRetries === null}
+                      value={draft.maxRetries}
                       onChange={(event) => update('maxRetries', event.target.value)}
                       onBlur={() => setTouched((previous) => ({ ...previous, maxRetries: true }))}
                       aria-invalid={Boolean(touched.maxRetries && issueOf('maxRetries'))}
@@ -1067,7 +990,7 @@ export default function SchedulePage() {
                     />
                     <Cell
                       label="失败重试"
-                      value={draft.maxRetries === null ? '0 次（后端未提供）' : `${draft.maxRetries} 次`}
+                      value={`${draft.maxRetries} 次`}
                     />
                     <Cell label="时区" value={timezone || '—'} />
                   </div>
@@ -1155,7 +1078,6 @@ function FieldRow({
   );
 }
 
-/** Cron 的自然语言摘要；解析不了就只提示「以保存后为准」。 */
 function CronSummary({ parsed }: { parsed: CronParseResult | null }) {
   if (!parsed) return null;
   if (!parsed.ok) {
@@ -1175,7 +1097,6 @@ function CronSummary({ parsed }: { parsed: CronParseResult | null }) {
   );
 }
 
-/** 把「分 时」直读成 `09:00`；多值或步进时给一个范围描述。 */
 function describeCron(parsed: CronParseResult): string {
   const minute = parsed.minutes ?? '*';
   const hour = parsed.hours ?? '*';

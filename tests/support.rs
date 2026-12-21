@@ -290,6 +290,7 @@ impl MockServer {
             // 直播与漫画接口也指向同一个 mock，测试永远不出网
             .with_live_base_url(self.base_url.clone())
             .with_manga_base_url(self.base_url.clone())
+            .with_passport_base_url(self.base_url.clone())
     }
 
     pub fn paths(&self) -> Vec<String> {

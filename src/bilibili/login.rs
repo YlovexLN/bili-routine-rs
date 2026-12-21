@@ -50,10 +50,10 @@ pub struct PollOutcome {
 }
 
 impl BiliClient {
-    /// `GET /x/passport-login/web/qrcode/generate`
+    /// `GET https://passport.bilibili.com/x/passport-login/web/qrcode/generate`
     pub async fn generate_qr(&self) -> AppResult<LoginSession> {
         let env: ApiEnvelope<QrGenerate> = self
-            .get_json("/x/passport-login/web/qrcode/generate", &[], None)
+            .passport_get_json("/x/passport-login/web/qrcode/generate", &[], None)
             .await?;
         let data = BiliClient::unwrap_data("/x/passport-login/web/qrcode/generate", env)?;
         if data.qrcode_key.trim().is_empty() || !data.url.starts_with("http") {
@@ -69,10 +69,10 @@ impl BiliClient {
         })
     }
 
-    /// `GET /x/passport-login/web/qrcode/poll`
+    /// `GET https://passport.bilibili.com/x/passport-login/web/qrcode/poll`
     pub async fn poll_qr(&self, qrcode_key: &str) -> AppResult<PollOutcome> {
         let env: ApiEnvelope<QrPollData> = self
-            .get_json(
+            .passport_get_json(
                 "/x/passport-login/web/qrcode/poll",
                 &[("qrcode_key", qrcode_key.to_string())],
                 None,

@@ -104,19 +104,38 @@ impl Default for DailyTaskSettings {
 ///
 /// 签到与发弹幕不是独立任务：要操作的直播间就是账号已有粉丝牌对应的那些，
 /// 所以三者（点亮 / 弹幕 / 点赞）共用同一个开关与同一份粉丝牌列表。
+///
+/// 名单过滤：填写 `whitelist_uids` 后仅处理白名单内的主播（黑名单失效）；
+/// 否则处理全部粉丝牌并跳过 `blacklist_uids` 中的主播。
+/// 等级过滤：`skip_level` 大于 0 时自动跳过等级达到该值及以上的粉丝牌（如 21 级）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LiveMedalTaskSettings {
     pub enabled: bool,
-    /// 是否给每个牌子对应的直播间发送一条弹幕
+    /// 是否给每个牌子对应的直播间发送弹幕（默认关闭）
     pub danmaku: bool,
     /// 弹幕内容；留空时用「签到」
     pub danmaku_text: String,
-    /// 是否给每个牌子对应的直播间点赞（该接口文档缺失，失败一律按跳过处理）
+    /// 每个直播间发送弹幕条数（1..=10，默认 1；非大航海点亮通常需 10 条或点赞 30 次）
+    pub danmaku_count: u32,
+    /// 是否给每个牌子对应的直播间点赞（默认关闭；单直播间点赞 ≥30 次可点亮灯牌）
     pub like: bool,
+    /// 每个直播间点赞总次数（1..=1000，默认 30；分批上报，每批最多 50 次）
+    pub like_count: u32,
+    /// 主播 UID 白名单（逗号分隔）；非空时仅处理白名单内的粉丝牌，黑名单不再生效
+    pub whitelist_uids: String,
+    /// 主播 UID 黑名单（逗号分隔）；白名单为空时跳过这些主播的粉丝牌
+    pub blacklist_uids: String,
+    /// 自动跳过达到该等级及以上的粉丝牌（0 = 不限制；例如 21 表示跳过 ≥21 级）
+    pub skip_level: u32,
     /// 每个直播间请求之间的额外等待（毫秒），避免一秒内打满多个房间
     pub room_interval_ms: u64,
 }
+
+/// 单个粉丝牌直播间每日自动点赞次数上限。
+pub const MAX_LIVE_LIKE_COUNT: u32 = 1_000;
+/// 单个粉丝牌直播间单次运行弹幕条数上限。
+pub const MAX_LIVE_DANMAKU_COUNT: u32 = 10;
 
 impl Default for LiveMedalTaskSettings {
     fn default() -> Self {
@@ -124,7 +143,12 @@ impl Default for LiveMedalTaskSettings {
             enabled: true,
             danmaku: false,
             danmaku_text: "签到".to_string(),
+            danmaku_count: 1,
             like: false,
+            like_count: 30,
+            whitelist_uids: String::new(),
+            blacklist_uids: String::new(),
+            skip_level: 0,
             room_interval_ms: 800,
         }
     }
@@ -333,6 +357,7 @@ pub struct NetworkConfig {
     pub base_url: String,
     pub live_base_url: String,
     pub manga_base_url: String,
+    pub passport_base_url: String,
 }
 
 impl Default for NetworkConfig {
@@ -343,6 +368,7 @@ impl Default for NetworkConfig {
             base_url: "https://api.bilibili.com".to_string(),
             live_base_url: crate::bilibili::DEFAULT_LIVE_BASE_URL.to_string(),
             manga_base_url: crate::bilibili::DEFAULT_MANGA_BASE_URL.to_string(),
+            passport_base_url: crate::bilibili::DEFAULT_PASSPORT_BASE_URL.to_string(),
         }
     }
 }
@@ -535,6 +561,7 @@ impl Settings {
             ("network.base_url", &self.network.base_url),
             ("network.live_base_url", &self.network.live_base_url),
             ("network.manga_base_url", &self.network.manga_base_url),
+            ("network.passport_base_url", &self.network.passport_base_url),
         ] {
             if !url.starts_with("http") {
                 return Err(AppError::Config(format!("{label} 必须是 http(s) 地址")));
@@ -545,6 +572,25 @@ impl Settings {
                 "tasks.charge.bp_num 必须在 2..=9999 之间".into(),
             ));
         }
+        if !(1..=MAX_LIVE_LIKE_COUNT).contains(&self.tasks.live_medal.like_count) {
+            return Err(AppError::Config(format!(
+                "tasks.live_medal.like_count 必须在 1..={MAX_LIVE_LIKE_COUNT} 之间"
+            )));
+        }
+        if !(1..=MAX_LIVE_DANMAKU_COUNT).contains(&self.tasks.live_medal.danmaku_count) {
+            return Err(AppError::Config(format!(
+                "tasks.live_medal.danmaku_count 必须在 1..={MAX_LIVE_DANMAKU_COUNT} 之间"
+            )));
+        }
+        if self.tasks.live_medal.skip_level > 120 {
+            return Err(AppError::Config(
+                "tasks.live_medal.skip_level 必须在 0..=120 之间".into(),
+            ));
+        }
+        crate::tasks::parse_uid_filter(&self.tasks.live_medal.whitelist_uids)
+            .map_err(|e| AppError::Config(format!("tasks.live_medal.whitelist_uids 无效：{e}")))?;
+        crate::tasks::parse_uid_filter(&self.tasks.live_medal.blacklist_uids)
+            .map_err(|e| AppError::Config(format!("tasks.live_medal.blacklist_uids 无效：{e}")))?;
         Ok(())
     }
 }
