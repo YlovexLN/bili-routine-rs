@@ -157,16 +157,24 @@ pub fn recent(store: &Store, limit: u32) -> AppResult<Vec<LogEntry>> {
     })
 }
 
-/// 某账号某天（UTC 日期）已成功完成的任务类型集合，用于“先查后做”的本地缓存。
-pub fn completed_today(store: &Store, account_id: i64, day_prefix: &str) -> AppResult<Vec<String>> {
-    let like = format!("{day_prefix}%");
+/// 某账号在 UTC 时间区间 `[day_start, day_end)` 内已成功完成的任务类型集合，
+/// 用于“先查后做”的本地缓存。区间由调用方按本地时区日界换算得到。
+pub fn completed_today(
+    store: &Store,
+    account_id: i64,
+    day_start: DateTime<Utc>,
+    day_end: DateTime<Utc>,
+) -> AppResult<Vec<String>> {
     store.with_conn(move |conn| {
         let mut stmt = conn.prepare(
             "SELECT DISTINCT task_type FROM task_logs
-             WHERE account_id = ?1 AND status = 'success' AND created_at LIKE ?2",
+             WHERE account_id = ?1 AND status = 'success'
+               AND created_at >= ?2 AND created_at < ?3",
         )?;
         let rows = stmt
-            .query_map(params![account_id, like], |row| row.get::<_, String>(0))?
+            .query_map(params![account_id, day_start, day_end], |row| {
+                row.get::<_, String>(0)
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     })
@@ -225,6 +233,20 @@ pub fn latest_run_for(store: &Store, account_id: i64) -> AppResult<Option<RunRec
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
+
+    fn insert_log_at(store: &Store, account_id: i64, task_type: &'static str, at: DateTime<Utc>) {
+        store
+            .with_conn(move |conn| {
+                conn.execute(
+                    "INSERT INTO task_logs (account_id, task_type, status, message, created_at)
+                     VALUES (?1, ?2, 'success', '', ?3)",
+                    params![account_id, task_type, at],
+                )?;
+                Ok(())
+            })
+            .expect("insert log");
+    }
 
     fn record(started_at: DateTime<Utc>, finished_at: Option<DateTime<Utc>>) -> RunRecord {
         RunRecord {
@@ -282,5 +304,71 @@ mod tests {
         let ms = record.duration_ms().expect("已结束的运行应有耗时");
         assert!(ms >= 0, "耗时不能为负：{ms}");
         assert!(record.finished_at.is_some());
+    }
+
+    #[test]
+    fn completed_today_uses_local_day_boundaries() {
+        let (store, _dir) = Store::open_temp().expect("store");
+        let key = crate::crypto::CryptoKey::from_bytes(&[9u8; 32]).expect("key");
+        let jar = crate::bilibili::CookieJar::parse_cookie_header(
+            "SESSDATA=s; bili_jct=j; DedeUserID=1; buvid3=b",
+        );
+        let acc = super::super::account::insert_with_cookie(&store, &key, "时区", &jar, None)
+            .expect("insert");
+        let account_id = acc.id;
+
+        // 本地 2026-12-21（Asia/Shanghai）= UTC 2026-12-20 16:00 ~ 2026-12-21 16:00
+        let tz = chrono_tz::Asia::Shanghai;
+        let day_start = tz
+            .with_ymd_and_hms(2026, 12, 21, 0, 0, 0)
+            .single()
+            .expect("day start")
+            .with_timezone(&Utc);
+        let day_end = tz
+            .with_ymd_and_hms(2026, 12, 22, 0, 0, 0)
+            .single()
+            .expect("day end")
+            .with_timezone(&Utc);
+
+        // 本地 2026-12-21 00:10（UTC 2026-12-20 16:10）应算当天
+        insert_log_at(
+            &store,
+            account_id,
+            "watch",
+            Utc.with_ymd_and_hms(2026, 12, 20, 16, 10, 0)
+                .single()
+                .expect("utc"),
+        );
+        // 本地 2026-12-20 23:50（UTC 2026-12-20 15:50）属于前一天，不应命中
+        insert_log_at(
+            &store,
+            account_id,
+            "share",
+            Utc.with_ymd_and_hms(2026, 12, 20, 15, 50, 0)
+                .single()
+                .expect("utc"),
+        );
+        // 本地 2026-12-21 23:50（UTC 2026-12-21 15:50）仍算当天
+        insert_log_at(
+            &store,
+            account_id,
+            "coin",
+            Utc.with_ymd_and_hms(2026, 12, 21, 15, 50, 0)
+                .single()
+                .expect("utc"),
+        );
+        // 本地 2026-12-22 00:10（UTC 2026-12-21 16:10）属于下一天，不应命中
+        insert_log_at(
+            &store,
+            account_id,
+            "manga_sign",
+            Utc.with_ymd_and_hms(2026, 12, 21, 16, 10, 0)
+                .single()
+                .expect("utc"),
+        );
+
+        let mut done = completed_today(&store, account_id, day_start, day_end).expect("query");
+        done.sort();
+        assert_eq!(done, vec!["coin".to_string(), "watch".to_string()]);
     }
 }

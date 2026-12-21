@@ -2,10 +2,12 @@
 
 use axum::extract::State;
 use axum::Json;
-use chrono::Utc;
+use chrono::{DateTime, TimeZone, Utc};
+use chrono_tz::Tz;
 use serde::Serialize;
 
-use crate::error::AppResult;
+use crate::config::Settings;
+use crate::error::{AppError, AppResult};
 use crate::store::{account, logs};
 use crate::web::api::{ok, ApiOk};
 use crate::web::AppState;
@@ -31,16 +33,37 @@ pub struct AccountTaskStatus {
     pub last_run_at: Option<String>,
 }
 
+/// 计算 `now` 在指定时区下所在自然日的 UTC 半开区间 `[day_start, day_end)`。
+///
+/// “今日已完成”必须按配置时区的本地日界统计，而不是 UTC 日界；
+/// 否则在本地 00:00–08:00（如 Asia/Shanghai）会查到前一天的记录。
+fn local_day_bounds(tz: Tz, now: DateTime<Utc>) -> AppResult<(DateTime<Utc>, DateTime<Utc>)> {
+    let today = now.with_timezone(&tz).date_naive();
+    let next = today
+        .succ_opt()
+        .ok_or_else(|| AppError::Config("无法计算本地日期".into()))?;
+    let day_start = tz
+        .from_local_datetime(&today.and_time(chrono::NaiveTime::MIN))
+        .earliest()
+        .ok_or_else(|| AppError::Config("无法计算本地日界".into()))?;
+    let day_end = tz
+        .from_local_datetime(&next.and_time(chrono::NaiveTime::MIN))
+        .earliest()
+        .ok_or_else(|| AppError::Config("无法计算本地日界".into()))?;
+    Ok((day_start.with_timezone(&Utc), day_end.with_timezone(&Utc)))
+}
+
 /// `GET /api/tasks/status`
 pub async fn status(State(state): State<AppState>) -> AppResult<Json<ApiOk<serde_json::Value>>> {
     let scheduler = state.scheduler.status().await;
     let accounts = account::list(&state.store)?;
     let running = state.scheduler.running().snapshot();
-    let day_prefix = Utc::now().format("%Y-%m-%d").to_string();
+    let tz = Settings::load()?.tz()?;
+    let (day_start, day_end) = local_day_bounds(tz, Utc::now())?;
 
     let mut items = Vec::with_capacity(accounts.len());
     for a in accounts {
-        let done = logs::completed_today(&state.store, a.id, &day_prefix)?;
+        let done = logs::completed_today(&state.store, a.id, day_start, day_end)?;
         items.push(AccountTaskStatus {
             account_id: a.id,
             name: a.name,
