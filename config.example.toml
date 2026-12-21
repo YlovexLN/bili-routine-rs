@@ -54,7 +54,7 @@ manga_base_url = "https://manga.bilibili.com"
 passport_base_url = "https://passport.bilibili.com"
 
 # ---------------------------------------------------------------- 任务
-# 每个任务都可以单独开关，也可以在 WebUI 的 /tasks/<id> 页里改（保存后立即生效）。
+# 每个任务都可以单独开关，也可以在 WebUI 的 /tasks 页里改（保存后立即生效）。
 # 下面列出的都是默认值。8 个任务 id：
 #   daily / live_medal / vip_sign / vip_privilege / manga / silver2coin / unfollow / charge
 

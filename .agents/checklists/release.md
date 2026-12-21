@@ -28,10 +28,10 @@
 - [ ] `task_logs` / `runs` 表有记录
 - [ ] 投币：先查 `coin/today/exp`，再投；重复运行不会重复投币
 - [ ] 设置页保存后 Cron 立即生效（`/api/tasks/status` 的 `scheduler.cron` 变化）
-- [ ] 每个任务页 `/tasks/<id>` 能打开并保存（8 个 id 全试一遍：
+- [ ] `/tasks` 页上 8 个任务都能开关并展开保存（8 个 id 全试一遍：
       `daily`、`live_medal`、`vip_sign`、`vip_privilege`、
       `manga`、`silver2coin`、`unfollow`、`charge`）
-- [ ] 任务页保存后，`config.toml` 里对应的 `[tasks.<id>]` 段确实变化，且无需重启进程
+- [ ] 任务页保存后，`config.toml` 里对应的 `[tasks.<id>]` 段确实变化且无需重启
 
 ## 4. 安全
 
@@ -60,6 +60,5 @@
 
 - [ ] `Cargo.toml` 的 `version` 已递增
 - [ ] `CHANGELOG`/Release Notes 写明本次变更与破坏性改动
-      （本次迁移属于破坏性：环境变量配置 → `config.toml`、`WEBUI_TOKEN` → `WEBUI_TOKEN`、端口 8686 → 23386）
 - [ ] Docker 镜像 tag 与版本号一致（`ghcr.io/<owner>/bili-routine-rs:<version>`）
-- [ ] CI 的 `agent-assets`、`test`、`docker` 三个 job 全绿
+- [ ] CI 的 `agent-assets`、`test`、`frontend`、`docker` 四个 job 全绿

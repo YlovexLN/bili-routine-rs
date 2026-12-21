@@ -61,7 +61,8 @@ impl Default for DelayRange {
 
 /// 单个任务的配置：开关 + 该任务专属的参数。
 ///
-/// 每个任务在 WebUI 有独立页面（`/tasks/<id>`），表单直接映射到这里的字段。
+/// 所有任务在 WebUI 的 `/tasks` 页统一配置（行内开关 + 展开行编辑参数），
+/// 表单直接映射到这里的字段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskSettings {
     pub enabled: bool,

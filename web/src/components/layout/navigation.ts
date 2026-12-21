@@ -19,8 +19,6 @@ export interface NavItem {
   to: string;
   label: string;
   icon: LucideIcon;
-  /** 该路由下的子路径也算「当前」（如 `/tasks/daily` 命中 `/tasks`）。 */
-  matchPrefix?: boolean;
 }
 
 export interface NavSection {
@@ -37,7 +35,7 @@ export const NAV_SECTIONS: readonly NavSection[] = [
     title: '管理',
     items: [
       { to: '/accounts', label: '账号管理', icon: Users },
-      { to: '/tasks', label: '每日任务', icon: ListChecks, matchPrefix: true },
+      { to: '/tasks', label: '每日任务', icon: ListChecks },
       { to: '/schedule', label: '任务调度', icon: Waypoints },
     ],
   },
@@ -55,8 +53,7 @@ export const NAV_ITEMS: readonly NavItem[] = NAV_SECTIONS.flatMap((section) => s
 
 function matches(item: NavItem, pathname: string): boolean {
   if (item.to === '/') return pathname === '/';
-  if (pathname === item.to) return true;
-  return Boolean(item.matchPrefix && pathname.startsWith(`${item.to}/`));
+  return pathname === item.to;
 }
 
 /** 当前路径命中的导航项。 */

@@ -103,7 +103,7 @@
 2. 余额 < 700（B 站 1 硬币 = 700 银瓜子）直接跳过，不发兑换请求。
 
 它不消耗真实货币（银瓜子是免费获得的），但会消耗你的银瓜子余额。
-若不希望执行：把 `tasks.silver2coin.enabled` 设为 `false`（或在 `/tasks/silver2coin` 页关掉）。
+若不希望执行：把 `tasks.silver2coin.enabled` 设为 `false`（或在 `/tasks` 页的「银瓜子换硬币」一行关掉）。
 
 ### 大会员权益领取的边界
 
@@ -237,18 +237,18 @@ WebUI 提供了图形化入口：
 | `/schedule` | 任务调度：定时开关、Cron、并发数、失败重试、任务间隔与时区 |
 | `/settings` | 系统设置：外观主题、服务监听、WebUI 令牌、推送渠道与凭据、系统状态 |
 
-8 个任务 id（= `config.toml` 里的段名 = 页面 URL 的最后一段）：
+8 个任务 id（= `config.toml` 里的段名 = `/api/tasks/:id` 的 `:id`），都在 `/tasks` 页以行内开关 + 展开行配置：
 
-| id | 名称 | 页面 | 默认 |
-| --- | --- | --- | --- |
-| `daily` | 每日任务 | `/tasks/daily` | 开 |
-| `live_medal` | 直播粉丝牌（点亮 / 弹幕 / 点赞） | `/tasks/live_medal` | 开（弹幕与点赞默认关） |
-| `vip_sign` | 大会员大积分签到 | `/tasks/vip_sign` | 开 |
-| `vip_privilege` | 大会员权益领取 | `/tasks/vip_privilege` | 开 |
-| `manga` | 漫画签到 | `/tasks/manga` | 开 |
-| `silver2coin` | 银瓜子换硬币 | `/tasks/silver2coin` | 开 |
-| `unfollow` | 批量取关 | `/tasks/unfollow` | **关** |
-| `charge` | B 币券充电 | `/tasks/charge` | **关** |
+| id | 名称 | 默认 |
+| --- | --- | --- |
+| `daily` | 每日任务 | 开 |
+| `live_medal` | 直播粉丝牌（点亮 / 弹幕 / 点赞） | 开（弹幕与点赞默认关） |
+| `vip_sign` | 大会员大积分签到 | 开 |
+| `vip_privilege` | 大会员权益领取 | 开 |
+| `manga` | 漫画签到 | 开 |
+| `silver2coin` | 银瓜子换硬币 | 开 |
+| `unfollow` | 批量取关 | **关** |
+| `charge` | B 币券充电 | **关** |
 
 保存后立即写入 `config.toml` 并热生效，**不需要重启容器**：
 
@@ -411,7 +411,7 @@ curl -H "Authorization: Bearer $WEBUI_TOKEN" http://localhost:23386/api/accounts
 
 浏览器会话模式下的写请求需要额外带上 `X-CSRF-Token`（值等于 `bili_csrf` Cookie）；
 用 Bearer 令牌认证的请求不需要 CSRF 头。
-页面类接口：`/`、`/tasks`、`/tasks/:id`、`/logs`、`/settings`、`/login`、`POST /auth`、`POST /logout`。
+页面类接口：`/`、`/tasks`、`/logs`、`/settings`、`/login`、`POST /auth`、`POST /logout`。
 
 ## 安全说明
 
@@ -518,7 +518,7 @@ pnpm exec vite build    # 产物输出到 ../static/
 
 1. `src/config.rs`：结构体字段 + `Default` 实现 + 需要时的 `validate()`；
 2. `config.example.toml`：加键 + 中文注释（字段名必须与结构体一致）；
-3. WebUI：`/tasks/<id>` 的任务页字段（`web/pages.rs`）或 `/settings` 的设置页；
+3. WebUI：`/tasks` 页的任务字段（`web/src/pages/TasksPage.tsx` 的 `TASK_META` / `TASK_FIELDS`）或 `/settings` 的设置页；
 4. 本文档的配置表。
 
 ## 在 VS Code 中使用

@@ -89,18 +89,6 @@ export function useNavigate(): (to: string, options?: NavigateOptions) => void {
   return useRouterContext().navigate;
 }
 
-export function useParams(): { id?: string } {
-  const pathname = usePathname();
-  const match = /^\/tasks\/([^/]+)$/.exec(pathname);
-  if (!match || !match[1]) return {};
-  const raw = match[1];
-  try {
-    return { id: decodeURIComponent(raw) };
-  } catch {
-    return { id: raw };
-  }
-}
-
 export interface LinkProps extends Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>, 'href'> {
   to: string;
 }

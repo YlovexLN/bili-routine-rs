@@ -63,7 +63,7 @@ web    ──▶ 依赖以上全部（唯一允许“横切”的层）
   1. `src/config.rs`——结构体字段 + `Default` + `validate()` 的范围校验；
   2. `config.example.toml`——补上该键（带一行注释说明默认值与取值范围）；
   3. WebUI 任务页字段——任务参数放进对应的 `[tasks.<id>]`，并在 `web/api/settings.rs` 的
-     `task_value` / `apply_task_patch` 与 `web/pages.rs` 的字段描述里登记；
+     `task_value` / `apply_task_patch` 与 `web/src/pages/TasksPage.tsx` 的 `TASK_META` / `TASK_FIELDS` 里登记；
   4. 涉及的 README 配置说明（由文档负责人同步）。
 - `Settings::save()` 会把整份配置写回 `config.toml`；新增字段不得破坏往返（`roundtrip_toml` 测试必须覆盖）。
 - **不要**为新的可配置项新增环境变量。环境变量只保留 Docker 部署需要的
