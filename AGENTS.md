@@ -27,7 +27,8 @@
 9. `.agents/` 与 `docs/` 不参与 Docker 镜像构建，不得包含任何真实密钥。
 10. 配置的唯一事实来源是 `config.toml` 与 `src/config.rs`。环境变量只用于 Docker 覆盖
     `ENCRYPTION_KEY` / `WEBUI_TOKEN` / `BIND_ADDR` / `PORT` / `DB_PATH` / `TZ` / `CONFIG_FILE`；
-    不要为新配置项新增环境变量。
+    不要为新配置项新增环境变量。`RUST_LOG` 是运行期日志过滤开关（tracing 约定），不属于
+    `config.toml` 配置项，也不在「禁止新增环境变量」之列。
 11. `ENCRYPTION_KEY` **只走环境变量**，绝不写进 `config.toml` / `config.example.toml`。
 12. `WEBUI_TOKEN` 是**可选**的。配置了就强制校验（≥8 字符），不配置则 WebUI 免登录；
     免登录只适合本机或可信内网，README 必须提示不要把这种实例暴露到公网。
