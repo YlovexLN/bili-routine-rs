@@ -1,4 +1,4 @@
-<!-- deep-ptc:project-cards v1 next=R11,F1,Q1,T23 -->
+<!-- deep-ptc:project-cards v1 next=T23 -->
 # Project cards
 
 > Maintained by Deep PTC in DeepSeek Harness: edit in a Deep PTC conversation, view 特点卡片 / Project cards.

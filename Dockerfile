@@ -1,12 +1,12 @@
 # ---------------------------------------------------------------------------
 # bili-routine-rs 镜像构建（多阶段 + 依赖缓存分层）
 #
-#   0) 前端产物：static/app.css（Tailwind）、static/vendor/motion.min.js（esbuild）、
-#      src/templates/icons.html（Lucide 精灵表）**已预构建并提交进仓库**，
-#      由 rust-embed / askama 直接编进二进制。
+#   0) 前端产物（React SPA + Vite）：static/index.html、static/app-*.js、
+#      static/app-*.css 与图标资源**已预构建并提交进仓库**，
+#      由 rust-embed 直接编进二进制。
 #      => 构建镜像不需要 Node、pnpm 或 web/ 目录，也不要在本文件里加 Node 阶段：
 #         那会让镜像与构建上下文多出几百 MB，违背「单二进制、Rust 构建不依赖 Node」的设计。
-#      => 改了模板或样式后，请在提交前执行 `cd web && pnpm install && pnpm run build`
+#      => 改了前端源码后，请在提交前执行 `cd web && pnpm exec tsc --noEmit && pnpm exec vite build`
 #         重新生成产物（见 README「前端开发」）；CI 的 frontend 任务会校验产物与源码是否同步。
 #
 #   1) chef/builder：cargo-chef 预编译依赖，源码变化只重编本 crate
@@ -14,7 +14,7 @@
 #      * 非 root（distroless nonroot 的 uid 65532）运行
 #      * 自带 CA 证书与 glibc，满足 rustls 出网需求
 #      * 时区数据由 chrono-tz 编译期嵌入二进制，运行时不需要 /usr/share/zoneinfo
-#      * 模板与静态资源由 askama / rust-embed 嵌入二进制，运行阶段无需拷贝
+#      * 静态资源由 rust-embed 嵌入二进制，运行阶段无需拷贝
 #      * 镜像里没有 curl/wget，健康检查用二进制自身的 `--healthcheck`
 #
 # 配置读取路径：
