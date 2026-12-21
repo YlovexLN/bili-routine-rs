@@ -103,7 +103,7 @@ async fn health_is_public_and_reports_db() {
     let json = body_json(response).await;
     assert_eq!(json["status"], "ok");
     assert_eq!(json["db"]["ok"], true);
-    assert!(json["version"].as_str().is_some());
+    assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
 }
 
 #[tokio::test]

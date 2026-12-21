@@ -1,7 +1,7 @@
 {
   "name": "bili-routine-rs-web",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.0.1",
   "type": "module",
   "description": "WebUI: React + TypeScript + Vite + Tailwind + shadcn/ui. Built to static assets embedded in the Rust binary.",
   "packageManager": "pnpm@11.9.0",
