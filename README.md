@@ -159,7 +159,12 @@ mkdir -p bili-routine-rs && cd bili-routine-rs
 # 把仓库里的 docker-compose.yml、Dockerfile、config.example.toml、.env.example 放到这个目录
 cp config.example.toml config.toml    # 主配置：任务开关、Cron、节奏都在这里
 cp .env.example .env                  # 只放密钥这几项
+
+# 容器以 uid 65532 运行：config.toml 与 data/ 需对该 uid 可写，WebUI 保存才能落盘
+mkdir -p data && sudo chown 65532:65532 config.toml && sudo chown -R 65532:65532 data
 ```
+
+> Windows / Docker Desktop 可省略上面的 `chown` 步骤（挂载文件权限由 Docker Desktop 处理）。
 
 ### 2. 设置加密密钥
 
@@ -257,7 +262,8 @@ WebUI 提供了图形化入口：
 - 监听地址（`web.bind`）与数据库路径（`db_path`）：需要重启容器才生效。
 
 > 也可以不用 WebUI，直接编辑 `config.toml`；容器内路径是 `/data/config.toml`，
-> 对应宿主机的 `./config.toml`（挂载方式是只读的，所以请在宿主机上改，然后重启容器）。
+> 对应宿主机的 `./config.toml`（默认读写挂载，WebUI 保存会直接写回宿主机）。
+> 在宿主机直接编辑后需要重启容器（或经 WebUI 再保存一次）才热生效。
 
 ## 扫码登录步骤（细节）
 
@@ -353,8 +359,9 @@ WebUI 提供了图形化入口：
 
 1. **推送、调度与访问令牌支持热生效**：在 WebUI 保存设置后，会写入当前 `CONFIG_FILE`（默认 `config.toml`），
    定时调度、推送渠道与凭据、WebUI 访问令牌均立即生效；修改 `web.bind`、`db_path`、`timezone` 或 `schedule.max_concurrency` 需要重启生效。
-2. **容器内的 `config.toml` 挂载**：默认 `docker-compose.yml` 以只读挂载 `./config.toml:/data/config.toml:ro`；
-   若需要在容器内通过 WebUI 持久化保存配置，请把挂载改为可读写（去掉 `:ro`）。
+2. **容器内的 `config.toml` 挂载**：默认 `docker-compose.yml` 以读写方式挂载 `./config.toml:/data/config.toml`，
+   WebUI 保存会直接写回宿主机 `./config.toml` 并持久化。容器以 uid 65532 运行，宿主机文件与目录需对该 uid 可写
+   （`sudo chown 65532:65532 config.toml`，`data/` 同理：`sudo chown -R 65532:65532 data`），否则保存会报权限错误。
 3. **`config.toml` 里的 `db_path` 在容器部署中被 `DB_PATH=/data/bili.db` 覆盖**，确保 SQLite 稳定落在数据卷内。
 
 ## Cron 配置
@@ -444,7 +451,7 @@ curl -H "Authorization: Bearer $WEBUI_TOKEN" http://localhost:23386/api/accounts
 - 时区数据由 `chrono-tz` 编译期嵌入，运行期不依赖 `/usr/share/zoneinfo`；
   前端静态资源由 `rust-embed` 嵌入二进制，运行期不读盘。
 - 镜像里没有 `curl`/`wget`，健康检查用二进制自身：`bili-routine-rs --healthcheck`（成功返回 0）。
-- 容器工作目录是 `/data`，也就是 `config.toml` 的查找位置（compose 把 `./config.toml` 只读挂到这里）。
+- 容器工作目录是 `/data`，也就是 `config.toml` 的查找位置（compose 把 `./config.toml` 读写挂载到这里）。
 - 实测（本仓库一次 release 构建）：二进制约 **7.8 MB**；进程空闲 RSS 约 **9 MB**（`WorkingSet`）。
 - 容器里可用 `docker stats bili-routine-rs` 观察内存。
 
@@ -541,7 +548,7 @@ A：依次检查：容器是否在跑（`docker compose ps`）、端口是否被
 与 `.env` 的 `PORT` 是否一致、compose 的 `ports` 两端是否对得上。
 
 **Q：我改了 `config.toml`，为什么没生效？**
-A：在宿主机改完需要重启容器（文件是只读挂载进去的）；在 WebUI 里改则立即生效，无需重启。
+A：在 WebUI 里改立即生效；在宿主机直接改完需要重启容器（或经 WebUI 再保存一次）才热生效。
 
 **Q：忘记 WebUI 令牌怎么办？**
 A：修改 `.env` 里的 `WEBUI_TOKEN` 后 `docker compose up -d` 重建容器即可，不影响已保存的账号。

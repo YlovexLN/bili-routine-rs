@@ -13,11 +13,13 @@ services:
     volumes:
       # 数据：SQLite 数据库落在宿主机 ./data
       - ./data:/data
-      # 配置：把宿主机上的 config.toml 以只读方式挂进来（容器内路径 /data/config.toml）。
+      # 配置：把宿主机上的 config.toml 以读写方式挂进来（容器内路径 /data/config.toml），
+      # WebUI 保存会直接写回宿主机 ./config.toml。
       # 首次使用请先复制模板，否则本目录下没有 config.toml，Docker 会建出一个同名的空目录：
       #   Windows: copy config.example.toml config.toml
       #   Linux:   cp config.example.toml config.toml
-      - ./config.toml:/data/config.toml:ro
+      # 宿主机上的 config.toml 需对容器用户 uid 65532 可写（sudo chown 65532:65532 config.toml）。
+      - ./config.toml:/data/config.toml
     environment:
       # 这 6 项是唯一需要通过环境变量注入的东西：
       #   密钥只能走环境变量（不进配置文件）
