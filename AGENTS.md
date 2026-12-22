@@ -10,7 +10,7 @@
 - 后端：Rust + Axum，提供 JSON API 与 SSE。
 - 前端：React 18 + TypeScript + Vite + Tailwind CSS v4 + shadcn/ui，构建产物嵌入二进制。
 - 部署：单二进制 / Docker Compose，宿主机 `23386` → 容器 `23386`。
-- 配置：主配置是工作目录下的 `config.toml`，环境变量只做 Docker 覆盖。
+- 配置：主配置是工作目录下的 `config.toml`（首次启动自动生成），环境变量只做 Docker 覆盖；Cookie 密钥自动生成在数据目录 `encryption.key`，也可用 `ENCRYPTION_KEY` 覆盖。
 - 目标：低空闲内存（< 50MB RSS）、Cookie 加密存储、任务「先查后做」、日志脱敏。
 - 许可证：AGPL-3.0-only。
 
@@ -29,7 +29,7 @@
     `ENCRYPTION_KEY` / `WEBUI_TOKEN` / `BIND_ADDR` / `PORT` / `DB_PATH` / `TZ` / `CONFIG_FILE`；
     不要为新配置项新增环境变量。`RUST_LOG` 是运行期日志过滤开关（tracing 约定），不属于
     `config.toml` 配置项，也不在「禁止新增环境变量」之列。
-11. `ENCRYPTION_KEY` **只走环境变量**，绝不写进 `config.toml` / `config.example.toml`。
+11. Cookie 加密密钥默认首次启动自动生成在数据库同目录 `encryption.key`（Unix 权限 0600）并复用，可用环境变量 `ENCRYPTION_KEY` 覆盖；密钥绝不写进 `config.toml` / `config.example.toml`，`encryption.key` 不提交。
 12. `WEBUI_TOKEN` 是**可选**的。配置了就强制校验（≥8 字符），不配置则 WebUI 免登录；
     免登录只适合本机或可信内网，README 必须提示不要把这种实例暴露到公网。
 13. **前端不得虚构后端没有的能力**。UI 上不出现无法真正工作的按钮或数据。
@@ -74,7 +74,7 @@
 从低到高（实现见 `src/config.rs` 的 `Settings::load` / `apply_env_overrides`）：
 
 1. **内置默认值** —— 各结构体的 `Default` 实现（端口 `23386`、`db_path = data/bili.db`、时区 `Asia/Shanghai`）。
-2. **`config.toml`** —— 路径由 `CONFIG_FILE` 决定，默认工作目录下的 `config.toml`；文件不存在则全用默认值。
+2. **`config.toml`** —— 路径由 `CONFIG_FILE` 决定，默认工作目录下的 `config.toml`；文件不存在则自动写入默认配置并继续使用默认值。
    所有结构体都是 `#[serde(default)]`，字段可省略。WebUI 保存时**整份覆盖**该文件。
 3. **环境变量覆盖** —— 仅 `ENCRYPTION_KEY`、`WEBUI_TOKEN`、`BIND_ADDR`、`PORT`、`DB_PATH`、`TZ`、`CONFIG_FILE`。
    `PORT` 只替换 `web.bind` 的端口部分。
@@ -166,9 +166,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-agent-assets.p
 本地运行：
 
 ```bash
-cp config.example.toml config.toml
-export ENCRYPTION_KEY=$(openssl rand -hex 32)   # 必填，只走环境变量
-cargo run --release                              # 默认 0.0.0.0:23386
+cargo run --release   # 首次启动自动生成 config.toml 与 data/encryption.key，默认 0.0.0.0:23386
 ```
 
 ## 编码规范
@@ -266,7 +264,7 @@ cargo run --release                              # 默认 0.0.0.0:23386
 详见 [.agents/rules/security.md](.agents/rules/security.md)。
 
 - Cookie 必须 AEAD 加密后入库；数据库不允许出现明文 Cookie。
-- `ENCRYPTION_KEY` 缺失或格式错误时拒绝启动，并给出明确提示。
+- Cookie 加密密钥默认自动生成在数据库同目录 `encryption.key`（Unix 0600），也可用环境变量 `ENCRYPTION_KEY` 覆盖；密钥文件内容非法、写入失败或环境变量格式错误时拒绝启动，并给出明确提示。
 - `WEBUI_TOKEN` 配置了就强制校验：`Authorization: Bearer` / `X-Webui-Token` 或会话 Cookie；
   写操作还需 CSRF 双提交。
 - **API 返回的凭据一律脱敏**：`notify.*` 的 7 个凭据与 `web.token` 都返回 `__KEEP__` 占位符；

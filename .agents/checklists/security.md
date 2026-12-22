@@ -6,9 +6,10 @@
 
 - [ ] 没有新增明文 Cookie 字段（数据库只允许 `accounts.cookie_encrypted`）
 - [ ] Cookie 仍然经 `CryptoKey::encrypt_str()` 后落库
-- [ ] `ENCRYPTION_KEY` 缺失/非法时仍拒绝启动（`Settings::validate()` 未被绕过）
+- [ ] 密钥文件内容非法/环境变量格式错误时仍拒绝启动；密钥自动生成失败不会静默跳过（`Settings::validate()` 未被绕过）
 - [ ] `config.toml` 与 `config.example.toml` 中不含真实密钥（尤其没有 `ENCRYPTION_KEY`）
 - [ ] `config.toml` 本身没有被提交（`.gitignore` 覆盖）
+- [ ] `encryption.key` 没有被提交（`.gitignore` 覆盖），日志与错误信息不回显密钥内容
 - [ ] 新增的错误信息不含 Cookie、`bili_jct`、密钥
 - [ ] 新增的日志不含 Cookie、`bili_jct`、`qrcode_key`、`WEBUI_TOKEN`、密钥
 - [ ] 新增的结构体若含敏感字段，已使用 `Secret` 或自定义 `Debug`/`Serialize`

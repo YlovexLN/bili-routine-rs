@@ -3,14 +3,14 @@
 ## 安全说明
 
 - Cookie 使用 AEAD（ChaCha20-Poly1305）加密后写入 SQLite，密文格式带版本号与 AAD。
-- `ENCRYPTION_KEY` 必须是 64 位十六进制；缺失时代码会打印中文错误并退出（退出码 2）。**更换密钥会导致已保存的 Cookie 全部无法解密**，需要重新扫码登录。
+- Cookie 加密密钥默认自动生成在数据库同目录的 `encryption.key`（Unix 权限 `0600`），也可用环境变量 `ENCRYPTION_KEY` 覆盖（优先级更高）。密钥文件内容非法时启动报错并退出（退出码 2）。**删除或更换密钥会导致已保存的 Cookie 全部无法解密**，需要重新扫码登录。
 - 日志中不输出 Cookie、`bili_jct`、`SESSDATA`、密钥；所有日志文本还会再经过一次脱敏兜底。
 - 配置了 `WEBUI_TOKEN` 时管理接口必须认证；页面未登录会跳转 `/login`。未配置时 WebUI 免登录——**只适合本机或可信内网**。
 - 配置了 `WEBUI_TOKEN` 后，外部脚本调用 `/api/*` 还需要在「系统设置 → HTTP API」开启（默认关闭）；开启前必须已设置令牌，开启后所有调用需要令牌或登录会话验证。
 - 静态资源路径做了白名单校验，防止路径穿越。
 - **不要把 23386 端口直接暴露到公网**。如需远程访问，请用 Nginx/Caddy 反代并启用 HTTPS，同时设置较长的 `WEBUI_TOKEN`。
 - 容器以非 root（distroless 的 `nonroot`，uid 65532）运行，丢弃全部 capabilities，根文件系统只读。
-- `config.toml` 里可能含推送凭据，**不要提交到任何仓库**；`ENCRYPTION_KEY` 与 `WEBUI_TOKEN` 只放 `.env` 或系统环境变量。
+- `config.toml` 里可能含推送凭据，**不要提交到任何仓库**；`encryption.key` 与 `WEBUI_TOKEN` 不要提交到仓库，需要注入时可用 `ENCRYPTION_KEY` / `WEBUI_TOKEN` 环境变量。
 - 备份与密钥保存见 [deploy.md](deploy.md#数据与备份)。
 
 ## 关于风控

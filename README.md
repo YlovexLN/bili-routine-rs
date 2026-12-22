@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="web/public/icon-256.png" width="128" alt="bili-routine-rs" />
+  <img src="web/public/icon-256.png" width="256" alt="bili-routine-rs" />
 </p>
 
 # bili-routine-rs（哔哩日常）
@@ -20,7 +20,7 @@
 - **先查后做**：每日任务与粉丝牌等都会先查询状态，已完成的自动跳过；投币会先查今日经验再计算数量，不会重复投币或花光硬币。
 - **运行结果推送**：Telegram / 企业微信 / 钉钉 / Bark / PushPlus / Server 酱 / 自定义 Webhook。
 - **调度与实时日志**：5 段 Cron 可配置，SSE 实时日志落库 SQLite。
-- **配置即文件**：主配置是 `config.toml`（模板见 [`config.example.toml`](config.example.toml)），保存即热生效；只有密钥走环境变量。
+- **配置即文件**：主配置是 `config.toml`（首次启动自动生成，模板见 [`config.example.toml`](config.example.toml)），保存即热生效；Cookie 加密密钥也自动生成在数据目录，可用环境变量覆盖。
 - **单二进制**：React + Vite 前端产物编译进二进制，运行期不依赖 Node/CDN，Docker 镜像基于 distroless。
 - **HTTP API 可开关**：默认关闭外部调用；开启前必须设置 `WEBUI_TOKEN`，开启后调用需令牌或登录会话（见 [docs/api.md](docs/api.md)）。
 
@@ -45,15 +45,38 @@
 | --- | --- |
 | ![执行日志](docs/screenshot-logs.png) | ![系统设置](docs/screenshot-settings.png) |
 
-## 快速开始（10 分钟）
+## 快速开始
 
-默认端口 **23386**，WebUI 地址 <http://localhost:23386>。完整步骤与注意事项见 [docs/deploy.md](docs/deploy.md)。
+默认端口 **23386**，WebUI 地址 <http://localhost:23386>。首次启动会自动生成 `data/config.toml` 与 `data/encryption.key`，不需要提前准备配置文件或手动生成密钥。完整步骤与注意事项见 [docs/deploy.md](docs/deploy.md)。
 
-1. 准备 `docker-compose.yml`、`Dockerfile`、`config.example.toml`、`.env.example`，复制为 `config.toml` 与 `.env`；确保 `config.toml` 与 `data/` 对容器 uid 65532 可写（Windows/Docker Desktop 可省略 `chown`）。
-2. `openssl rand -hex 32` 生成 `ENCRYPTION_KEY` 填入 `.env`（只生成一次并妥善保存，**更换会导致已保存 Cookie 全部失效**）。
-3. 需要远程访问或登录保护时，设置 `WEBUI_TOKEN`（至少 8 个字符）；外部脚本调用 `/api/*` 还需在设置页开启 HTTP API。
-4. `docker compose up -d` 启动，访问 <http://localhost:23386>。
-5. 在 WebUI 扫码登录 B 站账号，打开 `/tasks` 按需配置任务。
+### 方式一：Docker Compose（推荐）
+
+```bash
+mkdir -p data
+sudo chown -R 65532:65532 data   # Linux 首次部署需要；Windows / Docker Desktop 可省略
+docker compose up -d
+```
+
+打开 <http://localhost:23386>，在 WebUI 扫码登录 B 站账号，然后到 `/tasks` 按需配置任务。
+
+### 方式二：docker run
+
+```bash
+mkdir -p data
+sudo chown -R 65532:65532 data   # Linux 首次部署需要；Windows / Docker Desktop 可省略
+docker run -d --name bili-routine-rs --restart unless-stopped \
+  -p 23386:23386 -v "$PWD/data:/data" \
+  ghcr.io/ylovexln/bili-routine-rs:latest
+```
+
+需要登录保护时追加 `-e WEBUI_TOKEN=<至少 8 个字符>`；外部脚本调用 `/api/*` 还需在设置页开启 HTTP API。
+
+### 首次启动生成的文件
+
+- `data/config.toml`：默认配置，可直接编辑或在 WebUI 保存（保存会覆盖本文件并热生效）。
+- `data/encryption.key`：Cookie 加密密钥（必要项，32 字节随机数，Unix 权限 `0600`），**请与 `data/` 一起备份**。删除或更换它会导致已保存的 Cookie 全部无法解密，只能重新扫码登录。
+
+远程访问请设置 `WEBUI_TOKEN`，并置于 Nginx/Caddy + HTTPS 之后；不要把 23386 端口直接暴露到公网。
 
 ## 文档
 
@@ -71,7 +94,7 @@
 ## 安全提示
 
 - **不要把 23386 端口直接暴露到公网**。远程访问请用 Nginx/Caddy 反代并启用 HTTPS，同时设置较长的 `WEBUI_TOKEN`；未配置令牌的免登录实例尤其不能暴露。
-- `ENCRYPTION_KEY` 只走环境变量；**更换密钥会导致已保存的 Cookie 全部无法解密**，需要重新扫码登录，请与数据库分开备份密钥。
+- Cookie 加密密钥默认自动生成在数据目录 `encryption.key`（也可用环境变量 `ENCRYPTION_KEY` 覆盖）；**删除或更换密钥会导致已保存的 Cookie 全部无法解密**，需要重新扫码登录，请与数据库一起备份。
 - HTTP API 默认关闭；开启前必须设置 `WEBUI_TOKEN`，开启后 `/api/*` 需要令牌或登录会话验证。
 - 本项目不保证不被风控，也不提供验证码/风控绕过功能；详见 [docs/security.md](docs/security.md)。
 

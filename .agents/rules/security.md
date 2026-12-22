@@ -5,12 +5,14 @@
 ## 1. 凭据加密
 
 - Cookie 必须以 AEAD（`chacha20poly1305`）加密后写入 SQLite 的 `accounts.cookie_encrypted`。
-- 密钥来自环境变量 `ENCRYPTION_KEY`（64 位十六进制 = 32 字节）。缺失、长度不对、非十六进制时**拒绝启动**。
-- 密钥**只走环境变量**：`config.toml` 和 `config.example.toml` 里**不得**出现 `ENCRYPTION_KEY`
+- 密钥默认首次启动自动生成在数据库同目录的 `encryption.key`（64 位十六进制 = 32 字节，Unix 权限 0600）并持久化复用；也可用环境变量 `ENCRYPTION_KEY` 覆盖（优先级更高）。
+- 密钥文件内容非法（非 64 位十六进制）、写入失败或环境变量格式错误时**拒绝启动**。
+- 密钥**不写进配置文件**：`config.toml` 和 `config.example.toml` 里**不得**出现 `ENCRYPTION_KEY`
   （`Settings` 的该字段带 `#[serde(skip)]`，`Settings::save()` 不会写回）。
+- `encryption.key` 与 `.env` 一样不进 git（`.gitignore` 覆盖）。
 - 密文格式：`base64(0x01 || nonce(12) || ciphertext+tag)`，带 AAD `bili-routine-rs/cookie/v1`。
-- 解密失败不区分“格式错 / 密钥错 / 被篡改”，统一返回“解密失败，请确认 ENCRYPTION_KEY 未变更”。
-- 更换 `ENCRYPTION_KEY` 会让所有已存 Cookie 失效，必须在 README 中说明。
+- 解密失败不区分“格式错 / 密钥错 / 被篡改”，统一返回“解密失败，请确认加密密钥未变更”。
+- 删除或更换密钥（`encryption.key` 或 `ENCRYPTION_KEY`）会让所有已存 Cookie 失效，必须在 README 中说明。
 
 ## 2. 日志与错误脱敏
 
@@ -54,10 +56,10 @@
 
 ## 5. 密钥管理
 
-- 密钥只能来自环境变量或 `.env`（不进 git，见 `.gitignore`）。
+- 密钥默认来自数据目录的 `encryption.key`（自动生成，不进 git），也允许环境变量 `ENCRYPTION_KEY` 覆盖。
 - 不得写进代码、日志、数据库、配置文件、CI 输出、issue、截图。
-- `.env.example` 只能是占位符，例如 `ENCRYPTION_KEY=0123...`（示例值，必须被 README 提示替换）。
-- `config.toml` 与 `config.example.toml` 中不得出现真实密钥；`config.toml` 本身不进 git。
+- `.env.example` 只能是占位符或留空注释，例如 `# ENCRYPTION_KEY=`（不要求用户填写）。
+- `config.toml` 与 `config.example.toml` 中不得出现真实密钥；`config.toml` 与 `encryption.key` 本身不进 git。
 - 推送凭据（telegram / bark / serverchan 等）只放 `config.toml`，模板里一律留空。
 - CI 中的测试密钥必须是明显占位符（如 `ci-webui-token-placeholder-000`）。
 

@@ -29,7 +29,7 @@
 - Cron / 是否启用调度：保存后立刻重载调度器；
 - 监听地址（`web.bind`）与数据库路径（`db_path`）：需要重启容器才生效。
 
-> 也可以不用 WebUI，直接编辑 `config.toml`；容器内路径是 `/data/config.toml`，对应宿主机的 `./config.toml`（默认读写挂载，WebUI 保存会直接写回宿主机）。在宿主机直接编辑后需要重启容器（或经 WebUI 再保存一次）才热生效。
+> 也可以不用 WebUI，直接编辑 `config.toml`；容器内路径是 `/data/config.toml`，对应宿主机的 `./data/config.toml`（首次启动自动生成，WebUI 保存会直接写回宿主机）。在宿主机直接编辑后需要重启容器（或经 WebUI 再保存一次）才热生效。
 
 ## 扫码登录步骤（细节）
 
@@ -69,7 +69,7 @@ A：基于账号已有的粉丝勋章列表（`GetMyMedals`），默认**只点�
 A：程序先查今日投币经验（每枚 10 经验、每日上限 50），再计算还差几枚，并受硬币余额与 `tasks.daily.coin_keep_count` 约束，避免重复投币和把硬币花光。
 
 **Q：改了 `ENCRYPTION_KEY` 后所有账号失效？**
-A：密钥用于解密 Cookie，换密钥等于丢失旧密文。请把密钥和数据库一起备份。
+A：密钥用于解密 Cookie，换密钥等于丢失旧密文。密钥默认自动生成在数据目录 `encryption.key`，请把整个 `data/`（数据库、`config.toml`、`encryption.key`）一起备份。
 
 **Q：为什么 API 调用返回 403？**
 A：请检查「系统设置 → HTTP API」是否已开启，且已设置 WebUI 访问令牌；开启后脚本需带 `Authorization: Bearer <WEBUI_TOKEN>` 或 `X-Webui-Token`。详见 [api.md](api.md)。
