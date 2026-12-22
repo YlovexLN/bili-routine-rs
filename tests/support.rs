@@ -416,7 +416,8 @@ async fn card(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Jso
         "message": "0",
         "data": {
             "card": {
-                "mid": mid,
+                // 真实接口里 mid 是字符串，不要按数字 mock，否则解析问题测不出来
+                "mid": mid.to_string(),
                 "name": format!("测试账号{mid}"),
                 "face": card_face(&shared, mid)
             }
