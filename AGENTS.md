@@ -180,6 +180,10 @@ cargo run --release   # 首次启动自动生成 config.toml 与 data/encryption
 - SQLite 变更必须有 `migrations/` 下新文件并更新 `store/migrations.rs` 的 `MIGRATIONS`。
 - 新增 B 站接口必须在 `tests/support.rs` 的 mock 里补路由，并在 `tests/suite/` 加断言。
 
+### 注释与说明文字
+
+- 只写「为什么」与坑，不复述键名；文件头 ≤ 5 行、单键 ≤ 1 行，详见 [.agents/rules/comments.md](.agents/rules/comments.md)。
+
 ### 前端
 
 - 组件职责单一；业务逻辑与 UI 分离。

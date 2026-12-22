@@ -55,6 +55,7 @@
 - [ ] `config.example.toml` 的字段与 `src/config.rs` 一致（增删字段后同步更新）
 - [ ] `.agents/README.md` 索引表与实际文件一致
 - [ ] `.agents/rules/`、`.agents/checklists/` 目录非空
+ - [ ] 配置文件模板、Dockerfile 等注释未膨胀（文件头 ≤ 5 行、单键 ≤ 1 行，见 `.agents/rules/comments.md`）
 
 ## 6. 版本与发布
 

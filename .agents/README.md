@@ -13,6 +13,7 @@
 | [rules/security.md](rules/security.md) | 凭据处理、认证、脱敏、危险操作 | 碰 Cookie / 配置 / API 响应 / 认证时 |
 | [rules/bilibili-api.md](rules/bilibili-api.md) | B 站接口使用规则、先查后做、禁止事项 | 新增或修改任务逻辑时 |
 | [rules/license.md](rules/license.md) | AGPL-3.0 合规要求 | 分发或部署前 |
+| [rules/comments.md](rules/comments.md) | 注释与说明文字密度上限 | 写配置模板、Dockerfile、脚本或大段注释前 |
 | [prompts/implement-task.md](prompts/implement-task.md) | 实现单个任务的提示词模板 | 开始一个具体功能 |
 | [checklists/security.md](checklists/security.md) | 安全检查清单 | 提交前 |
 | [checklists/release.md](checklists/release.md) | 发布检查清单 | 发版前 |
