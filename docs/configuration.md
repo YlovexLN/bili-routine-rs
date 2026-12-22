@@ -80,17 +80,17 @@
 | `tasks.charge.up_mid` | int | `0` | 充电对象 UP 主 mid，0 表示不执行 |
 | `tasks.charge.bp_num` | int | `5` | 每次充电贝壳数，2–9999 |
 | `notify.channels` | string | `""` | 推送渠道，逗号分隔，留空不推送（保存后热生效） |
-| `notify.telegram_bot_token` … `notify.webhook_url` | string | `""` | 各渠道凭据（保存后热生效，API 响应返回 `__KEEP__` 脱敏） |
+| `notify.telegram_bot_token` … `notify.milky_user_id` | string | `""` | 各渠道凭据与目标（保存后热生效；token 类字段 API 响应返回 `__KEEP__` 脱敏） |
 
 > 环境变量优先级**高于** `config.toml`。也就是说容器里设了 `PORT`，`web.bind` 的端口部分就会被它覆盖。想让 `config.toml` 说了算，就不要在 `.env` / `compose` 里设同名变量。
 
 ## 推送（运行结果通知）
 
-支持 7 个渠道，配置后每次运行结束推送一条汇总（定时与手动都会推）。渠道名与凭据直接配置在 `config.toml` 的 `[notify]` 段，或在 WebUI 的「系统设置 → 通知」中填写保存；保存后**立即热生效**，无需重启进程。凭据在 API 响应中以 `__KEEP__` 脱敏，不会回传明文。
+支持 8 个渠道，配置后每次运行结束推送一条汇总（定时与手动都会推）。渠道名与凭据直接配置在 `config.toml` 的 `[notify]` 段，或在 WebUI 的「系统设置 → 通知」中填写保存；保存后**立即热生效**，无需重启进程。凭据在 API 响应中以 `__KEEP__` 脱敏，不会回传明文。
 
 ```toml
 [notify]
-# 逗号分隔，可选 telegram / wecom / dingtalk / bark / pushplus / serverchan / webhook
+# 逗号分隔，可选 telegram / wecom / dingtalk / bark / pushplus / serverchan / webhook / milky
 channels = "telegram,webhook"
 telegram_bot_token = ""
 telegram_chat_id = ""
@@ -100,9 +100,27 @@ bark_url = ""            # 形如 https://api.day.app/你的key
 pushplus_token = ""
 serverchan_sendkey = ""  # sctp 开头会自动走 sctapi.ftqq.com
 webhook_url = ""         # 自定义，POST JSON {title, body, source}
+webhook_token = ""       # 可选：请求头带 Authorization: Bearer <token>，供接收端校验
+milky_url = ""           # Milky 协议端地址，如 http://127.0.0.1:3000
+milky_token = ""         # 可选：Milky access_token，请求头带 Authorization: Bearer
+milky_group_id = ""      # 群号（与 milky_user_id 二选一）
+milky_user_id = ""       # 好友 QQ 号（与 milky_group_id 二选一）
 ```
 
 推送内容只包含「账号名 + 每步结果 + 错误摘要」，发送前统一做脱敏；渠道地址必须是 `http(s)`，避免配置里出现 `file://` 之类的协议。
+
+### 自定义 Webhook 与 Milky 的 token 校验
+
+两者的 token 都是**可选**的：留空时不带认证头（兼容旧部署），填写后每个请求都附带 `Authorization: Bearer <token>`。
+
+| 渠道 | 请求 | token 校验方 |
+| --- | --- | --- |
+| `webhook` | `POST <webhook_url>`，JSON `{title, body, source}` | 你自己的接收端读取该请求头 |
+| `milky` | `POST <milky_url>/api/send_group_message`（群）或 `/api/send_private_message`（私聊） | Milky 协议端按自身配置的 `access_token` 校验 |
+
+Milky 的 body 形如 `{"group_id": 123456, "message": [{"type": "text", "data": {"text": "..."}}]}`；私聊把 `group_id` 换成 `user_id`。群号与好友 QQ 号只能填一个，否则保存会报错。
+
+协议端返回 HTTP 200 不代表成功：必须 `status == "ok"` 且 `retcode == 0`；否则该渠道记失败并带上 `retcode` 与错误消息（如 `-403 未处于登录状态`）。
 
 ## 热生效规则
 

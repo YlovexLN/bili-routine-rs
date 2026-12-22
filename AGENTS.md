@@ -89,7 +89,7 @@
 │   ├── crypto.rs             # Cookie 的 AEAD 加解密
 │   ├── error.rs              # AppError / Secret（脱敏包装）
 │   ├── redact.rs             # 日志脱敏
-│   ├── notify.rs             # 运行结果推送（7 渠道）
+│   ├── notify.rs             # 运行结果推送（8 渠道）
 │   ├── bilibili/             # B 站 API 客户端
 │   ├── store/                # SQLite 存储（account/logs/migrations）
 │   ├── tasks/                # 任务执行器 + 投币计算 + 粉丝牌点亮计划
@@ -271,7 +271,7 @@ cargo run --release   # 首次启动自动生成 config.toml 与 data/encryption
 - Cookie 加密密钥默认自动生成在数据库同目录 `encryption.key`（Unix 0600），也可用环境变量 `ENCRYPTION_KEY` 覆盖；密钥文件内容非法、写入失败或环境变量格式错误时拒绝启动，并给出明确提示。
 - `WEBUI_TOKEN` 配置了就强制校验：`Authorization: Bearer` / `X-Webui-Token` 或会话 Cookie；
   写操作还需 CSRF 双提交。
-- **API 返回的凭据一律脱敏**：`notify.*` 的 7 个凭据与 `web.token` 都返回 `__KEEP__` 占位符；
+- **API 返回的凭据一律脱敏**：`notify.*` 的 token 类凭据与 `web.token` 都返回 `__KEEP__` 占位符；
   提交 `__KEEP__` 表示不修改，空串表示清空。
 - 静态资源路径必须经过 `sanitize_asset_path()`。
 

@@ -14,7 +14,7 @@
 | 银瓜子换硬币：每天一次 | **开** | ✅ | `[tasks.silver2coin]` | 先查钱包，< 700 跳过；当日已成功则跳过；端点未收录于公开文档，见下 |
 | 直播粉丝牌：点亮 | **开** | ✅ | `[tasks.live_medal]` | 只点亮未点亮的，全部点亮 |
 | 直播粉丝牌：发弹幕 | **关** | ✅ | `[tasks.live_medal]` `danmaku` | 直播间取自账号已有粉丝牌，`POST /msg/send`；今日亲密度已满、被禁言/拉黑/隐藏/未开播的牌子跳过 |
-| 运行结果推送（7 渠道） | 按配置 | ✅ | `[notify]` | 见 [configuration.md](configuration.md) |
+| 运行结果推送（8 渠道） | 按配置 | ✅ | `[notify]` | 含 Milky；Webhook / Milky 支持 `Bearer` token 校验，见 [configuration.md](configuration.md) |
 | 批量取关 | **关** | ✅ | `[tasks.unfollow]` | 仅手动运行、仅处理 `uids` 列出的 mid |
 | B 币券充电 | **关** | ✅ | `[tasks.charge]` | 先查权益列表，没有可用 B 币券就跳过整项任务；当日已成功则跳过 |
 | 直播粉丝牌：点赞 | **关** | ⚠️ | `[tasks.live_medal]` `like` | 路径 `likeReportV3` 已实测存在，但**无官方文档**（bilibili-API-collect 已关停），失败一律按跳过处理；今日亲密度已满的牌子跳过 |

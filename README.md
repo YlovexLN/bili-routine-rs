@@ -18,7 +18,7 @@
 - **扫码登录与多账号管理**：WebUI 内生成二维码，手机 App 扫码确认；Cookie 加密入库，支持启用/禁用、分组、批量导入。
 - **8 个可独立配置的任务**：每日任务（登录检查、模拟观看、分享、投币）、直播粉丝牌、大会员大积分签到、大会员权益领取、漫画签到、银瓜子换硬币、批量取关（默认关）、B 币券充电（默认关）。
 - **先查后做**：每日任务与粉丝牌等都会先查询状态，已完成的自动跳过；投币会先查今日经验再计算数量，不会重复投币或花光硬币。
-- **运行结果推送**：Telegram / 企业微信 / 钉钉 / Bark / PushPlus / Server 酱 / 自定义 Webhook。
+- **运行结果推送**：Telegram / 企业微信 / 钉钉 / Bark / PushPlus / Server 酱 / 自定义 Webhook / Milky；Webhook 与 Milky 均支持 `Bearer` token 校验。
 - **调度与实时日志**：5 段 Cron 可配置，SSE 实时日志落库 SQLite。
 - **配置即文件**：主配置是 `config.toml`（首次启动自动生成，模板见 [`config.example.toml`](config.example.toml)），保存即热生效；Cookie 加密密钥也自动生成在数据目录，可用环境变量覆盖。
 - **单二进制**：React + Vite 前端产物编译进二进制，运行期不依赖 Node/CDN，Docker 镜像基于 distroless。
