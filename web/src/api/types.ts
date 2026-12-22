@@ -370,6 +370,14 @@ export interface NotifyConfig {
   pushplus_token: string;
   serverchan_sendkey: string;
   webhook_url: string;
+  /** 通用 Webhook 校验 token；非空时请求头带 Authorization: Bearer */
+  webhook_token: string;
+  /** Milky 协议端地址，如 http://127.0.0.1:3000 */
+  milky_url: string;
+  milky_token: string;
+  /** 群号与好友 QQ 号二选一 */
+  milky_group_id: string;
+  milky_user_id: string;
 }
 
 export interface Settings {

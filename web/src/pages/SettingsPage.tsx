@@ -65,7 +65,9 @@ type NotifyCredentialKey =
   | 'bark_url'
   | 'pushplus_token'
   | 'serverchan_sendkey'
-  | 'webhook_url';
+  | 'webhook_url'
+  | 'webhook_token'
+  | 'milky_token';
 
 interface CredentialField {
   key: NotifyCredentialKey;
@@ -84,6 +86,7 @@ const CHANNEL_LABELS: Record<string, string> = {
   pushplus: 'PushPlus',
   serverchan: 'Server 酱',
   webhook: '通用 Webhook',
+  milky: 'Milky',
 };
 
 const ALL_CHANNELS = Object.keys(CHANNEL_LABELS);
@@ -137,6 +140,20 @@ const CREDENTIAL_FIELDS: readonly CredentialField[] = [
     hint: '任意 HTTP 端点，POST JSON',
     placeholder: 'https://example.com/hook',
     channel: 'webhook',
+  },
+  {
+    key: 'webhook_token',
+    label: 'Webhook Token',
+    hint: '可选；填写后请求头带 Authorization: Bearer，供接收端校验',
+    placeholder: '留空则不携带认证头',
+    channel: 'webhook',
+  },
+  {
+    key: 'milky_token',
+    label: 'Milky access_token',
+    hint: '可选；需与 Milky 协议端配置的 access_token 一致',
+    placeholder: '留空则不携带认证头',
+    channel: 'milky',
   },
 ];
 
@@ -505,6 +522,18 @@ export default function SettingsPage() {
       payload.web.token === MASK_KEEP ? true : payload.web.token.trim() !== '';
     if (payload.web.api_enabled && !effectiveTokenConfigured) {
       next['web.api_enabled'] = '开启前必须设置 WebUI 令牌（至少 8 个字符）';
+    }
+
+    const milkyUrl = payload.notify.milky_url.trim();
+    const milkyGroup = payload.notify.milky_group_id.trim();
+    const milkyUser = payload.notify.milky_user_id.trim();
+    if (milkyUrl !== '' && !/^https?:\/\//.test(milkyUrl)) {
+      next['notify.milky_url'] = '必须是 http(s) 地址';
+    }
+    if (milkyGroup !== '' && milkyUser !== '') {
+      next['notify.milky_target'] = '群号与好友 QQ 号只能填一个';
+    } else if ((milkyGroup !== '' || milkyUser !== '') && milkyUrl === '') {
+      next['notify.milky_url'] = '填写群号 / QQ 号时必须同时填写协议端地址';
     }
 
     return next;
@@ -1272,6 +1301,72 @@ export default function SettingsPage() {
                 }}
                 className="max-w-[16rem] font-mono text-[0.75rem]"
                 spellCheck={false}
+              />
+            </FormRow>
+            <Separator />
+            <FormRow
+              label="Milky 协议端地址"
+              htmlFor="milky-url"
+              hint="协议端 HTTP 服务地址，例如 http://127.0.0.1:3000"
+              error={errors['notify.milky_url']}
+            >
+              <Input
+                id="milky-url"
+                value={notify.milky_url}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  patch((next) => {
+                    next.notify.milky_url = value;
+                  });
+                }}
+                placeholder="http://127.0.0.1:3000"
+                className="max-w-[22rem] font-mono text-[0.75rem]"
+                spellCheck={false}
+                aria-invalid={Boolean(errors['notify.milky_url'])}
+              />
+            </FormRow>
+            <Separator />
+            <FormRow
+              label="Milky 群号"
+              htmlFor="milky-group-id"
+              hint="推送到 QQ 群；与好友 QQ 号二选一"
+              error={errors['notify.milky_target']}
+            >
+              <Input
+                id="milky-group-id"
+                value={notify.milky_group_id}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  patch((next) => {
+                    next.notify.milky_group_id = value;
+                  });
+                }}
+                placeholder="群号，例如 123456789"
+                className="max-w-[16rem] font-mono text-[0.75rem]"
+                spellCheck={false}
+                aria-invalid={Boolean(errors['notify.milky_target'])}
+              />
+            </FormRow>
+            <Separator />
+            <FormRow
+              label="Milky 好友 QQ 号"
+              htmlFor="milky-user-id"
+              hint="推送到私聊；与群号二选一"
+              error={errors['notify.milky_target']}
+            >
+              <Input
+                id="milky-user-id"
+                value={notify.milky_user_id}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  patch((next) => {
+                    next.notify.milky_user_id = value;
+                  });
+                }}
+                placeholder="好友 QQ 号"
+                className="max-w-[16rem] font-mono text-[0.75rem]"
+                spellCheck={false}
+                aria-invalid={Boolean(errors['notify.milky_target'])}
               />
             </FormRow>
           </SectionCard>

@@ -70,6 +70,8 @@ fn unmask_notify(incoming: &mut Settings, previous: &Settings) {
     n.pushplus_token = unmask(&n.pushplus_token, &p.pushplus_token);
     n.serverchan_sendkey = unmask(&n.serverchan_sendkey, &p.serverchan_sendkey);
     n.webhook_url = unmask(&n.webhook_url, &p.webhook_url);
+    n.webhook_token = unmask(&n.webhook_token, &p.webhook_token);
+    n.milky_token = unmask(&n.milky_token, &p.milky_token);
     // chat_id 不是秘密，原样保留用户提交的值
 }
 
@@ -87,6 +89,8 @@ fn mask_notify(mut settings: Settings) -> Settings {
     n.pushplus_token = m(&n.pushplus_token);
     n.serverchan_sendkey = m(&n.serverchan_sendkey);
     n.webhook_url = m(&n.webhook_url);
+    n.webhook_token = m(&n.webhook_token);
+    n.milky_token = m(&n.milky_token);
     settings
 }
 
@@ -220,6 +224,32 @@ mod tests {
         cleared.web.token = String::new();
         unmask_notify(&mut cleared, &s);
         assert_eq!(cleared.web.token, "");
+    }
+
+    #[test]
+    fn notify_tokens_are_masked_and_kept_on_save() {
+        let mut s = Settings::default();
+        s.notify.webhook_token = "hook-secret".into();
+        s.notify.milky_token = "milky-secret".into();
+        s.notify.milky_url = "http://127.0.0.1:3000".into();
+        s.notify.milky_group_id = "123456".into();
+
+        let masked = mask_notify(s.clone());
+        assert_eq!(masked.notify.webhook_token, "__KEEP__");
+        assert_eq!(masked.notify.milky_token, "__KEEP__");
+        // 地址与群号不是秘密，必须原样回传
+        assert_eq!(masked.notify.milky_url, "http://127.0.0.1:3000");
+        assert_eq!(masked.notify.milky_group_id, "123456");
+
+        let mut incoming = mask_notify(s.clone());
+        unmask_notify(&mut incoming, &s);
+        assert_eq!(incoming.notify.webhook_token, "hook-secret");
+        assert_eq!(incoming.notify.milky_token, "milky-secret");
+
+        let mut cleared = s.clone();
+        cleared.notify.webhook_token = String::new();
+        unmask_notify(&mut cleared, &s);
+        assert_eq!(cleared.notify.webhook_token, "");
     }
 
     #[test]

@@ -387,6 +387,16 @@ pub struct NotifyConfig {
     pub pushplus_token: String,
     pub serverchan_sendkey: String,
     pub webhook_url: String,
+    /// 自定义 Webhook 的校验 token（非空时带 `Authorization: Bearer`）
+    pub webhook_token: String,
+    /// Milky 协议端地址，如 http://127.0.0.1:3000
+    pub milky_url: String,
+    /// Milky access_token，可留空
+    pub milky_token: String,
+    /// Milky 群号（与 milky_user_id 二选一）
+    pub milky_group_id: String,
+    /// Milky 好友 QQ 号（与 milky_group_id 二选一）
+    pub milky_user_id: String,
 }
 
 /// 完整配置（= `config.toml` 的内容）。

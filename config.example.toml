@@ -88,7 +88,7 @@ enabled = false
 up_mid = 0
 bp_num = 5
 [notify]
-# 运行结束推送；channels 逗号分隔，可选 telegram / wecom / dingtalk / bark / pushplus / serverchan / webhook
+# 运行结束推送；channels 逗号分隔，可选 telegram / wecom / dingtalk / bark / pushplus / serverchan / webhook / milky
 channels = ""
 telegram_bot_token = ""
 telegram_chat_id = ""
@@ -98,3 +98,10 @@ bark_url = ""
 pushplus_token = ""
 serverchan_sendkey = ""
 webhook_url = ""
+# 通用 Webhook 与 Milky 的可选 token：非空时请求头带 Authorization: Bearer <token>
+webhook_token = ""
+# Milky 协议端地址；群号与好友 QQ 号只能填一个
+milky_url = ""
+milky_token = ""
+milky_group_id = ""
+milky_user_id = ""
