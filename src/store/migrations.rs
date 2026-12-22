@@ -9,6 +9,7 @@ use crate::error::AppResult;
 const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0001_init.sql"),
     include_str!("../../migrations/0002_account_group.sql"),
+    include_str!("../../migrations/0003_account_face.sql"),
 ];
 
 pub fn current_version(conn: &Connection) -> AppResult<i64> {
@@ -43,10 +44,10 @@ mod tests {
 
     #[test]
     fn latest_matches_embedded_files() {
-        assert_eq!(latest_version(), 2);
+        assert_eq!(latest_version(), 3);
     }
 
-    /// 已有数据必须能平滑升级：先只跑 0001 建库并塞一行，
+    /// 已有数据必须能平滑升级：先只跑初始迁移建库并塞一行，
     /// 再跑完整迁移，旧行的 group 要回落到空串（未分组），且旧字段原样保留。
     #[test]
     fn upgrade_from_v1_keeps_existing_rows() {
@@ -71,15 +72,52 @@ mod tests {
 
         store
             .with_conn(|conn| {
-                let (name, group): (String, String) = conn.query_row(
-                    "SELECT name, \"group\" FROM accounts WHERE uid = '10086'",
+                let (name, group, face): (String, String, String) = conn.query_row(
+                    "SELECT name, \"group\", face FROM accounts WHERE uid = '10086'",
                     [],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )?;
                 assert_eq!(name, "老账号", "升级不能丢已有数据");
                 assert_eq!(group, "", "老账号默认未分组");
+                assert_eq!(face, "", "老账号头像默认为空，等回填补齐");
                 Ok(())
             })
             .expect("read legacy row");
+    }
+
+    /// 已发布到 user_version=2 的库升级到 v3：只加 face 列，旧行其余字段不动。
+    #[test]
+    fn upgrade_from_v2_adds_face_column() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("v2.db");
+        {
+            let conn = rusqlite::Connection::open(&path).expect("open");
+            conn.execute_batch(MIGRATIONS[0]).expect("v1 schema");
+            conn.execute_batch(MIGRATIONS[1]).expect("v2 schema");
+            conn.execute_batch("PRAGMA user_version = 2")
+                .expect("version");
+            conn.execute(
+                "INSERT INTO accounts (name, uid, \"group\", cookie_encrypted, enabled, note, created_at, updated_at)
+                 VALUES ('老账号', '10086', '主力', 'ciphertext-placeholder', 1, '备注', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .expect("seed row");
+        }
+
+        let store = Store::open(&path).expect("upgrade");
+        let (_, version) = store.health().expect("health");
+        assert_eq!(version, latest_version());
+        store
+            .with_conn(|conn| {
+                let (group, face): (String, String) = conn.query_row(
+                    "SELECT \"group\", face FROM accounts WHERE uid = '10086'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                assert_eq!(group, "主力", "v2 分组不能丢");
+                assert_eq!(face, "", "新列默认空串");
+                Ok(())
+            })
+            .expect("read upgraded row");
     }
 }

@@ -1,4 +1,6 @@
-/** 账号首字母头像（避开品牌粉的固定确定性调色板）。 */
+/** 账号头像：有 B 站头像地址时显示图片，无图或加载失败回退首字母。 */
+
+import * as React from 'react';
 
 import { cn } from '@/lib/utils';
 
@@ -6,6 +8,8 @@ export type AvatarSize = 'xs' | 'sm' | 'md' | 'lg';
 
 export interface AccountAvatarProps {
   name: string;
+  /** B 站头像地址；空串 / 缺失时显示首字母。 */
+  face?: string | null;
   seed?: number | string;
   size?: AvatarSize;
   status?: 'success' | 'warning' | 'destructive' | 'info' | 'muted';
@@ -67,6 +71,7 @@ export function avatarToneClass(seed: number | string): string {
 
 export function AccountAvatar({
   name,
+  face,
   seed,
   size = 'md',
   status,
@@ -75,22 +80,42 @@ export function AccountAvatar({
   const metrics = SIZE[size];
   const toneClass = avatarToneClass(seed ?? name);
   const initial = avatarInitial(name);
+  // 记录加载失败的地址：face 变化后自动重试，不用额外 effect
+  const [failedFace, setFailedFace] = React.useState<string | null>(null);
+  const src = face?.trim() ? face.trim() : null;
+  const showImage = src !== null && failedFace !== src;
 
   return (
     <span
       className={cn('relative inline-flex shrink-0', className)}
       title={name || undefined}
     >
-      <span
-        aria-hidden
-        className={cn(
-          'grid place-items-center rounded-full font-semibold uppercase leading-none select-none',
-          metrics.box,
-          toneClass,
-        )}
-      >
-        {initial}
-      </span>
+      {showImage ? (
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          aria-hidden
+          className={cn(
+            'rounded-full object-cover ring-1 ring-border',
+            metrics.box,
+          )}
+          onError={() => setFailedFace(src)}
+        />
+      ) : (
+        <span
+          aria-hidden
+          className={cn(
+            'grid place-items-center rounded-full font-semibold uppercase leading-none select-none',
+            metrics.box,
+            toneClass,
+          )}
+        >
+          {initial}
+        </span>
+      )}
       {status ? (
         <span
           aria-hidden

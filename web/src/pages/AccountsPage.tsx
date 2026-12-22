@@ -226,6 +226,7 @@ function buildColumns(callbacks: ColumnCallbacks) {
           <div className="flex min-w-0 items-center gap-2.5">
             <AccountAvatar
               name={account.name}
+              face={account.face}
               seed={account.id}
               size="sm"
               status={account.enabled ? 'success' : 'muted'}
@@ -1080,7 +1081,7 @@ export default function AccountsPage() {
                       aria-label={`选择 ${account.name}`}
                       className="mt-1 size-4 shrink-0 cursor-pointer rounded border-border accent-brand"
                     />
-                    <AccountAvatar name={account.name} seed={account.id} size="sm" />
+                    <AccountAvatar name={account.name} face={account.face} seed={account.id} size="sm" />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="truncate text-[0.875rem] font-medium text-foreground">

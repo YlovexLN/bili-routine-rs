@@ -56,6 +56,8 @@ export interface Account {
   id: number;
   name: string;
   uid: string;
+  /** B 站头像地址（https）；空串表示尚未获取，回退首字母。 */
+  face: string;
   group: string;
   enabled: boolean;
   note: string;

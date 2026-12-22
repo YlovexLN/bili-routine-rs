@@ -176,6 +176,9 @@ pub struct MockState {
     /// nav 对该 Cookie 直接返回未登录（用于模拟「导入时部分 Cookie 已失效」）。
     /// 命中的请求不会被计入 [`MockState::logged_in`] 的默认分支。
     pub nav_relogin_cookies: Vec<String>,
+    /// `/x/web-interface/card` 返回的头像地址模板，`{mid}` 会替换成请求的 mid。
+    /// 空串表示返回空头像（模拟接口没给头像）。
+    pub card_face_template: String,
 }
 
 impl Default for MockState {
@@ -208,6 +211,7 @@ impl Default for MockState {
             charge_calls: Vec::new(),
             charge_status: 4,
             nav_relogin_cookies: Vec::new(),
+            card_face_template: "https://i0.hdslb.com/bfs/face/test-{mid}.jpg".to_string(),
         }
     }
 }
@@ -241,6 +245,7 @@ impl MockServer {
 
         let app = Router::new()
             .route("/x/web-interface/nav", get(nav))
+            .route("/x/web-interface/card", get(card))
             .route("/x/member/web/exp/reward", get(reward))
             .route("/x/web-interface/coin/today/exp", get(coin_today_exp))
             .route("/x/web-interface/coin/add", post(coin_add))
@@ -386,9 +391,35 @@ async fn nav(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json
             "isLogin": true,
             "mid": mid,
             "uname": format!("测试账号{mid}"),
+            "face": card_face(&shared, mid),
             "vipStatus": 0,
             "money": money,
             "level_info": {"current_level": 4}
+        }
+    }))
+}
+
+fn card_face(shared: &Shared, mid: u64) -> String {
+    let template = shared.0.lock().expect("state").card_face_template.clone();
+    template.replace("{mid}", &mid.to_string())
+}
+
+async fn card(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {
+    record(&shared, "GET", &uri, &headers);
+    let mid = uri
+        .query()
+        .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("mid=")))
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
+    Json(json!({
+        "code": 0,
+        "message": "0",
+        "data": {
+            "card": {
+                "mid": mid,
+                "name": format!("测试账号{mid}"),
+                "face": card_face(&shared, mid)
+            }
         }
     }))
 }

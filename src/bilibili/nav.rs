@@ -2,7 +2,7 @@
 
 use crate::error::{AppError, AppResult};
 
-use super::model::{ApiEnvelope, CoinTodayExp, NavResponse, NavUserInfo, RewardStatus};
+use super::model::{ApiEnvelope, CardData, CoinTodayExp, NavResponse, NavUserInfo, RewardStatus};
 use super::{BiliClient, CookieJar};
 
 impl BiliClient {
@@ -41,5 +41,19 @@ impl BiliClient {
             .get_json("/x/web-interface/coin/today/exp", &[], Some(cookie))
             .await?;
         BiliClient::unwrap_data("/x/web-interface/coin/today/exp", env)
+    }
+
+    /// `GET /x/web-interface/card?mid=...` —— 公开接口，用 mid 换取头像地址。
+    ///
+    /// 不依赖 Cookie，因此可用于给已有账号补齐头像。
+    pub async fn user_face(&self, mid: u64) -> AppResult<String> {
+        if mid == 0 {
+            return Err(AppError::BadRequest("mid 必须大于 0".into()));
+        }
+        let env: ApiEnvelope<CardData> = self
+            .get_json("/x/web-interface/card", &[("mid", mid.to_string())], None)
+            .await?;
+        let data = BiliClient::unwrap_data("/x/web-interface/card", env)?;
+        Ok(data.card.face)
     }
 }

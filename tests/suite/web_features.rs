@@ -773,3 +773,72 @@ fn patch_group_reaches_the_row() {
     .expect("update");
     assert_eq!(updated.group, "patch 组");
 }
+
+// ------------------------------------------------------------------ 账号头像
+
+#[tokio::test]
+async fn account_face_is_exposed_and_backfilled() {
+    let mock = MockServer::start().await;
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
+    let _env = isolated_env(&dir);
+    let app = build(&mock, &dir);
+
+    // 模拟升级前的老账号：库里有记录但 face 是空串
+    let key = CryptoKey::from_bytes(&[41u8; 32]).expect("key");
+    let jar = CookieJar::parse_cookie_header(&cookie_for("70001"));
+    let acc =
+        account::insert_with_cookie(&app.state.store, &key, "老账号", &jar, None).expect("insert");
+    assert_eq!(acc.face, "");
+
+    let (_, list) = get(&app, "/api/accounts").await;
+    assert_eq!(list["data"]["accounts"][0]["face"], "");
+
+    // 回填只打公开 card 接口，不碰 Cookie
+    bili_routine_rs::web::api::accounts::backfill_faces(app.state.clone()).await;
+    assert_eq!(mock.count("/x/web-interface/card"), 1);
+    let (_, list) = get(&app, "/api/accounts").await;
+    assert_eq!(
+        list["data"]["accounts"][0]["face"],
+        "https://i0.hdslb.com/bfs/face/test-70001.jpg"
+    );
+
+    // 已有点赞头像的账号再次回填不应重复请求
+    bili_routine_rs::web::api::accounts::backfill_faces(app.state.clone()).await;
+    assert_eq!(mock.count("/x/web-interface/card"), 1);
+}
+
+#[tokio::test]
+async fn new_account_gets_face_from_nav() {
+    let mock = MockServer::start().await;
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
+    let _env = isolated_env(&dir);
+    let app = build(&mock, &dir);
+
+    let (status, body) = post_json(
+        &app,
+        "/api/accounts",
+        json!({ "cookie": cookie_for("70002") }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "创建失败：{body}");
+    assert_eq!(
+        body["data"]["account"]["face"],
+        "https://i0.hdslb.com/bfs/face/test-70002.jpg"
+    );
+
+    let (_, list) = get(&app, "/api/accounts").await;
+    assert_eq!(
+        list["data"]["accounts"][0]["face"],
+        "https://i0.hdslb.com/bfs/face/test-70002.jpg"
+    );
+}
+
+#[tokio::test]
+async fn user_face_rejects_zero_mid_and_uses_card_api() {
+    let mock = MockServer::start().await;
+    let client = mock.client();
+    assert!(client.user_face(0).await.is_err());
+    let face = client.user_face(10086).await.expect("card");
+    assert_eq!(face, "https://i0.hdslb.com/bfs/face/test-10086.jpg");
+    assert_eq!(mock.count("/x/web-interface/card"), 1);
+}

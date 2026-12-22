@@ -108,6 +108,7 @@ async fn main() -> anyhow::Result<()> {
         login: Arc::new(web::LoginStateStore::default()),
     };
 
+    tokio::spawn(web::api::accounts::backfill_faces(state.clone()));
     let app = web::router(state);
     let listener = TcpListener::bind(&settings.web.bind)
         .await

@@ -253,6 +253,12 @@ impl TaskRunner {
         match self.client.require_login(&cookie).await {
             Ok(nav) => {
                 balance = nav.money;
+                // 顺带刷新头像：回填失败或用户换过头像时，下次运行登录检查会补齐
+                if !nav.face.trim().is_empty() {
+                    if let Err(err) = account::set_face(&self.store, id, &nav.face) {
+                        tracing::warn!(account_id = id, %err, "更新账号头像失败");
+                    }
+                }
                 if cfg.tasks.login_check {
                     self.log(
                         id,

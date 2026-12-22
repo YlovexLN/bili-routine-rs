@@ -47,6 +47,8 @@ pub struct Account {
     pub id: i64,
     pub name: String,
     pub uid: String,
+    /// 头像地址（https）。空串表示尚未获取，前端回退到首字母头像。
+    pub face: String,
     /// 账号分组名；空串表示未分组。
     pub group: String,
     pub enabled: bool,
@@ -69,6 +71,7 @@ impl Account {
             id: row.get("id")?,
             name: row.get("name")?,
             uid: row.get("uid")?,
+            face: row.get("face")?,
             group: row.get("group")?,
             enabled: row.get::<_, i64>("enabled")? != 0,
             note: row.get("note")?,
@@ -94,7 +97,7 @@ pub struct AccountPatch {
     pub group: Option<String>,
 }
 
-const SELECT_COLUMNS: &str = "id, name, uid, \"group\", enabled, note, created_at, updated_at, last_run_at, last_status, last_message, cookie_encrypted";
+const SELECT_COLUMNS: &str = "id, name, uid, face, \"group\", enabled, note, created_at, updated_at, last_run_at, last_status, last_message, cookie_encrypted";
 
 pub fn list(store: &Store) -> AppResult<Vec<Account>> {
     store.with_conn(|conn| {
@@ -153,6 +156,7 @@ pub fn upsert_login(
 ) -> AppResult<(Account, bool)> {
     let name = sanitize_name(&site.uname);
     let uid = site.mid.to_string();
+    let face = sanitize_face(&site.face);
     let group = group.map(sanitize_group);
     let now = Utc::now();
     let encrypted = key.encrypt_str(&cookie_json(cookie)?)?;
@@ -170,18 +174,19 @@ pub fn upsert_login(
             // 未显式指定分组时不动已有分组，避免重新扫码把用户的分组冲掉
             let next_group = group.clone().unwrap_or(current_group);
             conn.execute(
-                "UPDATE accounts SET cookie_encrypted = ?2, name = ?3, \"group\" = ?4, updated_at = ?5
+                "UPDATE accounts SET cookie_encrypted = ?2, name = ?3, \"group\" = ?4, updated_at = ?5, \
+                        face = CASE WHEN ?6 = '' THEN face ELSE ?6 END \
                  WHERE id = ?1",
-                params![id, encrypted, current_name, next_group, now],
+                params![id, encrypted, current_name, next_group, now, face],
             )?;
             let account = get_conn(conn, id)?
                 .ok_or_else(|| AppError::Storage("账号在更新后消失".into()))?;
             Ok((account, false))
         } else {
             conn.execute(
-                "INSERT INTO accounts (name, uid, \"group\", cookie_encrypted, enabled, note, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, 1, '', ?5, ?5)",
-                params![name, uid, group.unwrap_or_default(), encrypted, now],
+                "INSERT INTO accounts (name, uid, face, \"group\", cookie_encrypted, enabled, note, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 1, '', ?6, ?6)",
+                params![name, uid, face, group.unwrap_or_default(), encrypted, now],
             )?;
             let id = conn.last_insert_rowid();
             let account = get_conn(conn, id)?
@@ -387,6 +392,43 @@ pub fn sanitize_group(raw: &str) -> String {
         .collect()
 }
 
+/// 清洗头像地址：只接受 http(s) 且限制长度；http 与协议相对地址统一升级为 https，空串表示不展示。
+pub fn sanitize_face(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string();
+    let normalized = if let Some(rest) = cleaned.strip_prefix("http://") {
+        format!("https://{rest}")
+    } else if let Some(rest) = cleaned.strip_prefix("//") {
+        format!("https://{rest}")
+    } else {
+        cleaned
+    };
+    if normalized.starts_with("https://") && normalized.chars().count() <= 512 {
+        normalized
+    } else {
+        String::new()
+    }
+}
+
+/// 头像回填/运行期刷新：清洗后为空或与现值相同就不写库，避免无意义更新。
+pub fn set_face(store: &Store, id: i64, raw: &str) -> AppResult<()> {
+    let face = sanitize_face(raw);
+    if face.is_empty() {
+        return Ok(());
+    }
+    store.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE accounts SET face = ?2 WHERE id = ?1 AND face <> ?2",
+            params![id, face],
+        )?;
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,6 +447,7 @@ mod tests {
             is_login: true,
             mid,
             uname: uname.to_string(),
+            face: String::new(),
             vip_status: 0,
             money: 7.0,
             level_info: crate::bilibili::model::LevelInfo { current_level: 3 },
@@ -546,5 +589,59 @@ mod tests {
         assert_eq!(sanitize_group(&long).chars().count(), MAX_GROUP_LEN);
         // 中文按字符截断，不会切出半个字符的乱码
         assert_eq!(sanitize_group(&"组".repeat(5)), "组组组组组");
+    }
+
+    #[test]
+    fn face_is_sanitized() {
+        assert_eq!(
+            sanitize_face("  https://i0.hdslb.com/a.jpg \n"),
+            "https://i0.hdslb.com/a.jpg"
+        );
+        // http 与协议相对地址统一升级为 https
+        assert_eq!(
+            sanitize_face("http://i0.hdslb.com/a.jpg"),
+            "https://i0.hdslb.com/a.jpg"
+        );
+        assert_eq!(
+            sanitize_face("//i0.hdslb.com/a.jpg"),
+            "https://i0.hdslb.com/a.jpg"
+        );
+        // 非 http(s) 协议与超长地址一律丢弃，前端回退首字母
+        assert_eq!(sanitize_face("javascript:alert(1)"), "");
+        assert_eq!(sanitize_face("file:///etc/passwd"), "");
+        assert_eq!(sanitize_face(""), "");
+        let long = format!("https://i0.hdslb.com/{}", "a".repeat(600));
+        assert_eq!(sanitize_face(&long), "");
+    }
+
+    #[test]
+    fn upsert_login_stores_face_and_keeps_old_when_nav_has_none() {
+        let (store, _dir) = Store::open_temp().expect("store");
+        let key = key();
+        let mut info = nav(42, "头像账号");
+        info.face = "https://i0.hdslb.com/bfs/face/42.jpg".into();
+        let (created, is_new) = upsert_login(&store, &key, &info, &jar(), None).expect("insert");
+        assert!(is_new);
+        assert_eq!(created.face, "https://i0.hdslb.com/bfs/face/42.jpg");
+
+        // 重新扫码时 nav 没带头像：不能把已有头像清掉
+        let (kept, _) =
+            upsert_login(&store, &key, &nav(42, "头像账号"), &jar(), None).expect("update");
+        assert_eq!(kept.face, "https://i0.hdslb.com/bfs/face/42.jpg");
+    }
+
+    #[test]
+    fn set_face_updates_only_when_changed() {
+        let (store, _dir) = Store::open_temp().expect("store");
+        let key = key();
+        let account = insert_with_cookie(&store, &key, "a", &jar(), None).expect("insert");
+        assert_eq!(account.face, "");
+        set_face(&store, account.id, "https://i0.hdslb.com/bfs/face/a.jpg").expect("set");
+        let got = get(&store, account.id).expect("get").expect("account");
+        assert_eq!(got.face, "https://i0.hdslb.com/bfs/face/a.jpg");
+        // 非法地址不覆盖已有头像
+        set_face(&store, account.id, "javascript:alert(1)").expect("ignore");
+        let got = get(&store, account.id).expect("get").expect("account");
+        assert_eq!(got.face, "https://i0.hdslb.com/bfs/face/a.jpg");
     }
 }

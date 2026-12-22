@@ -106,7 +106,15 @@ function StatSkeleton({ count = 6 }: { count?: number }) {
   );
 }
 
-function RecentRow({ entry, accountName }: { entry: LogEntry; accountName: string | null }) {
+function RecentRow({
+  entry,
+  accountName,
+  accountFace,
+}: {
+  entry: LogEntry;
+  accountName: string | null;
+  accountFace?: string | null;
+}) {
   const level =
     entry.status === 'success'
       ? 'text-success'
@@ -143,7 +151,12 @@ function RecentRow({ entry, accountName }: { entry: LogEntry; accountName: strin
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {entry.account_id !== null ? (
-            <AccountAvatar name={accountName ?? `#${entry.account_id}`} seed={entry.account_id} size="xs" />
+            <AccountAvatar
+              name={accountName ?? `#${entry.account_id}`}
+              face={accountFace}
+              seed={entry.account_id}
+              size="xs"
+            />
           ) : (
             <span className="grid size-6 shrink-0 place-items-center rounded-full bg-secondary text-subtle-foreground">
               <Activity aria-hidden className="size-3" />
@@ -222,9 +235,9 @@ export default function DashboardPage() {
     };
   }, [accounts, status, todayStats]);
 
-  const accountNameById = React.useMemo(() => {
-    const map = new Map<number, string>();
-    for (const account of accounts) map.set(account.id, account.name);
+  const accountById = React.useMemo(() => {
+    const map = new Map<number, { name: string; face: string }>();
+    for (const account of accounts) map.set(account.id, { name: account.name, face: account.face });
     return map;
   }, [accounts]);
 
@@ -526,7 +539,8 @@ export default function DashboardPage() {
                 <RecentRow
                   key={entry.id}
                   entry={entry}
-                  accountName={entry.account_id === null ? null : accountNameById.get(entry.account_id) ?? null}
+                  accountName={entry.account_id === null ? null : accountById.get(entry.account_id)?.name ?? null}
+                  accountFace={entry.account_id === null ? null : accountById.get(entry.account_id)?.face ?? null}
                 />
               ))}
             </ul>
@@ -624,7 +638,7 @@ export default function DashboardPage() {
                     const meta = account.last_status ? ACCOUNT_STATUS[account.last_status] : null;
                     return (
                       <li key={account.id} className="flex items-center gap-2">
-                        <AccountAvatar name={account.name} seed={account.id} size="xs" />
+                        <AccountAvatar name={account.name} face={account.face} seed={account.id} size="xs" />
                         <span className="min-w-0 flex-1 truncate text-[0.78125rem] text-foreground">
                           {account.name}
                         </span>

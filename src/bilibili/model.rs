@@ -38,6 +38,9 @@ pub struct NavUserInfo {
     pub mid: u64,
     #[serde(default)]
     pub uname: String,
+    /// 头像地址（https），未登录时可缺失。
+    #[serde(default)]
+    pub face: String,
     #[serde(default)]
     pub vip_status: i64,
     #[serde(default)]
@@ -54,6 +57,23 @@ impl NavUserInfo {
             self.mid.to_string()
         }
     }
+}
+
+/// `GET /x/web-interface/card?mid=...`
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CardData {
+    #[serde(default)]
+    pub card: CardInfo,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CardInfo {
+    #[serde(default)]
+    pub mid: u64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub face: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

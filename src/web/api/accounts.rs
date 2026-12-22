@@ -73,6 +73,47 @@ pub struct ImportResult {
     pub failed: Vec<ImportFailure>,
 }
 
+/// 启动时的头像回填：给 `face` 为空的老账号用公开的 card 接口拉一次头像。
+/// 尽力而为，单个失败只记日志，不影响服务与任务。
+pub async fn backfill_faces(state: AppState) {
+    let accounts = match account::list(&state.store) {
+        Ok(list) => list,
+        Err(err) => {
+            tracing::warn!(%err, "读取账号列表失败，跳过头像回填");
+            return;
+        }
+    };
+    let mut filled = 0usize;
+    for acc in accounts {
+        if !acc.face.is_empty() {
+            continue;
+        }
+        let Ok(mid) = acc.uid.parse::<u64>() else {
+            continue;
+        };
+        if mid == 0 {
+            continue;
+        }
+        match state.client.user_face(mid).await {
+            Ok(raw) => {
+                let cleaned = account::sanitize_face(&raw);
+                if !cleaned.is_empty() {
+                    match account::set_face(&state.store, acc.id, &cleaned) {
+                        Ok(()) => filled += 1,
+                        Err(err) => tracing::warn!(account_id = acc.id, %err, "写入头像失败"),
+                    }
+                }
+            }
+            Err(err) => tracing::debug!(account_id = acc.id, %err, "回填头像失败"),
+        }
+        // 公开接口也要控制节奏，别一次刷太多请求
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    if filled > 0 {
+        tracing::info!(filled, "已回填账号头像");
+    }
+}
+
 /// `GET /api/accounts`
 pub async fn list(State(state): State<AppState>) -> AppResult<Json<ApiOk<serde_json::Value>>> {
     let accounts = account::list(&state.store)?;
@@ -373,6 +414,8 @@ pub struct AccountView {
     pub id: i64,
     pub name: String,
     pub uid: String,
+    /// 头像地址；空串表示尚未获取。
+    pub face: String,
     /// 账号分组；空串表示未分组。
     pub group: String,
     pub enabled: bool,
@@ -391,6 +434,7 @@ pub fn to_view(state: &AppState, accounts: Vec<account::Account>) -> Vec<Account
             id: a.id,
             name: a.name,
             uid: a.uid,
+            face: a.face,
             group: a.group,
             enabled: a.enabled,
             note: a.note,
