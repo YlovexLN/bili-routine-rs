@@ -10,6 +10,7 @@ crates.io-index
 
 # 本地配置：真实密钥一律放这里，不要提交
 config.toml
+encryption.key
 .env
 .env.*
 !.env.example

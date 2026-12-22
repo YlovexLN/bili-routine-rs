@@ -1,4 +1,5 @@
-//! Cookie 的 AEAD 加密。密钥来自 `ENCRYPTION_KEY`（64 位十六进制 = 32 字节）。
+//! Cookie 的 AEAD 加密。密钥是 64 位十六进制（32 字节）：默认在首次启动时
+//! 自动生成到数据库同目录的 `encryption.key`，也可用环境变量 `ENCRYPTION_KEY` 覆盖。
 //!
 //! 存储格式（Base64 编码）：`0x01 || nonce(12) || ciphertext+tag`。
 //! 首字节是版本号，为将来轮换算法留出扩展位；未知版本一律拒绝解密。
@@ -17,6 +18,13 @@ const TAG_LEN: usize = 16;
 const KEY_LEN: usize = 32;
 /// 附加认证数据：把密文与用途绑定，防止把别处的密文挪来冒用。
 const AAD: &[u8] = b"bili-routine-rs/cookie/v1";
+
+/// 生成一份新的 64 位十六进制密钥（32 字节随机数），用于首次启动自动创建密钥文件。
+pub fn generate_hex_key() -> String {
+    let mut bytes = [0u8; KEY_LEN];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
 
 /// 32 字节的 Cookie 加密密钥。
 #[derive(Clone)]
@@ -83,7 +91,7 @@ impl CryptoKey {
         }
         if raw[0] != VERSION {
             return Err(AppError::Crypto(
-                "不支持的密文版本，请确认 ENCRYPTION_KEY 与应用版本".into(),
+                "不支持的密文版本，请确认加密密钥与应用版本".into(),
             ));
         }
         let nonce = Nonce::from_slice(&raw[1..1 + NONCE_LEN]);
@@ -96,7 +104,7 @@ impl CryptoKey {
                     aad: AAD,
                 },
             )
-            .map_err(|_| AppError::Crypto("解密失败，请确认 ENCRYPTION_KEY 未变更".into()))
+            .map_err(|_| AppError::Crypto("解密失败，请确认加密密钥未变更".into()))
     }
 
     pub fn encrypt_str(&self, plaintext: &str) -> AppResult<String> {

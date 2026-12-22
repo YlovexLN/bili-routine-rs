@@ -637,7 +637,7 @@ async fn starts_with_defaults_when_config_toml_is_absent() {
     let dir = bili_routine_rs_tests::support::project_temp_dir("t");
     let _env = isolated_env(&dir, None);
 
-    // 没有 config.toml：全部走内置默认值 —— 端口 23386、无访问令牌
+    // 没有 config.toml：自动生成默认配置并继续使用内置默认值 —— 端口 23386、无访问令牌
     let settings = Settings::load().expect("load defaults");
     assert_eq!(settings.web.bind, "0.0.0.0:23386");
     assert!(settings.web.token.is_empty(), "默认不要求令牌");
@@ -645,6 +645,8 @@ async fn starts_with_defaults_when_config_toml_is_absent() {
     assert_eq!(settings.schedule.cron, "0 9 * * *");
     assert!(settings.schedule.enabled);
     assert!(settings.db_path.ends_with("bili.db"));
+    // 首次启动会自动把默认配置写到 CONFIG_FILE 指向的位置
+    assert!(dir.path().join("absent.toml").exists());
 
     // 免登录：未带任何凭据也能直接访问受保护接口
     let app = build_with(&mock, &dir, "");
@@ -687,8 +689,91 @@ async fn missing_config_file_plus_env_webui_token_is_enforced() {
     let settings = Settings::load().expect("load");
     assert_eq!(settings.web.token, "env-provided-webui-token");
     assert!(settings.token_required());
-    // 加密密钥只从环境变量来
+    // 环境变量提供密钥时优先使用，不读取/生成密钥文件
     assert_eq!(settings.encryption_key_hex, EnvGuard::test_encryption_key());
+}
+
+#[tokio::test]
+async fn first_start_generates_config_and_encryption_key() {
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
+    let config_file = dir.path().join("cfg/config.toml");
+    let db_path = dir.path().join("data/bili.db");
+    let _env = EnvGuard::with_vars(vec![
+        ("CONFIG_FILE", config_file.display().to_string()),
+        ("DB_PATH", db_path.display().to_string()),
+    ]);
+
+    let settings = Settings::load().expect("load");
+    assert!(config_file.exists(), "首次启动应生成 config.toml");
+    assert_eq!(settings.encryption_key_hex.len(), 64);
+    assert!(settings
+        .encryption_key_hex
+        .chars()
+        .all(|c| c.is_ascii_hexdigit()));
+
+    let key_file = dir.path().join("data/encryption.key");
+    assert!(key_file.exists(), "首次启动应生成 encryption.key");
+    let file_key = std::fs::read_to_string(&key_file).expect("read key");
+    assert_eq!(file_key.trim(), settings.encryption_key_hex);
+
+    // 再次加载复用同一密钥，不会重新生成
+    let again = Settings::load().expect("reload");
+    assert_eq!(again.encryption_key_hex, settings.encryption_key_hex);
+
+    // 自动生成的配置可被再次解析，且不包含密钥
+    let raw = std::fs::read_to_string(&config_file).expect("read config");
+    assert!(!raw.contains(&settings.encryption_key_hex));
+    assert!(raw.contains("db_path"));
+}
+
+#[tokio::test]
+async fn env_encryption_key_takes_precedence_over_key_file() {
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
+    let _env = EnvGuard::with_vars(vec![
+        (
+            "CONFIG_FILE",
+            dir.path().join("config.toml").display().to_string(),
+        ),
+        (
+            "DB_PATH",
+            dir.path().join("data/bili.db").display().to_string(),
+        ),
+        ("ENCRYPTION_KEY", EnvGuard::test_encryption_key()),
+    ]);
+
+    let settings = Settings::load().expect("load");
+    assert_eq!(settings.encryption_key_hex, EnvGuard::test_encryption_key());
+    assert!(
+        !dir.path().join("data/encryption.key").exists(),
+        "环境变量提供密钥时不应创建密钥文件"
+    );
+    assert!(dir.path().join("config.toml").exists());
+}
+
+#[tokio::test]
+async fn invalid_key_file_is_rejected_without_leaking_content() {
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(&data).expect("mkdir");
+    std::fs::write(data.join("encryption.key"), "not-a-valid-key").expect("write key");
+    let _env = EnvGuard::with_vars(vec![
+        (
+            "CONFIG_FILE",
+            dir.path().join("config.toml").display().to_string(),
+        ),
+        ("DB_PATH", data.join("bili.db").display().to_string()),
+    ]);
+
+    let err = Settings::load().expect_err("invalid key file must fail");
+    let text = err.to_string();
+    assert!(
+        text.contains("encryption.key"),
+        "错误信息应包含密钥文件路径：{text}"
+    );
+    assert!(
+        !text.contains("not-a-valid-key"),
+        "错误信息不得回显密钥内容"
+    );
 }
 
 #[tokio::test]

@@ -12,20 +12,15 @@ services:
       - "23386:23386"
     volumes:
       # 数据：SQLite 数据库落在宿主机 ./data
+      # 首次启动会自动在卷内生成 config.toml 与 encryption.key，无需提前准备文件。
+      # Linux 首次部署请先让容器用户 uid 65532 可写：sudo chown -R 65532:65532 data
       - ./data:/data
-      # 配置：把宿主机上的 config.toml 以读写方式挂进来（容器内路径 /data/config.toml），
-      # WebUI 保存会直接写回宿主机 ./config.toml。
-      # 首次使用请先复制模板，否则本目录下没有 config.toml，Docker 会建出一个同名的空目录：
-      #   Windows: copy config.example.toml config.toml
-      #   Linux:   cp config.example.toml config.toml
-      # 宿主机上的 config.toml 需对容器用户 uid 65532 可写（sudo chown 65532:65532 config.toml）。
-      - ./config.toml:/data/config.toml
     environment:
-      # 这 6 项是唯一需要通过环境变量注入的东西：
-      #   密钥只能走环境变量（不进配置文件）
+      # 全部可选，不设置也能启动：
+      #   加密密钥默认自动生成在 /data/encryption.key；只有想复用已有密钥时才设置 ENCRYPTION_KEY
       #   WEBUI_TOKEN 可留空 = 免登录
       #   其余配置项请在 config.toml 里改，不要加到这里
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?请在 .env 中设置 ENCRYPTION_KEY（openssl rand -hex 32）}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
       WEBUI_TOKEN: ${WEBUI_TOKEN:-}
       PORT: ${PORT:-23386}
       DB_PATH: ${DB_PATH:-/data/bili.db}

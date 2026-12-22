@@ -20,7 +20,7 @@
 # 配置读取路径：
 #   程序按「启动时的工作目录」找 config.toml（可用 CONFIG_FILE 覆盖），
 #   所以 WORKDIR 必须和 config.toml 的挂载点一致。这里统一为 /data：
-#     * docker-compose.yml 把宿主机 ./config.toml 读写挂载到 /data/config.toml
+#     * 首次启动会自动生成 /data/config.toml 与 /data/encryption.key（无需提前准备）
 #     * /data 同时是数据卷，容器根文件系统可以保持只读
 #     * DB_PATH 由 compose 覆盖为 /data/bili.db（优先级高于 config.toml 里的相对路径）
 # ---------------------------------------------------------------------------

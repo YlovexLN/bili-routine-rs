@@ -423,7 +423,9 @@ impl Default for Settings {
 const MIN_WEBUI_TOKEN_LEN: usize = 8;
 
 impl Settings {
-    /// 读取配置：`config.toml`（不存在则用默认值）+ 环境变量覆盖。
+    /// 读取配置：`config.toml`（不存在则自动写入默认配置）+ 环境变量覆盖。
+    ///
+    /// 加密密钥优先取 `ENCRYPTION_KEY`；否则读取或自动生成数据库同目录的 `encryption.key`。
     pub fn load() -> AppResult<Self> {
         let path = config_path();
         let mut settings = if path.exists() {
@@ -434,9 +436,21 @@ impl Settings {
                 AppError::Config(format!("配置文件 {} 格式错误：{e}", path.display()))
             })?
         } else {
-            Settings::default()
+            // 首次启动：把默认配置落盘，之后用户可以直接编辑或由 WebUI 保存。
+            // 在应用环境变量覆盖之前写入，避免把 WEBUI_TOKEN 等秘密写进配置文件。
+            let defaults = Settings::default();
+            match defaults.save_to(&path) {
+                Ok(()) => tracing::info!(path = %path.display(), "未找到配置文件，已生成默认配置"),
+                Err(err) => tracing::warn!(
+                    path = %path.display(),
+                    %err,
+                    "自动生成配置文件失败，将使用内置默认值运行"
+                ),
+            }
+            defaults
         };
         settings.apply_env_overrides()?;
+        settings.ensure_encryption_key()?;
         settings.validate()?;
         Ok(settings)
     }
@@ -482,18 +496,63 @@ impl Settings {
 
     /// 写回 `config.toml`（WebUI 设置页保存时调用）。不含密钥。
     pub fn save(&self) -> AppResult<()> {
-        let path = config_path();
+        self.save_to(&config_path())
+    }
+
+    fn save_to(&self, path: &std::path::Path) -> AppResult<()> {
         let body = toml::to_string_pretty(self)
             .map_err(|e| AppError::Config(format!("序列化配置失败：{e}")))?;
         let header = "# bili-routine-rs 配置文件（WebUI 保存会覆盖本文件）\n\
-                      # 注意：ENCRYPTION_KEY 不在这里，请用环境变量提供。\n\n";
+                      # 注意：Cookie 加密密钥不在本文件里；默认自动生成在数据库同目录的 encryption.key，\n\
+                      # 也可以用环境变量 ENCRYPTION_KEY 覆盖。\n\n";
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent).ok();
             }
         }
-        std::fs::write(&path, format!("{header}{body}"))
+        std::fs::write(path, format!("{header}{body}"))
             .map_err(|e| AppError::Config(format!("写入 {} 失败：{e}", path.display())))
+    }
+
+    /// 加密密钥文件路径：与数据库放在同一目录，方便一起备份。
+    pub fn encryption_key_path(&self) -> PathBuf {
+        let dir = self
+            .db_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        dir.join("encryption.key")
+    }
+
+    /// 确保有可用的 Cookie 加密密钥：
+    /// 1. `ENCRYPTION_KEY` 环境变量优先（不读写密钥文件）；
+    /// 2. 否则读取数据库同目录的 `encryption.key`；
+    /// 3. 文件不存在时自动生成并写入（Unix 权限 0600）。
+    fn ensure_encryption_key(&mut self) -> AppResult<()> {
+        if !self.encryption_key_hex.trim().is_empty() {
+            return Ok(());
+        }
+        let path = self.encryption_key_path();
+        if path.exists() {
+            let raw = std::fs::read_to_string(&path).map_err(|e| {
+                AppError::Config(format!("读取密钥文件 {} 失败：{e}", path.display()))
+            })?;
+            let key = raw.trim();
+            if key.len() != 64 || !key.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err(AppError::Config(format!(
+                    "密钥文件 {} 内容无效（应为 64 位十六进制）。可删除该文件重新生成（已保存的 Cookie 将无法解密），或改用 ENCRYPTION_KEY 环境变量",
+                    path.display()
+                )));
+            }
+            self.encryption_key_hex = key.to_string();
+            return Ok(());
+        }
+        let key = crate::crypto::generate_hex_key();
+        write_private_key_file(&path, &key)?;
+        tracing::info!(path = %path.display(), "首次启动已自动生成 Cookie 加密密钥，请与数据库一起备份");
+        self.encryption_key_hex = key;
+        Ok(())
     }
 
     pub fn tz(&self) -> AppResult<Tz> {
@@ -516,7 +575,7 @@ impl Settings {
     pub fn validate(&self) -> AppResult<()> {
         if self.encryption_key_hex.trim().is_empty() {
             return Err(AppError::Config(
-                "缺少加密密钥，拒绝启动。请设置环境变量 ENCRYPTION_KEY（openssl rand -hex 32）"
+                "缺少加密密钥：请设置环境变量 ENCRYPTION_KEY，或确保数据库目录可写以自动生成 encryption.key"
                     .into(),
             ));
         }
@@ -606,6 +665,34 @@ pub fn config_path() -> PathBuf {
         Ok(v) if !v.trim().is_empty() => PathBuf::from(v),
         _ => PathBuf::from(DEFAULT_CONFIG_FILE),
     }
+}
+
+/// 写入仅当前用户可读写的密钥文件（Unix 下权限 0600）。
+fn write_private_key_file(path: &std::path::Path, key: &str) -> AppResult<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                AppError::Config(format!("创建密钥目录 {} 失败：{e}", parent.display()))
+            })?;
+        }
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).map_err(|e| {
+        AppError::Config(format!(
+            "写入密钥文件 {} 失败：{e}。可设置 ENCRYPTION_KEY 环境变量，或确保数据目录可写",
+            path.display()
+        ))
+    })?;
+    use std::io::Write;
+    file.write_all(key.as_bytes())
+        .and_then(|_| file.write_all(b"\n"))
+        .map_err(|e| AppError::Config(format!("写入密钥文件 {} 失败：{e}", path.display())))
 }
 
 pub fn parse_tz(value: &str) -> AppResult<Tz> {

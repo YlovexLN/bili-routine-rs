@@ -1,17 +1,16 @@
 # bili-routine-rs 配置文件示例
 #
-# 用法：复制本文件为 config.toml，按需修改。
-#   Windows:  copy config.example.toml config.toml
-#   Linux:    cp config.example.toml config.toml
+# 用法：首次启动会自动生成 config.toml，一般不需要手动复制本文件；
+# 如需自定义初始值，也可以复制本文件为 config.toml 后修改。
 #
 # 注意：
-#   1. 加密密钥 ENCRYPTION_KEY 不在本文件里，必须用环境变量提供（这是刻意设计：
-#      密钥不进配置文件，避免被误提交进 git）。
+#   1. Cookie 加密密钥不在本文件里：首次启动会自动生成在数据库同目录的 encryption.key，
+#      也可以用环境变量 ENCRYPTION_KEY 覆盖（这是刻意设计：密钥不进配置文件，避免被误提交进 git）。
 #   2. 在 WebUI 里改设置（设置页 / 各任务页 / API）会直接覆盖 config.toml，本文件只作为初始模板；
 #      覆盖后注释会丢失，这是正常的。
 #   3. 所有字段都可以省略，省略时使用下面的默认值。
 #   4. 字段名与 src/config.rs 的 serde 结构体一一对应，改动以该文件为准。
-#   5. 容器部署时本文件挂载为 /data/config.toml；此时 db_path 由 DB_PATH 环境变量覆盖成绝对路径。
+#   5. 容器部署时配置在 /data/config.toml；此时 db_path 由 DB_PATH 环境变量覆盖成绝对路径。
 
 # SQLite 数据库路径（相对路径按启动时的工作目录解析；Docker 里由 DB_PATH 覆盖为 /data/bili.db）
 db_path = "data/bili.db"
