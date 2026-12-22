@@ -68,10 +68,7 @@ pub struct CardData {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct CardInfo {
-    #[serde(default)]
-    pub mid: u64,
-    #[serde(default)]
-    pub name: String,
+    /// 真实响应里 mid 是字符串，这里只取头像，不解析其他字段避免类型不匹配。
     #[serde(default)]
     pub face: String,
 }
