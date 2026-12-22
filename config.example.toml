@@ -1,153 +1,100 @@
-# bili-routine-rs 配置文件示例
-#
-# 用法：首次启动会自动生成 config.toml，一般不需要手动复制本文件；
-# 如需自定义初始值，也可以复制本文件为 config.toml 后修改。
-#
-# 注意：
-#   1. Cookie 加密密钥不在本文件里：首次启动会自动生成在数据库同目录的 encryption.key，
-#      也可以用环境变量 ENCRYPTION_KEY 覆盖（这是刻意设计：密钥不进配置文件，避免被误提交进 git）。
-#   2. 在 WebUI 里改设置（设置页 / 各任务页 / API）会直接覆盖 config.toml，本文件只作为初始模板；
-#      覆盖后注释会丢失，这是正常的。
-#   3. 所有字段都可以省略，省略时使用下面的默认值。
-#   4. 字段名与 src/config.rs 的 serde 结构体一一对应，改动以该文件为准。
-#   5. 容器部署时配置在 /data/config.toml；此时 db_path 由 DB_PATH 环境变量覆盖成绝对路径。
+# bili-routine-rs 配置模板。首次启动会自动生成 config.toml，本文件仅作参考/手动复制用。
+# WebUI 保存会整份覆盖 config.toml；字段与 src/config.rs 一一对应，省略的键回落默认值。
+# 密钥不在本文件里：默认自动生成在数据库同目录 encryption.key，可用 ENCRYPTION_KEY 覆盖。
 
-# SQLite 数据库路径（相对路径按启动时的工作目录解析；Docker 里由 DB_PATH 覆盖为 /data/bili.db）
+# SQLite 路径（相对工作目录；容器内由 DB_PATH 覆盖为 /data/bili.db）
 db_path = "data/bili.db"
 
-# 时区（IANA 名称）。决定 Cron 按哪个时区解释。
-# 容器里通常由 TZ 环境变量覆盖。
+# IANA 时区，决定 Cron 与日志时间（容器内通常由 TZ 覆盖）
 timezone = "Asia/Shanghai"
 
-# ---------------------------------------------------------------- WebUI
 [web]
-# 监听地址，必须是 host:port 形式。端口可自定义（默认 23386）。
+# host:port；端口可由 PORT 覆盖
 bind = "0.0.0.0:23386"
-# 访问令牌，可留空。
-#   留空  = 免登录，打开即用（仅建议本机/局域网可信环境）
-#   填写  = 必须输入令牌才能使用 WebUI，且 API 需要 Bearer 令牌；至少 8 个字符，否则拒绝启动
-# 改为只用 127.0.0.1 监听可以进一步收敛暴露面（容器内需配合端口映射）。
+# 访问令牌：留空 = 免登录；填写则至少 8 字符，WebUI 与 /api/* 都需要它
 token = ""
-# 是否允许外部程序通过 HTTP API（Bearer / X-Webui-Token）访问 /api/*。
-#   开启前必须设置上面的 token（至少 8 个字符），否则保存/启动都会报错；
-#   关闭时只拒绝外部令牌调用，浏览器登录后的 WebUI 会话仍可正常使用。
-#   未设置 token 时 WebUI 免登录，此时该开关没有实际隔离效果。
+# 允许外部通过 Bearer / X-Webui-Token 调用 /api/*；开启前必须设置 token
 api_enabled = false
 
-# ---------------------------------------------------------------- 调度
 [schedule]
-# 是否启用定时任务
 enabled = true
 # 5 段 Cron：分 时 日 月 星期
 cron = "0 9 * * *"
-# 多账号并发数（1–8）。单账号内部始终串行。
+# 多账号并发数（1–8）；单账号内部始终串行
 max_concurrency = 1
-# 账号整体失败后最多重试几次（0–3）。0 表示不重试。
-# 只对「失败」重试；「需要重新扫码登录」不会重试（重试也没用）。
+# 失败后最多重试次数（0–3）；「需要重新扫码登录」不重试
 max_retries = 0
 
-# ---------------------------------------------------------------- 网络与节奏
 [network]
-# 任务之间的随机延迟区间（秒）
 delay_min_secs = 3
 delay_max_secs = 10
-# B 站接口地址（一般不用改，除非自测/走代理）
+# B 站接口地址，一般不用改
 base_url = "https://api.bilibili.com"
 live_base_url = "https://api.live.bilibili.com"
 manga_base_url = "https://manga.bilibili.com"
 passport_base_url = "https://passport.bilibili.com"
 
-# ---------------------------------------------------------------- 任务
-# 每个任务都可以单独开关，也可以在 WebUI 的 /tasks 页里改（保存后立即生效）。
-# 下面列出的都是默认值。8 个任务 id：
-#   daily / live_medal / vip_sign / vip_privilege / manga / silver2coin / unfollow / charge
-
+# 任务开关与参数：可在 WebUI /tasks 页修改，保存后立即生效；以下均为默认值
 [tasks.daily]
-# 登录检查 / 模拟观看 / 分享视频 / 投币。全部先查后做，不会重复投币。
 enabled = true
 login_check = true
 watch = true
 share = true
 coin = true
-# 模拟观看：总时长（秒）、单次上报（秒）、最多上报次数
+# 模拟观看：总时长（秒）/ 单次上报（秒）/ 最多上报次数
 watch_duration_secs = 300
 watch_step_secs = 15
 watch_max_steps = 20
-# 分享/观看使用的视频 av 号
 share_aid = 1705676063
-# 投币后至少保留的硬币数（防止把硬币花光；0 表示不保留）
+# 投币后至少保留的硬币数（0 = 不保留）
 coin_keep_count = 1
 
 [tasks.live_medal]
-# 直播粉丝牌：点亮未点亮的牌子，并可按牌子对应的直播间发弹幕 / 点赞（不送礼物、无消费）。
-# 要操作的直播间就是账号已有的粉丝牌，不需要另填房间号；
-# 被禁言、被拉黑、直播间隐藏或未开播的牌子会自动跳过，不影响其他牌子。
 enabled = true
-# 给每个牌子对应的直播间发弹幕（默认关闭）
+# 给牌子对应直播间发弹幕 / 点赞（默认关；不送礼物）
 danmaku = false
-# 弹幕内容（最多 100 字；留空用「签到」）
 danmaku_text = "签到"
-# 每个直播间发送弹幕条数（1–10，默认 1）
 danmaku_count = 1
-# 给每个牌子对应的直播间点赞（默认关闭；点赞 30 次可点亮灯牌，失败一律按跳过处理）
 like = false
-# 每个直播间点赞次数（1–1000，默认 30；按每批最多 50 次分批上报）
 like_count = 30
-# 主播 UID 白名单（逗号分隔）；非空时只处理白名单内的粉丝牌，黑名单失效
+# 主播 UID 过滤（逗号分隔）；白名单非空时黑名单失效
 whitelist_uids = ""
-# 主播 UID 黑名单（逗号分隔）；白名单为空时跳过这些主播的粉丝牌
 blacklist_uids = ""
-# 自动跳过达到该等级及以上的粉丝牌（0 = 不限制；例如 21 表示跳过 21 级及以上）
+# 跳过该等级及以上的粉丝牌（0 = 不限制）
 skip_level = 0
-# 每个直播间之间的额外等待（毫秒），牌子多时别设太小
 room_interval_ms = 800
 
 [tasks.vip_sign]
 # 大会员大积分签到（非大会员自动跳过）
 enabled = true
-
 [tasks.vip_privilege]
-# 领取本月大会员权益（B 币券 / 漫读券等），只领未兑换的
+# 领取本月未兑换的大会员权益
 enabled = true
-
 [tasks.manga]
-# 哔哩哔哩漫画每日签到
+# 漫画每日签到
 enabled = true
-
 [tasks.silver2coin]
-# 银瓜子换硬币，先查余额，不足 700 银瓜子自动跳过
+# 银瓜子换硬币，先查余额，不足 700 自动跳过
 enabled = true
 
 [tasks.unfollow]
-# 批量取关。默认关闭，只在手动运行时执行，且只处理下面列出的 mid。取关不可撤销。
+# 批量取关（默认关，仅手动运行，不可撤销）
 enabled = false
-# 逗号分隔的 mid 列表；留空则永不执行
 uids = ""
 
 [tasks.charge]
-# B 币券充电。默认关闭；会先查本月 B 币券，没有可用券就跳过整个任务。
+# B 币券充电（默认关，无可用券自动跳过）
 enabled = false
-# 充电对象 UP 主 mid，0 = 不执行
 up_mid = 0
-# 每次充电贝壳数（2–9999）
 bp_num = 5
-
-# ---------------------------------------------------------------- 推送
-# 每次都跑完推送一条汇总。渠道凭据放这里（不进 git），模板里一律留空。
 [notify]
-# 逗号分隔的渠道名，留空表示不推送。
-# 可选：telegram / wecom / dingtalk / bark / pushplus / serverchan / webhook
+# 运行结束推送；channels 逗号分隔，可选 telegram / wecom / dingtalk / bark / pushplus / serverchan / webhook
 channels = ""
 telegram_bot_token = ""
 telegram_chat_id = ""
-# 企业微信群机器人地址
 wecom_webhook = ""
-# 钉钉群机器人地址
 dingtalk_webhook = ""
-# 形如 https://api.day.app/你的key
 bark_url = ""
 pushplus_token = ""
-# sctp 开头会自动走 sctapi.ftqq.com
 serverchan_sendkey = ""
-# 自定义 Webhook，POST JSON {title, body, source}
 webhook_url = ""
