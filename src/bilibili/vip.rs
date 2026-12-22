@@ -70,11 +70,11 @@ impl BiliClient {
     }
 }
 
-/// 从权益列表里挑出本次要领取的 `type`，按 type 升序、去重、限流。
+/// 从权益列表里挑出本次要领取的 `type`，按 type 升序、去重。
 ///
 /// 只处理 `state == 0`（未兑换）且 `type` 在 1..=7 之间的；
 /// type 8/9 是每日任务型（可能要求先看视频），不自动领。
-pub fn privileges_to_claim(list: &[VipPrivilegeItem], limit: u32) -> Vec<i64> {
+pub fn privileges_to_claim(list: &[VipPrivilegeItem]) -> Vec<i64> {
     let mut kinds: Vec<i64> = list
         .iter()
         .filter(|item| item.claimable() && (1..=7).contains(&item.kind))
@@ -82,9 +82,6 @@ pub fn privileges_to_claim(list: &[VipPrivilegeItem], limit: u32) -> Vec<i64> {
         .collect();
     kinds.sort_unstable();
     kinds.dedup();
-    if limit > 0 {
-        kinds.truncate(limit as usize);
-    }
     kinds
 }
 
@@ -118,19 +115,19 @@ mod tests {
     fn picks_unclaimed_monthly_privileges() {
         let list = vec![item(1, 0), item(3, 0), item(2, 1), item(9, 0)];
         // type 9（每日经验）不自动领；type 2 已兑换
-        assert_eq!(privileges_to_claim(&list, 0), vec![1, 3]);
+        assert_eq!(privileges_to_claim(&list), vec![1, 3]);
     }
 
     #[test]
-    fn respects_limit_and_dedup() {
+    fn sorts_and_dedups() {
         let list = vec![item(3, 0), item(1, 0), item(1, 0), item(2, 0)];
-        assert_eq!(privileges_to_claim(&list, 2), vec![1, 2]);
+        assert_eq!(privileges_to_claim(&list), vec![1, 2, 3]);
     }
 
     #[test]
     fn ignores_out_of_range_types() {
         let list = vec![item(0, 0), item(8, 0), item(20, 0), item(5, 0)];
-        assert_eq!(privileges_to_claim(&list, 0), vec![5]);
+        assert_eq!(privileges_to_claim(&list), vec![5]);
     }
 
     #[test]

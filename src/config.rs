@@ -173,16 +173,11 @@ impl Default for VipSignTaskSettings {
 #[serde(default)]
 pub struct VipPrivilegeTaskSettings {
     pub enabled: bool,
-    /// 单次最多领几项（0 = 全部）
-    pub max_claim: u32,
 }
 
 impl Default for VipPrivilegeTaskSettings {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            max_claim: 0,
-        }
+        Self { enabled: true }
     }
 }
 

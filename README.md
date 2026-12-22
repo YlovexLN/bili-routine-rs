@@ -341,7 +341,6 @@ WebUI 提供了图形化入口：
 | `tasks.live_medal.room_interval_ms` | int | `800` | 每个直播间请求之间的额外等待（毫秒） |
 | `tasks.vip_sign.enabled` | bool | `true` | 大会员大积分签到 |
 | `tasks.vip_privilege.enabled` | bool | `true` | 大会员权益领取 |
-| `tasks.vip_privilege.max_claim` | int | `0` | 单次最多领几项，0 = 全部 |
 | `tasks.manga.enabled` | bool | `true` | 漫画签到 |
 | `tasks.silver2coin.enabled` | bool | `true` | 银瓜子换硬币 |
 | `tasks.unfollow.enabled` | bool | `false` | 批量取关（仅手动运行） |

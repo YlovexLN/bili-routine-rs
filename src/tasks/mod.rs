@@ -38,8 +38,6 @@ pub struct RunConfig {
     pub watch_max_steps: u32,
     pub share_aid: u64,
     pub coin_keep_count: u32,
-    /// 单次最多领取几项大会员权益（0 = 全部）
-    pub vip_privilege_max: u32,
     /// 批量取关的目标 mid 列表（逗号分隔，仅 ENABLE_UNFOLLOW 打开且手动运行时生效）
     pub unfollow_uids: String,
     /// 是否给每个粉丝牌对应的直播间发弹幕
@@ -1073,7 +1071,7 @@ impl TaskRunner {
             );
             return Ok(StepOutcome::Skipped);
         }
-        let kinds = privileges_to_claim(&data.list, cfg.vip_privilege_max);
+        let kinds = privileges_to_claim(&data.list);
         if kinds.is_empty() {
             self.log(
                 account_id,
@@ -1379,7 +1377,6 @@ mod tests {
             watch_max_steps: 10,
             share_aid: 1,
             coin_keep_count: 1,
-            vip_privilege_max: 0,
             unfollow_uids: String::new(),
             danmaku_enabled: false,
             danmaku_text: String::new(),

@@ -20,7 +20,6 @@ fn run_config() -> RunConfig {
         watch_max_steps: 2,
         share_aid: 2,
         coin_keep_count: 1,
-        vip_privilege_max: 0,
         unfollow_uids: String::new(),
         danmaku_enabled: false,
         danmaku_text: String::new(),

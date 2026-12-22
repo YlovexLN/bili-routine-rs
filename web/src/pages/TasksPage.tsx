@@ -119,7 +119,7 @@ const TASK_META: Record<TaskId, TaskMeta> = {
     id: 'vip_privilege',
     name: '大会员权益领取',
     description: '领取本月 B 币券、漫读券等权益。只领「未兑换」的，不会重复领取。',
-    detail: '可限制单次领取项数，0 表示全部领取。',
+    detail: '没有可调参数，只有启用开关。',
     category: 'vip',
     icon: Gift,
     risky: false,
@@ -285,16 +285,7 @@ const TASK_FIELDS: Record<TaskId, readonly FieldDef[]> = {
     },
   ]),
   vip_sign: defineFields<'vip_sign'>([]),
-  vip_privilege: defineFields<'vip_privilege'>([
-    {
-      key: 'max_claim',
-      label: '单次最多领取',
-      hint: '0 = 全部',
-      kind: 'number',
-      width: 'narrow',
-      min: 0,
-    },
-  ]),
+  vip_privilege: defineFields<'vip_privilege'>([]),
   manga: defineFields<'manga'>([]),
   silver2coin: defineFields<'silver2coin'>([]),
   unfollow: defineFields<'unfollow'>([

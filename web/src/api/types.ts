@@ -274,7 +274,6 @@ export interface VipSignTaskSettings {
 
 export interface VipPrivilegeTaskSettings {
   enabled: boolean;
-  max_claim: number;
 }
 
 export interface MangaTaskSettings {
