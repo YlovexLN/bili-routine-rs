@@ -16,7 +16,7 @@
 - [ ] `docker build -t bili-routine-rs:local .` 成功
 - [ ] `docker compose up -d --build` 后 <http://localhost:23386> 可打开
 - [ ] 容器以非 root 运行（`docker exec bili-routine-rs id` 不是 uid 0）
-- [ ] `./data:/data` 挂载生效，重启容器后账号仍在
+- [ ] 默认命名卷 `bili-routine-rs-data` 挂载生效，重启容器后账号仍在
 - [ ] `config.toml` 与 `encryption.key` 在挂载卷里，重启容器后配置与密钥仍在
 - [ ] 镜像体积符合预期（目标 < 60MB；如超标，在 PR 中说明原因）
 - [ ] `.dockerignore` 排除了 `.agents/`、`data/`、`.env`、`target/`

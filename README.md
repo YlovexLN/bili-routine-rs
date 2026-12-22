@@ -47,13 +47,11 @@
 
 ## 快速开始
 
-默认端口 **23386**，WebUI 地址 <http://localhost:23386>。首次启动会自动生成 `data/config.toml` 与 `data/encryption.key`，不需要提前准备配置文件或手动生成密钥。完整步骤与注意事项见 [docs/deploy.md](docs/deploy.md)。
+默认端口 **23386**，WebUI 地址 <http://localhost:23386>。首次启动会自动在数据卷 `bili-routine-rs-data`（容器内 `/data`）生成 `config.toml`、`encryption.key` 与数据库，不需要提前准备配置文件、手动生成密钥或调整宿主机权限。完整步骤与注意事项见 [docs/deploy.md](docs/deploy.md)。
 
 ### 方式一：Docker Compose（推荐）
 
 ```bash
-mkdir -p data
-sudo chown -R 65532:65532 data   # Linux 首次部署需要；Windows / Docker Desktop 可省略
 docker compose up -d
 ```
 
@@ -62,10 +60,8 @@ docker compose up -d
 ### 方式二：docker run
 
 ```bash
-mkdir -p data
-sudo chown -R 65532:65532 data   # Linux 首次部署需要；Windows / Docker Desktop 可省略
 docker run -d --name bili-routine-rs --restart unless-stopped \
-  -p 23386:23386 -v "$PWD/data:/data" \
+  -p 23386:23386 -v bili-routine-rs-data:/data \
   ghcr.io/ylovexln/bili-routine-rs:latest
 ```
 
@@ -73,8 +69,10 @@ docker run -d --name bili-routine-rs --restart unless-stopped \
 
 ### 首次启动生成的文件
 
-- `data/config.toml`：默认配置，可直接编辑或在 WebUI 保存（保存会覆盖本文件并热生效）。
-- `data/encryption.key`：Cookie 加密密钥（必要项，32 字节随机数，Unix 权限 `0600`），**请与 `data/` 一起备份**。删除或更换它会导致已保存的 Cookie 全部无法解密，只能重新扫码登录。
+- 默认都在命名卷 `bili-routine-rs-data`（容器内 `/data`）：`config.toml`、`encryption.key` 与 `bili.db`。
+- `config.toml`：默认配置，可在 WebUI 保存（保存会覆盖本文件并热生效）。
+- `encryption.key`：Cookie 加密密钥（必要项，32 字节随机数，Unix 权限 `0600`），**请与数据卷一起备份**。删除或更换它会导致已保存的 Cookie 全部无法解密，只能重新扫码登录。
+- 想直接编辑宿主机文件可改用绑定挂载 `./data:/data`（Linux 首次需 `sudo chown -R 65532:65532 data`）。
 
 远程访问请设置 `WEBUI_TOKEN`，并置于 Nginx/Caddy + HTTPS 之后；不要把 23386 端口直接暴露到公网。
 

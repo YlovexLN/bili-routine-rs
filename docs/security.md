@@ -9,7 +9,7 @@
 - 配置了 `WEBUI_TOKEN` 后，外部脚本调用 `/api/*` 还需要在「系统设置 → HTTP API」开启（默认关闭）；开启前必须已设置令牌，开启后所有调用需要令牌或登录会话验证。
 - 静态资源路径做了白名单校验，防止路径穿越。
 - **不要把 23386 端口直接暴露到公网**。如需远程访问，请用 Nginx/Caddy 反代并启用 HTTPS，同时设置较长的 `WEBUI_TOKEN`。
-- 容器以非 root（distroless 的 `nonroot`，uid 65532）运行，丢弃全部 capabilities，根文件系统只读。
+- 容器以非 root（distroless 的 `nonroot`，uid 65532）运行，丢弃全部 capabilities，根文件系统只读；默认使用命名卷，镜像内 `/data` 属主即 65532，无需放宽权限或用 root 运行。
 - `config.toml` 里可能含推送凭据，**不要提交到任何仓库**；`encryption.key` 与 `WEBUI_TOKEN` 不要提交到仓库，需要注入时可用 `ENCRYPTION_KEY` / `WEBUI_TOKEN` 环境变量。
 - 备份与密钥保存见 [deploy.md](deploy.md#数据与备份)。
 

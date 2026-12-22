@@ -11,10 +11,9 @@ services:
     ports:
       - "23386:23386"
     volumes:
-      # 数据：SQLite 数据库落在宿主机 ./data
-      # 首次启动会自动在卷内生成 config.toml 与 encryption.key，无需提前准备文件。
-      # Linux 首次部署请先让容器用户 uid 65532 可写：sudo chown -R 65532:65532 data
-      - ./data:/data
+      # 数据卷：镜像内 /data 属主为 65532，命名卷首次创建会继承，默认无需 chown
+      # 想直接看宿主机文件可改用绑定挂载 ./data:/data（Linux 需 sudo chown -R 65532:65532 data）
+      - bili-data:/data
     environment:
       # 全部可选，不设置也能启动：
       #   加密密钥默认自动生成在 /data/encryption.key；只有想复用已有密钥时才设置 ENCRYPTION_KEY
@@ -38,3 +37,7 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+volumes:
+  bili-data:
+    name: bili-routine-rs-data

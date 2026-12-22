@@ -1,6 +1,6 @@
 # 镜像构建：cargo-chef 预编译依赖 → distroless nonroot 运行。
 # static/ 已预构建并提交，构建不需要 Node（不要加 Node 阶段）。
-# WORKDIR /data 是数据卷，首次启动自动生成 config.toml 与 encryption.key；
+# /data 在镜像里就归 nonroot：默认命名卷首次创建继承属主，宿主机无需 chown。
 # 根文件系统只读，健康检查用二进制自身的 --healthcheck。
 
 FROM rust:slim-bookworm AS chef
@@ -24,12 +24,17 @@ COPY --from=planner /build/recipe.json recipe.json
 RUN cargo chef cook --release --recipe-path recipe.json
 
 COPY . .
+# 空目录只用来给运行阶段的 /data 定属主，不携带任何内容
+RUN mkdir -p /build/data
 RUN cargo build --release --locked --bin bili-routine-rs
 
 FROM gcr.io/distroless/cc-debian12:nonroot AS runtime
 
 COPY --from=builder --chown=nonroot:nonroot \
     /build/target/release/bili-routine-rs /usr/local/bin/bili-routine-rs
+
+# /data 归属 nonroot：命名卷/匿名卷首次创建会继承该属主，默认即可写
+COPY --from=builder --chown=nonroot:nonroot /build/data /data
 
 # BIND_ADDR 决定监听地址，PORT 只覆盖端口部分（--healthcheck 也读这两项）
 ENV BIND_ADDR=0.0.0.0:23386 \

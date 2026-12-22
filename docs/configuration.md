@@ -16,7 +16,7 @@
 | `WEBUI_TOKEN` | | 空 | 可选的 WebUI 访问令牌。留空 = 免登录；填写 = 强制校验，至少 8 个字符。覆盖 `web.token` |
 | `BIND_ADDR` | | `config.toml` 的 `web.bind` | 完整监听地址，如 `0.0.0.0:23386` |
 | `PORT` | | `23386` | 只覆盖监听端口，主机名沿用 `BIND_ADDR` / `web.bind` |
-| `DB_PATH` | | `config.toml` 的 `db_path` | SQLite 文件路径；容器内建议 `/data/bili.db`（对应宿主 `./data`） |
+| `DB_PATH` | | `config.toml` 的 `db_path` | SQLite 文件路径；容器内建议 `/data/bili.db`（默认命名卷 `bili-routine-rs-data`） |
 | `TZ` | | `Asia/Shanghai` | 容器时区，同时决定 Cron 的解释时区。覆盖 `timezone` |
 | `CONFIG_FILE` | | `config.toml` | 配置文件路径。容器里不必设，默认值正好是 `WORKDIR` 下的 `/data/config.toml` |
 
@@ -131,4 +131,4 @@ Milky 的 body 形如 `{"group_id": 123456, "message": [{"type": "text", "data":
 - 推送渠道与凭据、WebUI 访问令牌、HTTP API 开关：保存后立即生效；
 - 监听地址（`web.bind`）与数据库路径（`db_path`）：需要重启容器才生效。
 
-> 也可以不用 WebUI，直接编辑 `config.toml`；容器内路径是 `/data/config.toml`，对应宿主机的 `./data/config.toml`（首次启动自动生成，WebUI 保存会直接写回宿主机）。在宿主机直接编辑后需要重启容器（或经 WebUI 再保存一次）才热生效。
+> 也可以不用 WebUI，直接编辑 `config.toml`；默认在命名卷 `bili-routine-rs-data` 内（容器内 `/data/config.toml`），首次启动自动生成，WebUI 保存会直接写回该卷。若改用绑定挂载则是宿主机 `./data/config.toml`。直接编辑后需要重启容器（或经 WebUI 再保存一次）才热生效。

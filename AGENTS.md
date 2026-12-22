@@ -308,7 +308,7 @@ cargo run --release   # 首次启动自动生成 config.toml 与 data/encryption
   `cargo test --workspace`、`cargo build --release`。
 - CI 的 `frontend` 任务通过：`pnpm exec tsc --noEmit`、`vite build`，且产物与源码同步（无 diff）。
 - Docker 镜像可构建；`docker compose up -d` 后 <http://localhost:23386> 可打开 WebUI。
-- 扫码登录后重启容器，账号仍在（数据在 `./data/bili.db`）。
+- 扫码登录后重启容器，账号仍在（数据在默认命名卷 `bili-routine-rs-data` 的 `/data/bili.db`）。
 - 配置改动能通过 WebUI 保存并热生效（写 `config.toml`，Cron 与任务开关立即生效）。
 - **所有页面在 Light / Dark 两套主题下都验证过**，无颜色错乱、无对比度不足。
 - 移动端（≤640px）布局可用：侧边栏抽屉、表格可横向滚动或切卡片。
