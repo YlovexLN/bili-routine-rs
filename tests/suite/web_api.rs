@@ -179,6 +179,39 @@ async fn pages_redirect_to_login_when_anonymous() {
 }
 
 #[tokio::test]
+async fn csp_allows_bilibili_avatar_cdn_only() {
+    let mock = MockServer::start().await;
+    let (app, _dir) = build(&mock);
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/login")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let csp = response
+        .headers()
+        .get(header::CONTENT_SECURITY_POLICY)
+        .and_then(|v| v.to_str().ok())
+        .expect("CSP header missing");
+    assert!(
+        csp.contains("img-src 'self' data: https://*.hdslb.com"),
+        "CSP 应允许 B 站头像 CDN：{csp}"
+    );
+    assert!(csp.contains("script-src 'self'"), "脚本来源不应放宽：{csp}");
+    assert!(
+        csp.contains("connect-src 'self'"),
+        "接口来源不应放宽：{csp}"
+    );
+    assert!(csp.contains("frame-ancestors 'none'"), "CSP：{csp}");
+}
+
+#[tokio::test]
 async fn token_auth_works_and_wrong_token_fails() {
     let mock = MockServer::start().await;
     let (app, _dir) = build(&mock);
