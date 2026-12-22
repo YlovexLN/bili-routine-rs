@@ -339,6 +339,8 @@ export interface WebConfig {
   bind: string;
   /** 已配置时 GET 返回 `MASK_KEEP`；提交 `MASK_KEEP` 保持原值，空串清空。 */
   token: string;
+  /** 是否允许外部通过 Bearer / X-Webui-Token 访问 /api；开启前必须有 token。 */
+  api_enabled: boolean;
 }
 
 export interface ScheduleConfig {

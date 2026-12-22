@@ -306,6 +306,9 @@ pub struct WebConfig {
     pub bind: String,
     /// 可选的 WebUI 访问令牌；留空表示不校验（仅建议本机使用）
     pub token: String,
+    /// 是否允许外部通过 HTTP API（Bearer / X-Webui-Token）访问；
+    /// 开启前必须配置非空的 `token`。关闭时仅浏览器登录会话可访问 `/api`。
+    pub api_enabled: bool,
 }
 
 impl Default for WebConfig {
@@ -313,6 +316,7 @@ impl Default for WebConfig {
         Self {
             bind: format!("0.0.0.0:{DEFAULT_PORT}"),
             token: String::new(),
+            api_enabled: false,
         }
     }
 }
@@ -523,6 +527,11 @@ impl Settings {
                 "WEBUI_TOKEN 太短，至少需要 {MIN_WEBUI_TOKEN_LEN} 个字符（不配置则关闭校验）"
             )));
         }
+        if self.web.api_enabled && !self.token_required() {
+            return Err(AppError::Config(
+                "启用 HTTP API 前必须设置 WEBUI_TOKEN（至少 8 个字符）".into(),
+            ));
+        }
         if !self.web.bind.contains(':') {
             return Err(AppError::Config(
                 "web.bind 必须是 host:port 形式，如 0.0.0.0:23386".into(),
@@ -657,6 +666,7 @@ mod tests {
         assert_eq!(s.web.bind, "0.0.0.0:23386");
         assert!(s.web.token.is_empty());
         assert!(!s.token_required());
+        assert!(!s.web.api_enabled);
         assert_eq!(s.db_path, PathBuf::from("data/bili.db"));
     }
 
@@ -671,6 +681,16 @@ mod tests {
         s.web.token = "long-enough-token".into();
         assert!(s.validate().is_ok());
         assert!(s.token_required());
+    }
+
+    #[test]
+    fn api_enabled_requires_token() {
+        let mut s = valid();
+        s.web.api_enabled = true;
+        assert!(s.validate().is_err(), "没有令牌时不允许开启 API");
+
+        s.web.token = "long-enough-token".into();
+        assert!(s.validate().is_ok());
     }
 
     #[test]
@@ -697,10 +717,12 @@ mod tests {
         s.tasks.charge.up_mid = 42;
         s.tasks.unfollow.uids = "1,2,3".into();
         s.web.token = "custom-token-value".into();
+        s.web.api_enabled = true;
         s.schedule.cron = "30 7 * * *".into();
 
         let back = roundtrip_toml(&s).expect("roundtrip");
         assert_eq!(back.web.token, "custom-token-value");
+        assert!(back.web.api_enabled);
         assert_eq!(back.schedule.cron, "30 7 * * *");
         assert!(back.tasks.charge.enabled);
         assert_eq!(back.tasks.charge.up_mid, 42);
@@ -722,6 +744,7 @@ watch_duration_secs = 600
         let s = parse_toml(raw).expect("parse");
         assert_eq!(s.web.bind, "127.0.0.1:24000");
         assert_eq!(s.web.token, "my-secret-token");
+        assert!(!s.web.api_enabled);
         assert_eq!(s.tasks.daily.watch_duration_secs, 600);
         // 未写的字段走默认
         assert_eq!(s.tasks.daily.watch_step_secs, 15);

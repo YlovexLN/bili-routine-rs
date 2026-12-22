@@ -25,6 +25,7 @@ async fn persist(state: &AppState, mut settings: Settings) -> AppResult<Settings
     crate::notify::Notifier::from_config(&settings.notify)?;
     settings.save()?;
     state.webui_token.update(&settings.web.token);
+    state.webui_token.set_api_enabled(settings.web.api_enabled);
     if let Err(err) = state
         .scheduler
         .reload(settings.schedule.enabled, &settings.schedule.cron)

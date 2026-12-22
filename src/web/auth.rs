@@ -199,7 +199,16 @@ pub async fn require_api_auth(
     let method = request.method().clone();
     let headers = request.headers().clone();
     match credential(&state, &headers) {
-        Credential::Token => {}
+        Credential::Token => {
+            // 配置了令牌但未开启外部 API：拒绝 Bearer / X-Webui-Token，
+            // 浏览器登录会话仍走下面的 Session 分支，避免 WebUI 整体失效。
+            if state.webui_token.required() && !state.webui_token.api_enabled() {
+                return AppError::Forbidden(
+                    "HTTP API 未开启：请在系统设置中开启后再用令牌访问".into(),
+                )
+                .into_response();
+            }
+        }
         Credential::Session(session) => {
             if method != Method::GET && method != Method::HEAD && !csrf_ok(&session, &headers) {
                 tracing::warn!(ip = %client_ip_hint(&headers), "拒绝缺少 CSRF 头的写请求");
@@ -345,15 +354,30 @@ mod tests {
 /// * 已配置 → 内部保存摘要，必须通过令牌或会话校验。
 /// * 支持通过 [`WebuiGuard::update`] 在 WebUI 保存设置后热生效。
 #[derive(Debug)]
+struct GuardState {
+    token: Option<std::sync::Arc<WebuiToken>>,
+    api_enabled: bool,
+}
+
+#[derive(Debug)]
 pub struct WebuiGuard {
-    inner: RwLock<Option<std::sync::Arc<WebuiToken>>>,
+    inner: RwLock<GuardState>,
 }
 
 impl WebuiGuard {
     pub fn new(token: &str) -> Self {
         Self {
-            inner: RwLock::new(Self::build(token)),
+            inner: RwLock::new(GuardState {
+                token: Self::build(token),
+                api_enabled: false,
+            }),
         }
+    }
+
+    /// 设置初始 API 开关（用于启动时从配置接线）。
+    pub fn with_api_enabled(self, api_enabled: bool) -> Self {
+        self.set_api_enabled(api_enabled);
+        self
     }
 
     fn build(token: &str) -> Option<std::sync::Arc<WebuiToken>> {
@@ -369,12 +393,21 @@ impl WebuiGuard {
         self.inner
             .read()
             .unwrap_or_else(|e| e.into_inner())
+            .token
             .is_some()
+    }
+
+    /// 外部 API（Bearer / X-Webui-Token）是否开放。
+    pub fn api_enabled(&self) -> bool {
+        self.inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .api_enabled
     }
 
     pub fn verify(&self, candidate: &str) -> bool {
         let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
-        match guard.as_ref() {
+        match guard.token.as_ref() {
             None => true,
             Some(t) => t.verify(candidate),
         }
@@ -383,7 +416,13 @@ impl WebuiGuard {
     /// 热更新访问令牌（传空串表示切换为免登录）。
     pub fn update(&self, token: &str) {
         let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
-        *guard = Self::build(token);
+        guard.token = Self::build(token);
+    }
+
+    /// 热更新外部 API 开关。
+    pub fn set_api_enabled(&self, enabled: bool) {
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        guard.api_enabled = enabled;
     }
 }
 
@@ -405,5 +444,19 @@ mod guard_tests {
         assert!(g.verify("my-webui-token"));
         assert!(!g.verify("wrong"));
         assert!(!g.verify(""));
+    }
+
+    #[test]
+    fn api_flag_defaults_off_and_hot_updates() {
+        let g = WebuiGuard::new("my-webui-token");
+        assert!(!g.api_enabled());
+        g.set_api_enabled(true);
+        assert!(g.api_enabled());
+        // 更新令牌不应重置 API 开关
+        g.update("another-token-value");
+        assert!(g.api_enabled());
+        assert!(g.verify("another-token-value"));
+        let g = WebuiGuard::new("my-webui-token").with_api_enabled(true);
+        assert!(g.api_enabled());
     }
 }

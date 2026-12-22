@@ -501,6 +501,11 @@ export default function SettingsPage() {
     if (replacingToken && tokenDraft.trim().length < 8) {
       next['web.token'] = '令牌至少 8 个字符；留空表示关闭校验';
     }
+    const effectiveTokenConfigured =
+      payload.web.token === MASK_KEEP ? true : payload.web.token.trim() !== '';
+    if (payload.web.api_enabled && !effectiveTokenConfigured) {
+      next['web.api_enabled'] = '开启前必须设置 WebUI 令牌（至少 8 个字符）';
+    }
 
     return next;
   }, [tokenDraft]);
@@ -629,6 +634,12 @@ export default function SettingsPage() {
   const tokenConfigured = isConfigured(storedToken);
   const tokenCleared = tokenDraft === '';
   const tokenValue = tokenDraft !== undefined ? tokenDraft : '';
+  const tokenWillBeConfigured =
+    tokenDraft === undefined
+      ? tokenConfigured
+      : tokenDraft === MASK_KEEP
+        ? tokenConfigured
+        : tokenDraft.trim() !== '';
 
   const saveBar = (
     <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-4 py-2.5">
@@ -1072,6 +1083,9 @@ export default function SettingsPage() {
                   <p className="text-[0.71875rem] leading-relaxed text-foreground">
                     保存后将关闭令牌校验：任何能访问该端口的人都能操作本实例。
                     请只在本机或可信内网使用，不要把免登录实例暴露到公网。
+                    {settings.web.api_enabled
+                      ? ' 当前已开启 HTTP API，清空令牌前请先关闭「HTTP API」开关。'
+                      : ''}
                   </p>
                 </div>
               ) : null}
@@ -1086,6 +1100,39 @@ export default function SettingsPage() {
                 className="max-w-[20rem] font-mono text-[0.75rem]"
               />
             </FormRow>
+          </SectionCard>
+
+          <SectionCard
+            title="HTTP API"
+            icon={Server}
+            description="外部脚本通过 Bearer / X-Webui-Token 调用 /api 的开关；关闭时只拒绝外部令牌调用，浏览器登录后的 WebUI 会话不受影响。"
+          >
+            <SwitchRow
+              id="web-api-enabled"
+              label="允许外部 API 调用"
+              hint="开启前必须已设置 WebUI 访问令牌；开启后 /api 需要令牌或登录会话验证。"
+              checked={settings.web.api_enabled}
+              onCheckedChange={(value) => {
+                patch((next) => {
+                  next.web.api_enabled = value;
+                });
+              }}
+              disabled={!tokenWillBeConfigured && !settings.web.api_enabled}
+            />
+            {!tokenWillBeConfigured && !settings.web.api_enabled ? (
+              <p className="text-[0.71875rem] leading-relaxed text-muted-foreground">
+                当前未设置 WebUI 访问令牌，无法开启外部 API；请先在上方设置令牌。
+              </p>
+            ) : null}
+            {errors['web.api_enabled'] ? (
+              <p
+                role="alert"
+                className="mt-1 flex items-center gap-1 text-[0.71875rem] text-destructive"
+              >
+                <TriangleAlert aria-hidden className="size-3" />
+                {errors['web.api_enabled']}
+              </p>
+            ) : null}
           </SectionCard>
         </TabsContent>
 

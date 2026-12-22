@@ -60,6 +60,7 @@ fn build_with_client(
         encryption_key_hex: EnvGuard::test_encryption_key(),
         web: bili_routine_rs::config::WebConfig {
             token: WEBUI_TOKEN.to_string(),
+            api_enabled: true,
             ..Default::default()
         },
         // 重试测试要快：把任务间的随机延迟压到 0
@@ -76,7 +77,9 @@ fn build_with_client(
         client,
         scheduler,
         bus,
-        webui_token: Arc::new(web::WebuiGuard::new(&settings.web.token)),
+        webui_token: Arc::new(
+            web::WebuiGuard::new(&settings.web.token).with_api_enabled(settings.web.api_enabled),
+        ),
         settings: Arc::new(settings),
         sessions: Arc::new(web::auth::SessionStore::default()),
         login: Arc::new(web::LoginStateStore::default()),

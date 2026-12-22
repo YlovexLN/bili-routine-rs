@@ -99,7 +99,10 @@ async fn main() -> anyhow::Result<()> {
         client,
         scheduler: scheduler.clone(),
         bus,
-        webui_token: Arc::new(web::auth::WebuiGuard::new(&settings.web.token)),
+        webui_token: Arc::new(
+            web::auth::WebuiGuard::new(&settings.web.token)
+                .with_api_enabled(settings.web.api_enabled),
+        ),
         settings: Arc::new(settings.clone()),
         sessions: Arc::new(web::auth::SessionStore::default()),
         login: Arc::new(web::LoginStateStore::default()),
@@ -120,6 +123,11 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("WebUI 已启用令牌校验（WEBUI_TOKEN / web.token）");
     } else {
         tracing::warn!("未配置 WEBUI_TOKEN，WebUI 无需登录即可访问（仅建议本机使用）");
+    }
+    if settings.web.api_enabled {
+        tracing::info!("HTTP API 已开启：外部调用需要令牌或登录会话");
+    } else if settings.token_required() {
+        tracing::info!("HTTP API 未开启：仅 WebUI 登录会话可访问 /api");
     }
 
     axum::serve(listener, app)

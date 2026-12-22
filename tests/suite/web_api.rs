@@ -26,6 +26,16 @@ struct TestApp {
 
 /// 构造一个测试用 AppState。`token` 为空表示 `web.token` 未配置（免登录）。
 fn build_with(mock: &MockServer, dir: &tempfile::TempDir, token: &str) -> TestApp {
+    build_with_api(mock, dir, token, !token.is_empty())
+}
+
+/// 构造测试用 AppState，并显式指定 `web.api_enabled`。
+fn build_with_api(
+    mock: &MockServer,
+    dir: &tempfile::TempDir,
+    token: &str,
+    api_enabled: bool,
+) -> TestApp {
     let store = std::sync::Arc::new(Store::open(dir.path().join("bili.db")).expect("store"));
     let crypto = std::sync::Arc::new(CryptoKey::from_bytes(&[11u8; 32]).expect("key"));
     let bus = EventBus::default();
@@ -44,6 +54,7 @@ fn build_with(mock: &MockServer, dir: &tempfile::TempDir, token: &str) -> TestAp
         // 新语义：访问令牌来自 web.token，留空即关闭校验
         web: bili_routine_rs::config::WebConfig {
             token: token.to_string(),
+            api_enabled,
             ..Default::default()
         },
         ..Settings::default()
@@ -54,7 +65,9 @@ fn build_with(mock: &MockServer, dir: &tempfile::TempDir, token: &str) -> TestAp
         client: client as BiliClient,
         scheduler,
         bus,
-        webui_token: std::sync::Arc::new(web::WebuiGuard::new(&settings.web.token)),
+        webui_token: std::sync::Arc::new(
+            web::WebuiGuard::new(&settings.web.token).with_api_enabled(settings.web.api_enabled),
+        ),
         settings: std::sync::Arc::new(settings),
         sessions: std::sync::Arc::new(web::auth::SessionStore::default()),
         login: std::sync::Arc::new(web::LoginStateStore::default()),
@@ -411,6 +424,123 @@ async fn settings_validation_rejects_bad_cron() {
     );
     // 被拒绝的配置不得写回：app.state.settings 仍是合法的默认 cron
     assert_eq!(app.state.settings.schedule.cron, "0 9 * * *");
+}
+
+#[tokio::test]
+async fn api_disabled_rejects_bearer_but_keeps_session_access() {
+    let mock = MockServer::start().await;
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
+    let _env = isolated_env(&dir, Some(WEBUI_TOKEN));
+    let app = build_with_api(&mock, &dir, WEBUI_TOKEN, false);
+
+    // 外部令牌调用被拒绝
+    let bearer_resp = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/accounts")
+                .header(header::AUTHORIZATION, bearer(WEBUI_TOKEN))
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(bearer_resp.status(), StatusCode::FORBIDDEN);
+    let json = body_json(bearer_resp).await;
+    assert_eq!(json["ok"], false);
+    assert!(json["error"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("HTTP API"));
+
+    // 浏览器登录会话仍然可用，否则 WebUI 自身无法工作
+    let (sid, session) = app.state.sessions.create();
+    let cookies = format!("bili_session={sid}; bili_csrf={}", session.csrf);
+    let session_resp = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/accounts")
+                .header(header::COOKIE, &cookies)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(session_resp.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn enabling_api_without_token_is_rejected_and_toggle_hot_reloads() {
+    let mock = MockServer::start().await;
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
+    let _env = isolated_env(&dir, Some(WEBUI_TOKEN));
+    let app = build_with_api(&mock, &dir, WEBUI_TOKEN, false);
+    let (sid, session) = app.state.sessions.create();
+    let cookies = format!("bili_session={sid}; bili_csrf={}", session.csrf);
+
+    // 1) 清空令牌同时开启 API：拒绝且不落盘
+    let mut bad = Settings::clone(&app.state.settings);
+    bad.web.token = String::new();
+    bad.web.api_enabled = true;
+    let resp = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/settings")
+                .header(header::COOKIE, &cookies)
+                .header("x-csrf-token", &session.csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(serde_json::to_vec(&bad).expect("json")))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let json = body_json(resp).await;
+    assert_eq!(json["code"], "config_error");
+    assert!(json["error"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("HTTP API"));
+
+    // 2) 保留令牌并开启 API：保存成功，且无需重启即可用 Bearer 调用
+    let mut good = Settings::clone(&app.state.settings);
+    good.web.api_enabled = true;
+    let resp = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/settings")
+                .header(header::COOKIE, &cookies)
+                .header("x-csrf-token", &session.csrf)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(serde_json::to_vec(&good).expect("json")))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let after = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/accounts")
+                .header(header::AUTHORIZATION, bearer(WEBUI_TOKEN))
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(after.status(), StatusCode::OK);
 }
 
 #[tokio::test]
