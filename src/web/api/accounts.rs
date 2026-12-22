@@ -11,6 +11,7 @@ use crate::bilibili::CookieJar;
 use crate::error::{AppError, AppResult};
 use crate::store::RunTrigger;
 use crate::store::{account, logs, AccountPatch};
+use crate::tasks::RunScope;
 use crate::web::api::{ok, ApiOk};
 use crate::web::AppState;
 
@@ -37,6 +38,9 @@ pub struct CreateAccountRequest {
 pub struct RunRequest {
     #[serde(default)]
     pub all: bool,
+    /// 只运行某个任务（任务页卡片 id）；省略表示整轮。
+    #[serde(default)]
+    pub task: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -396,7 +400,11 @@ pub async fn run(
     Path(id): Path<i64>,
     body: Option<Json<RunRequest>>,
 ) -> AppResult<Json<ApiOk<serde_json::Value>>> {
-    let run_all = id == 0 && body.map(|b| b.0.all).unwrap_or(false);
+    let request = body.map(|b| b.0).unwrap_or(RunRequest {
+        all: false,
+        task: None,
+    });
+    let run_all = id == 0 && request.all && request.task.is_none();
     if run_all {
         let scheduler = state.scheduler.clone();
         tokio::spawn(async move {
@@ -404,7 +412,21 @@ pub async fn run(
         });
         return Ok(ok(serde_json::json!({ "accepted": true, "scope": "all" })));
     }
-    let handle = state.scheduler.run_now(id, RunTrigger::Manual).await?;
+    let scope = match request
+        .task
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => {
+            RunScope::parse(raw).ok_or_else(|| AppError::BadRequest(format!("未知任务：{raw}")))?
+        }
+        None => RunScope::All,
+    };
+    let handle = state
+        .scheduler
+        .run_now_scoped(id, scope, RunTrigger::Manual)
+        .await?;
     Ok(ok(serde_json::json!(handle)))
 }
 

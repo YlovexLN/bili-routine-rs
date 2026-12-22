@@ -47,7 +47,8 @@ export const accountsApi = {
     http.patch<AccountUpdateData>(`/accounts/${id}`, patch),
   remove: (id: number) => http.delete<AccountDeleteData>(`/accounts/${id}`),
   /** 账号已在运行或已禁用时仍返回 200 + `accepted: false`。 */
-  run: (id: number) => http.post<RunAccountData>(`/accounts/${id}/run`),
+  run: (id: number, task?: TaskId) =>
+    http.post<RunAccountData>(`/accounts/${id}/run`, task ? { task } : undefined),
   runAll: () => http.post<RunAccountData>('/accounts/0/run', { all: true }),
   setEnabled: (id: number, enabled: boolean) =>
     accountsApi.update(id, { enabled }),

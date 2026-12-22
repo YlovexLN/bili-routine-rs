@@ -114,6 +114,69 @@ impl TaskKind {
     }
 }
 
+/// 单次运行的范围：整轮全部任务，或只跑某个任务页对应的任务组。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunScope {
+    All,
+    Daily,
+    LiveMedal,
+    VipSign,
+    VipPrivilege,
+    Manga,
+    Silver2Coin,
+    Unfollow,
+    Charge,
+}
+
+impl RunScope {
+    /// 解析 WebUI 任务卡 id；未知 id 返回 None。
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "all" => Some(Self::All),
+            "daily" => Some(Self::Daily),
+            "live_medal" => Some(Self::LiveMedal),
+            "vip_sign" => Some(Self::VipSign),
+            "vip_privilege" => Some(Self::VipPrivilege),
+            "manga" => Some(Self::Manga),
+            "silver2coin" => Some(Self::Silver2Coin),
+            "unfollow" => Some(Self::Unfollow),
+            "charge" => Some(Self::Charge),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Daily => "daily",
+            Self::LiveMedal => "live_medal",
+            Self::VipSign => "vip_sign",
+            Self::VipPrivilege => "vip_privilege",
+            Self::Manga => "manga",
+            Self::Silver2Coin => "silver2coin",
+            Self::Unfollow => "unfollow",
+            Self::Charge => "charge",
+        }
+    }
+
+    pub fn includes(self, kind: TaskKind) -> bool {
+        match self {
+            Self::All => true,
+            Self::Daily => matches!(
+                kind,
+                TaskKind::LoginCheck | TaskKind::Watch | TaskKind::Share | TaskKind::Coin
+            ),
+            Self::LiveMedal => kind == TaskKind::LiveMedal,
+            Self::VipSign => kind == TaskKind::VipSign,
+            Self::VipPrivilege => kind == TaskKind::VipPrivilege,
+            Self::Manga => kind == TaskKind::MangaSign,
+            Self::Silver2Coin => kind == TaskKind::Silver2Coin,
+            Self::Unfollow => kind == TaskKind::Unfollow,
+            Self::Charge => kind == TaskKind::Charge,
+        }
+    }
+}
+
 /// 单步结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -212,6 +275,19 @@ impl TaskRunner {
         trigger: RunTrigger,
         cancelled: &AtomicBool,
     ) -> AppResult<RunSummary> {
+        self.run_account_scoped(account_id, cfg, trigger, cancelled, RunScope::All)
+            .await
+    }
+
+    /// 按任务范围运行：整轮或只跑某一个任务页对应的任务。
+    pub async fn run_account_scoped(
+        &self,
+        account_id: i64,
+        cfg: &RunConfig,
+        trigger: RunTrigger,
+        cancelled: &AtomicBool,
+        scope: RunScope,
+    ) -> AppResult<RunSummary> {
         let secrets = account::load_secrets(&self.store, &self.crypto, account_id)?;
         let Account { id, name, .. } = secrets.account.clone();
         let cookie = secrets.cookie;
@@ -259,7 +335,9 @@ impl TaskRunner {
                         tracing::warn!(account_id = id, %err, "更新账号头像失败");
                     }
                 }
-                if cfg.tasks.login_check {
+                // 单任务运行只把登录检查当认证前置，不计入该任务的执行结果
+                let record_login = scope.includes(TaskKind::LoginCheck);
+                if record_login && cfg.tasks.login_check {
                     self.log(
                         id,
                         TaskKind::LoginCheck.as_str(),
@@ -270,7 +348,9 @@ impl TaskRunner {
                         ),
                     );
                 }
-                results.push((TaskKind::LoginCheck, StepOutcome::Success));
+                if record_login {
+                    results.push((TaskKind::LoginCheck, StepOutcome::Success));
+                }
             }
             Err(err) => {
                 self.log(
@@ -288,9 +368,10 @@ impl TaskRunner {
         let mut reward_watch = false;
         let mut reward_share = false;
         let mut reward_coins = 0_i64;
-        let need_reward = (cfg.tasks.watch && !done(TaskKind::Watch))
-            || (cfg.tasks.share && !done(TaskKind::Share))
-            || (cfg.tasks.coin && !done(TaskKind::Coin));
+        let need_reward =
+            (scope.includes(TaskKind::Watch) && cfg.tasks.watch && !done(TaskKind::Watch))
+                || (scope.includes(TaskKind::Share) && cfg.tasks.share && !done(TaskKind::Share))
+                || (scope.includes(TaskKind::Coin) && cfg.tasks.coin && !done(TaskKind::Coin));
         if fatal.is_none() && need_reward {
             match self.client.reward_status(&cookie).await {
                 Ok(status) => {
@@ -324,7 +405,7 @@ impl TaskRunner {
         }
 
         // 3) 观看
-        if fatal.is_none() && cfg.tasks.watch {
+        if fatal.is_none() && scope.includes(TaskKind::Watch) && cfg.tasks.watch {
             if done(TaskKind::Watch) {
                 self.log(
                     id,
@@ -367,7 +448,7 @@ impl TaskRunner {
         }
 
         // 4) 分享
-        if fatal.is_none() && cfg.tasks.share {
+        if fatal.is_none() && scope.includes(TaskKind::Share) && cfg.tasks.share {
             if done(TaskKind::Share) {
                 self.log(
                     id,
@@ -410,7 +491,7 @@ impl TaskRunner {
         }
 
         // 5) 投币
-        if fatal.is_none() && cfg.tasks.coin {
+        if fatal.is_none() && scope.includes(TaskKind::Coin) && cfg.tasks.coin {
             if done(TaskKind::Coin) {
                 self.log(
                     id,
@@ -437,7 +518,7 @@ impl TaskRunner {
         }
 
         // 6) 直播粉丝牌：点亮 / 弹幕 / 点赞（直播间来自账号已有粉丝牌）
-        if fatal.is_none() && cfg.tasks.live_medal {
+        if fatal.is_none() && scope.includes(TaskKind::LiveMedal) && cfg.tasks.live_medal {
             if done(TaskKind::LiveMedal) {
                 self.log(
                     id,
@@ -464,7 +545,7 @@ impl TaskRunner {
         }
 
         // 7) 大会员：大积分签到
-        if fatal.is_none() && cfg.tasks.vip_sign {
+        if fatal.is_none() && scope.includes(TaskKind::VipSign) && cfg.tasks.vip_sign {
             if done(TaskKind::VipSign) {
                 self.log(
                     id,
@@ -491,7 +572,7 @@ impl TaskRunner {
         }
 
         // 8) 哔哩哔哩漫画：每日签到
-        if fatal.is_none() && cfg.tasks.manga_sign {
+        if fatal.is_none() && scope.includes(TaskKind::MangaSign) && cfg.tasks.manga_sign {
             if done(TaskKind::MangaSign) {
                 self.log(
                     id,
@@ -518,7 +599,7 @@ impl TaskRunner {
         }
 
         // 9) 大会员：领取月度权益（B币券、漫画福利券等）
-        if fatal.is_none() && cfg.tasks.vip_privilege {
+        if fatal.is_none() && scope.includes(TaskKind::VipPrivilege) && cfg.tasks.vip_privilege {
             if done(TaskKind::VipPrivilege) {
                 self.log(
                     id,
@@ -545,7 +626,7 @@ impl TaskRunner {
         }
 
         // 10) 银瓜子换硬币（默认关闭，且必须先查到余额）
-        if fatal.is_none() && cfg.tasks.silver2coin {
+        if fatal.is_none() && scope.includes(TaskKind::Silver2Coin) && cfg.tasks.silver2coin {
             if done(TaskKind::Silver2Coin) {
                 self.log(
                     id,
@@ -572,7 +653,7 @@ impl TaskRunner {
         }
 
         // 11) 批量取关：只在手动运行时执行，且只动配置里显式列出的 mid
-        if fatal.is_none() && cfg.tasks.unfollow {
+        if fatal.is_none() && scope.includes(TaskKind::Unfollow) && cfg.tasks.unfollow {
             if trigger == RunTrigger::Manual {
                 self.sleep_step(cfg, cancelled).await;
                 match self.unfollow(id, &cookie, cfg).await {
@@ -599,7 +680,7 @@ impl TaskRunner {
         }
 
         // 12) B 币券充电（默认关；没有可用券就跳过）
-        if fatal.is_none() && cfg.tasks.charge {
+        if fatal.is_none() && scope.includes(TaskKind::Charge) && cfg.tasks.charge {
             if done(TaskKind::Charge) {
                 self.log(
                     id,
@@ -1588,5 +1669,18 @@ mod tests {
         assert_eq!(summary.failed(), 1);
         assert_eq!(summary.outcome("share"), Some(StepOutcome::Skipped));
         assert_eq!(summary.outcome("login_check"), None);
+    }
+
+    #[test]
+    fn run_scope_parses_and_filters() {
+        assert_eq!(RunScope::parse("manga"), Some(RunScope::Manga));
+        assert_eq!(RunScope::parse("live_medal"), Some(RunScope::LiveMedal));
+        assert_eq!(RunScope::parse("nope"), None);
+        assert!(RunScope::Daily.includes(TaskKind::Coin));
+        assert!(!RunScope::Daily.includes(TaskKind::MangaSign));
+        assert!(RunScope::Manga.includes(TaskKind::MangaSign));
+        assert!(!RunScope::Manga.includes(TaskKind::LoginCheck));
+        assert!(RunScope::All.includes(TaskKind::Charge));
+        assert_eq!(RunScope::Silver2Coin.label(), "silver2coin");
     }
 }

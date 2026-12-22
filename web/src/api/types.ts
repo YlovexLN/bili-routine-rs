@@ -138,6 +138,8 @@ export interface AccountDeleteData {
 
 export interface RunHandle {
   account_id: number;
+  /** 单任务运行时为任务 id；整轮运行时省略。 */
+  task?: string | null;
   accepted: boolean;
   message: string;
 }
@@ -211,12 +213,19 @@ export interface EventEnvelope {
   log?: LogEvent;
 }
 
+export interface RunningTaskEntry {
+  account_id: number;
+  /** null 表示整轮运行（全部任务）。 */
+  task: string | null;
+}
+
 export interface SchedulerStatus {
   enabled: boolean;
   cron: string;
   timezone: string;
   next_run: string | null;
   running_accounts: number[];
+  running_tasks: RunningTaskEntry[];
 }
 
 export interface AccountTaskStatus {

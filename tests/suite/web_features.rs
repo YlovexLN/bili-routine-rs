@@ -10,7 +10,7 @@ use bili_routine_rs::crypto::CryptoKey;
 use bili_routine_rs::scheduler::EventBus;
 use bili_routine_rs::scheduler::Scheduler;
 use bili_routine_rs::store::{account, logs, AccountPatch, RunTrigger, Store};
-use bili_routine_rs::tasks::TaskRunner;
+use bili_routine_rs::tasks::{RunScope, TaskRunner};
 use bili_routine_rs::web::{self, AppState};
 use http_body_util::BodyExt;
 use serde_json::json;
@@ -841,4 +841,76 @@ async fn user_face_rejects_zero_mid_and_uses_card_api() {
     let face = client.user_face(10086).await.expect("card");
     assert_eq!(face, "https://i0.hdslb.com/bfs/face/test-10086.jpg");
     assert_eq!(mock.count("/x/web-interface/card"), 1);
+}
+
+#[tokio::test]
+async fn run_endpoint_can_target_single_task() {
+    let mock = MockServer::start_with(MockState {
+        manga_status: 0,
+        ..MockState::default()
+    })
+    .await;
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
+    let _env = isolated_env(&dir);
+    write_config(0);
+    let app = build(&mock, &dir);
+    let jar = CookieJar::parse_cookie_header(&test_cookie());
+    let acc = account::insert_with_cookie(
+        &app.state.store,
+        &app.state.crypto,
+        "单任务账号",
+        &jar,
+        None,
+    )
+    .expect("insert");
+
+    // 未知任务必须拒绝，避免静默退化成整轮
+    let (status, body) = post_json(
+        &app,
+        &format!("/api/accounts/{}/run", acc.id),
+        json!({ "task": "nope" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "bad_request");
+
+    let mut rx = app.state.bus.subscribe();
+    let (status, body) = post_json(
+        &app,
+        &format!("/api/accounts/{}/run", acc.id),
+        json!({ "task": "manga" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "运行失败：{body}");
+    assert_eq!(body["data"]["accepted"], true);
+    assert_eq!(body["data"]["task"], "manga");
+    wait_for_run_to_finish(&mut rx, &app, acc.id).await;
+
+    assert_eq!(mock.count("/twirp/activity.v1.Activity/ClockIn"), 1);
+    for path in [
+        "/x/click-interface/web/heartbeat",
+        "/x/web-interface/share/add",
+        "/x/web-interface/coin/add",
+        "/x/member/web/exp/reward",
+    ] {
+        assert_eq!(mock.count(path), 0, "{path} 不应被调用");
+    }
+
+    // running_tasks 让前端只点亮正在运行的那一行（null 表示整轮）
+    assert!(app
+        .state
+        .scheduler
+        .running()
+        .try_begin(acc.id, RunScope::Manga));
+    let (status, body) = get(&app, "/api/tasks/status").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["data"]["scheduler"]["running_tasks"][0]["task"],
+        "manga"
+    );
+    assert_eq!(
+        body["data"]["scheduler"]["running_accounts"][0],
+        json!(acc.id)
+    );
+    app.state.scheduler.running().end(acc.id);
 }

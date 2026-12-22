@@ -31,14 +31,14 @@ curl -H "Authorization: Bearer $WEBUI_TOKEN" http://localhost:23386/api/accounts
 | POST | `/api/accounts/import` | 批量导入账号（最多 50 条，逐条校验并随机延迟） |
 | PATCH | `/api/accounts/:id` | 改名 / 改分组 / 改备注 / 启用禁用 / 更新 Cookie |
 | DELETE | `/api/accounts/:id` | 删除账号 |
-| POST | `/api/accounts/:id/run` | 手动运行单个账号；`id=0` 且 `{"all": true}` 运行全部启用账号 |
+| POST | `/api/accounts/:id/run` | 手动运行单个账号；可选 `{"task": "manga"}` 只运行指定任务（取值：`daily`、`live_medal`、`vip_sign`、`vip_privilege`、`manga`、`silver2coin`、`unfollow`、`charge`；省略或 `all` 为整轮）；`id=0` 且 `{"all": true}` 运行全部启用账号 |
 | GET | `/api/accounts/:id/medals` | 读取该账号已有粉丝牌对应的主播列表（UID、主播名、等级、房间号、是否点亮），用于设置页名单选择 |
 | GET | `/api/login/qrcode` | 生成登录二维码（返回 SVG 与一次性 key） |
 | GET | `/api/login/poll?qrcode_key=...` | 轮询扫码状态 |
 | GET | `/api/logs/stream` | SSE 实时日志流 |
 | GET | `/api/logs/recent?limit=100` | 最近日志 |
 | GET | `/api/logs/runs?limit=50` | 最近运行记录（含触发方式、状态与耗时 `duration_ms`） |
-| GET | `/api/tasks/status` | 调度状态 + 各账号今日任务完成情况 |
+| GET | `/api/tasks/status` | 调度状态（含 `running_tasks`：每账号正在运行的任务，`null` 表示整轮）+ 各账号今日任务完成情况 |
 | GET | `/api/settings` | 读取整份配置（含 `web.api_enabled`） |
 | POST | `/api/settings` | 保存整份配置（写 `config.toml`） |
 | GET | `/api/tasks/:id` | 读取单个任务的配置 |

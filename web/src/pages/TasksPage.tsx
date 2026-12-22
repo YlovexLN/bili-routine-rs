@@ -28,6 +28,7 @@ import type {
   LogEntry,
   LogLevel,
   LiveMedalTaskSettings,
+  RunningTaskEntry,
   TaskConfigMap,
   TaskId,
   TasksStatusData,
@@ -497,7 +498,7 @@ export default function DailyTasksPage() {
   const totalAccounts = accounts.length;
   const enabledCount = TASK_ORDER.filter((id) => configById[id]?.enabled === true).length;
   const scheduler = statusQuery.data?.scheduler;
-  const runningAccountIds = scheduler?.running_accounts ?? [];
+  const runningTasks = scheduler?.running_tasks ?? [];
 
   const handleEnabledChange = useCallback(
     async (id: TaskId, next: boolean, previous: boolean) => {
@@ -560,13 +561,13 @@ export default function DailyTasksPage() {
       setRunningTask(id);
       try {
         const handles = await Promise.all(
-          liveAccounts.map((account: Account) => accountsApi.run(account.id)),
+          liveAccounts.map((account: Account) => accountsApi.run(account.id, id)),
         );
         const accepted = handles.filter((handle) => 'accepted' in handle && handle.accepted).length;
         if (accepted > 0) {
           toast.success(
-            `已开始运行 ${accepted} 个账号`,
-            { description: `「${TASK_META[id].name}」只是其中一个环节，整轮任务按执行顺序跑完` },
+            `已开始运行「${TASK_META[id].name}」· ${accepted} 个账号`,
+            { description: '只运行该任务，其它任务不会触发' },
           );
         } else {
           toast.info('这些账号正在运行中，本次请求已忽略');
@@ -716,7 +717,7 @@ export default function DailyTasksPage() {
                   }
                   runInfo={runIndex[id] ?? null}
                   accounts={accounts}
-                  runningAccountIds={runningAccountIds}
+                  runningTasks={runningTasks}
                   expanded={expanded[id] === true}
                   onToggleExpanded={() => toggleExpanded(id)}
                   toggling={toggling[id] === true}
@@ -824,7 +825,7 @@ interface TaskRowProps {
   loadError: string | null;
   runInfo: TaskRunInfo | null;
   accounts: readonly Account[];
-  runningAccountIds: readonly number[];
+  runningTasks: readonly RunningTaskEntry[];
   expanded: boolean;
   onToggleExpanded: () => void;
   toggling: boolean;
@@ -842,7 +843,7 @@ function TaskRow({
   loadError,
   runInfo,
   accounts,
-  runningAccountIds,
+  runningTasks,
   expanded,
   onToggleExpanded,
   toggling,
@@ -859,7 +860,9 @@ function TaskRow({
   const panelId = `task-panel-${meta.id}`;
 
   const applicable = meta.id === 'unfollow';
-  const running = runningAccountIds.length > 0 && enabled;
+  const running =
+    enabled &&
+    runningTasks.some((entry) => entry.task === null || entry.task === meta.id);
   const accountBadge = applicable ? (
     <Badge variant="outline">仅手动</Badge>
   ) : accounts.length === 0 ? (
@@ -1058,7 +1061,7 @@ function TaskRow({
                   size="sm"
                   variant="outline"
                   onClick={onRun}
-                  disabled={!hasLiveAccounts || runningTask !== null || !enabled}
+                  disabled={!hasLiveAccounts || runningTask !== null || !enabled || running}
                   loading={runningTask === meta.id}
                 >
                   {runningTask === meta.id ? null : <Play className="size-3.5" aria-hidden />}
@@ -1071,7 +1074,9 @@ function TaskRow({
                 ? '没有启用中的账号'
                 : !enabled
                   ? '任务已停用，先启用再运行'
-                  : '立即运行全部启用账号（后端按账号触发，不按单个任务）'}
+                  : running
+                    ? '该任务正在运行中'
+                    : `只运行「${meta.name}」（全部启用账号）`}
             </TooltipContent>
           </Tooltip>
         </div>

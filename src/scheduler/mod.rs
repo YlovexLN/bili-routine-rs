@@ -8,7 +8,7 @@ pub mod event;
 pub mod runner;
 
 pub use event::{EventBus, EventEnvelope, EventKind, LogEvent};
-pub use runner::{RunHandle, Scheduler, SchedulerStatus};
+pub use runner::{RunHandle, RunningTask, Scheduler, SchedulerStatus};
 
 use crate::error::{AppError, AppResult};
 

@@ -1,6 +1,6 @@
 //! 调度器：按 Cron 触发所有启用账号，支持运行中抑制重复触发、手动运行不排队。
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
@@ -12,18 +12,22 @@ use crate::config::{Settings, MAX_RETRIES_LIMIT};
 use crate::error::{AppError, AppResult};
 use crate::scheduler::{to_six_field, EventBus, EventKind};
 use crate::store::{self, AccountStatus, RunTrigger};
-use crate::tasks::{RunConfig, RunSummary, TaskRunner};
+use crate::tasks::{RunConfig, RunScope, RunSummary, TaskRunner};
 
 /// 运行中的账号集合：防止手动与定时任务同时跑同一个账号。
 #[derive(Default)]
 pub struct RunningSet {
-    inner: Mutex<HashSet<i64>>,
+    inner: Mutex<HashMap<i64, RunScope>>,
 }
 
 impl RunningSet {
-    pub fn try_begin(&self, id: i64) -> bool {
+    pub fn try_begin(&self, id: i64, scope: RunScope) -> bool {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        guard.insert(id)
+        if guard.contains_key(&id) {
+            return false;
+        }
+        guard.insert(id, scope);
+        true
     }
 
     pub fn end(&self, id: i64) {
@@ -33,21 +37,47 @@ impl RunningSet {
 
     pub fn contains(&self, id: i64) -> bool {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        guard.contains(&id)
+        guard.contains_key(&id)
     }
 
     pub fn snapshot(&self) -> Vec<i64> {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut ids: Vec<i64> = guard.iter().copied().collect();
+        let mut ids: Vec<i64> = guard.keys().copied().collect();
         ids.sort_unstable();
         ids
     }
+
+    /// 正在运行的任务（按账号），供任务页只点亮对应的那一行。
+    pub fn tasks(&self) -> Vec<RunningTask> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut items: Vec<RunningTask> = guard
+            .iter()
+            .map(|(account_id, scope)| RunningTask {
+                account_id: *account_id,
+                task: match scope {
+                    RunScope::All => None,
+                    other => Some(other.label().to_string()),
+                },
+            })
+            .collect();
+        items.sort_by_key(|item| item.account_id);
+        items
+    }
+}
+
+/// 一条正在运行的任务记录：整轮运行时 task 字段为 None。
+#[derive(Debug, Clone, Serialize)]
+pub struct RunningTask {
+    pub account_id: i64,
+    pub task: Option<String>,
 }
 
 /// 一次手动/定时运行的句柄。
 #[derive(Debug, Clone, Serialize)]
 pub struct RunHandle {
     pub account_id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
     pub accepted: bool,
     pub message: String,
 }
@@ -60,6 +90,8 @@ pub struct SchedulerStatus {
     pub timezone: String,
     pub next_run: Option<String>,
     pub running_accounts: Vec<i64>,
+    /// 每个账号当前运行的任务；task 为 null 表示整轮运行。
+    pub running_tasks: Vec<RunningTask>,
 }
 
 #[derive(Clone)]
@@ -172,6 +204,7 @@ impl Scheduler {
             timezone: self.tz.name().to_string(),
             next_run,
             running_accounts: self.running.snapshot(),
+            running_tasks: self.running.tasks(),
         }
     }
 
@@ -268,7 +301,7 @@ impl Scheduler {
         let mut joins = Vec::new();
         let limiter = Arc::new(tokio::sync::Semaphore::new(self.concurrency));
         for account in accounts {
-            if !self.running.try_begin(account.id) {
+            if !self.running.try_begin(account.id, RunScope::All) {
                 continue;
             }
             let this = self.clone();
@@ -282,7 +315,9 @@ impl Scheduler {
             };
             joins.push(tokio::spawn(async move {
                 let _permit = permit;
-                let result = this.run_one(account.id, cfg, trigger, max_retries).await;
+                let result = this
+                    .run_one(account.id, cfg, trigger, max_retries, RunScope::All)
+                    .await;
                 this.running.end(account.id);
                 result
             }));
@@ -300,18 +335,31 @@ impl Scheduler {
 
     /// 触发单个账号。已在运行则拒绝（返回 accepted=false），避免重复投币等浪费。
     pub async fn run_now(&self, account_id: i64, trigger: RunTrigger) -> AppResult<RunHandle> {
+        self.run_now_scoped(account_id, RunScope::All, trigger)
+            .await
+    }
+
+    /// 按任务范围触发单个账号；scope 为 All 时跑整轮。
+    pub async fn run_now_scoped(
+        &self,
+        account_id: i64,
+        scope: RunScope,
+        trigger: RunTrigger,
+    ) -> AppResult<RunHandle> {
         let account = store::account::get(&self.store, account_id)?
             .ok_or_else(|| AppError::NotFound("账号不存在".into()))?;
         if !account.enabled {
             return Ok(RunHandle {
                 account_id,
+                task: task_label(scope),
                 accepted: false,
                 message: "账号已禁用，未运行".to_string(),
             });
         }
-        if !self.running.try_begin(account_id) {
+        if !self.running.try_begin(account_id, scope) {
             return Ok(RunHandle {
                 account_id,
+                task: task_label(scope),
                 accepted: false,
                 message: "该账号正在运行中".to_string(),
             });
@@ -325,7 +373,9 @@ impl Scheduler {
         };
         let this = self.clone();
         tokio::spawn(async move {
-            let result = this.run_one(account_id, cfg, trigger, max_retries).await;
+            let result = this
+                .run_one(account_id, cfg, trigger, max_retries, scope)
+                .await;
             this.running.end(account_id);
             match result {
                 Ok(summary) => this.notify_summary(trigger, &[summary]).await,
@@ -334,6 +384,7 @@ impl Scheduler {
         });
         Ok(RunHandle {
             account_id,
+            task: task_label(scope),
             accepted: true,
             message: "已开始运行".to_string(),
         })
@@ -345,8 +396,9 @@ impl Scheduler {
         cfg: RunConfig,
         trigger: RunTrigger,
         max_retries: u32,
+        scope: RunScope,
     ) -> AppResult<RunSummary> {
-        let mut summary = self.run_attempt(account_id, &cfg, trigger).await?;
+        let mut summary = self.run_attempt(account_id, &cfg, trigger, scope).await?;
         let mut attempt = 0;
         // 只有「整体失败」才重试：partial 说明已经做成了事，再跑一遍意义不大且可能重复请求；
         // relogin 说明 Cookie 已失效，重试也只会再失败一次。
@@ -366,7 +418,7 @@ impl Scheduler {
                 &message,
             )?;
             self.bus.publish(EventKind::TaskLog, message);
-            summary = self.run_attempt(account_id, &cfg, trigger).await?;
+            summary = self.run_attempt(account_id, &cfg, trigger, scope).await?;
         }
         Ok(summary)
     }
@@ -376,12 +428,13 @@ impl Scheduler {
         account_id: i64,
         cfg: &RunConfig,
         trigger: RunTrigger,
+        scope: RunScope,
     ) -> AppResult<RunSummary> {
         let _permit = self.runner.acquire().await?;
         let cancelled = AtomicBool::new(false);
         let summary = self
             .runner
-            .run_account(account_id, cfg, trigger, &cancelled)
+            .run_account_scoped(account_id, cfg, trigger, &cancelled, scope)
             .await?;
         if summary.status == AccountStatus::Relogin {
             self.bus.publish(
@@ -397,6 +450,14 @@ impl Scheduler {
     pub async fn bootstrap(&self, settings: &Settings) -> AppResult<()> {
         self.reload(settings.schedule.enabled, &settings.schedule.cron)
             .await
+    }
+}
+
+/// 整轮运行的 RunHandle 不带 task；单任务运行带上任务 id。
+fn task_label(scope: RunScope) -> Option<String> {
+    match scope {
+        RunScope::All => None,
+        other => Some(other.label().to_string()),
     }
 }
 
@@ -445,11 +506,24 @@ mod tests {
     #[test]
     fn running_set_prevents_duplicates() {
         let set = RunningSet::default();
-        assert!(set.try_begin(1));
-        assert!(!set.try_begin(1));
+        assert!(set.try_begin(1, RunScope::All));
+        assert!(!set.try_begin(1, RunScope::Manga));
         assert!(set.contains(1));
         set.end(1);
         assert!(!set.contains(1));
         assert_eq!(set.snapshot(), Vec::<i64>::new());
+    }
+
+    #[test]
+    fn running_set_reports_task_scope() {
+        let set = RunningSet::default();
+        assert!(set.try_begin(1, RunScope::Manga));
+        assert!(set.try_begin(2, RunScope::All));
+        let tasks = set.tasks();
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[0].account_id, 1);
+        assert_eq!(tasks[0].task.as_deref(), Some("manga"));
+        assert_eq!(tasks[1].account_id, 2);
+        assert_eq!(tasks[1].task, None);
     }
 }

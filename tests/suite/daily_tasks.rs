@@ -7,7 +7,7 @@ use bili_routine_rs::config::TaskSwitches;
 use bili_routine_rs::crypto::CryptoKey;
 use bili_routine_rs::scheduler::EventBus;
 use bili_routine_rs::store::{account, logs, LogLevel, RunTrigger, Store};
-use bili_routine_rs::tasks::{RunConfig, StepOutcome, TaskRunner};
+use bili_routine_rs::tasks::{RunConfig, RunScope, StepOutcome, TaskRunner};
 use bili_routine_rs_tests::support::*;
 
 fn run_config() -> RunConfig {
@@ -1152,4 +1152,108 @@ async fn second_run_same_day_skips_completed_tasks() {
     }
     let after: Vec<usize> = paths.iter().map(|p| mock.count(p)).collect();
     assert_eq!(before, after, "同日次跑不应再发业务请求");
+}
+
+#[tokio::test]
+async fn scoped_run_only_executes_selected_task() {
+    let mock = MockServer::start_with(MockState {
+        manga_status: 0,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account_scoped(
+            h.account_id,
+            &run_config(),
+            RunTrigger::Manual,
+            &cancelled,
+            RunScope::Manga,
+        )
+        .await
+        .expect("run");
+
+    assert_eq!(
+        outcome_of(&summary, "manga_sign"),
+        Some(StepOutcome::Success)
+    );
+    assert_eq!(outcome_of(&summary, "login_check"), None);
+    for task in [
+        "watch",
+        "share",
+        "coin",
+        "live_medal",
+        "vip_sign",
+        "vip_privilege",
+        "silver2coin",
+    ] {
+        assert_eq!(outcome_of(&summary, task), None, "{task} 不应执行");
+    }
+
+    assert_eq!(mock.count("/x/web-interface/nav"), 1, "登录检查仍应执行");
+    assert_eq!(mock.count("/twirp/activity.v1.Activity/ClockIn"), 1);
+    for path in [
+        "/x/click-interface/web/heartbeat",
+        "/x/web-interface/share/add",
+        "/x/web-interface/coin/add",
+        "/x/member/web/exp/reward",
+        "/xlive/app-ucenter/v1/user/GetMyMedals",
+        "/pgc/activity/score/task/sign2",
+        "/x/vip/privilege/receive",
+        "/xlive/revenue/v1/wallet/getStatus",
+    ] {
+        assert_eq!(mock.count(path), 0, "{path} 不应被调用");
+    }
+}
+
+#[tokio::test]
+async fn daily_scope_skips_other_tasks() {
+    let mock = MockServer::start_with(MockState {
+        manga_status: 0,
+        medals: vec![(1, 0)],
+        vip_privileges: vec![(1, 0)],
+        silver: 700,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.watch_step_secs = 1;
+    cfg.watch_max_steps = 1;
+
+    let summary = h
+        .runner
+        .run_account_scoped(
+            h.account_id,
+            &cfg,
+            RunTrigger::Manual,
+            &cancelled,
+            RunScope::Daily,
+        )
+        .await
+        .expect("run");
+
+    for task in ["login_check", "watch", "share", "coin"] {
+        assert_eq!(summary.outcome(task), Some(StepOutcome::Success), "{task}");
+    }
+    for task in [
+        "live_medal",
+        "vip_sign",
+        "manga_sign",
+        "vip_privilege",
+        "silver2coin",
+    ] {
+        assert_eq!(outcome_of(&summary, task), None, "{task} 不应执行");
+    }
+
+    assert_eq!(mock.count("/x/click-interface/web/heartbeat"), 1);
+    assert_eq!(mock.count("/twirp/activity.v1.Activity/ClockIn"), 0);
+    assert_eq!(mock.count("/xlive/web-room/v1/fansMedal/wear"), 0);
+    assert_eq!(mock.count("/pgc/activity/score/task/sign2"), 0);
+    assert_eq!(mock.count("/x/vip/privilege/receive"), 0);
+    assert_eq!(mock.count("/xlive/revenue/v1/wallet/silver2coin"), 0);
 }
