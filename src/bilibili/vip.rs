@@ -1,6 +1,7 @@
 //! 大会员相关：大积分签到。
 //!
-//! 文档：`POST https://api.bilibili.com/pgc/activity/score/task/sign`（form: `csrf`）。
+//! 流程：先 `GET /x/vip/vip_center/sign_in/three_days_sign` 查今日状态，
+//! 未签到再 `POST /pgc/activity/score/task/sign2`（旧 `sign` 接口已废弃）。
 //! 需要大会员资格；非大会员会返回业务错误码，由调用方转成「跳过」。
 //!
 //! 未实现：大积分「浏览任务」——它要求在站内实际浏览指定页面并上报，属于模拟用户行为，
@@ -8,26 +9,77 @@
 
 use crate::error::{AppError, AppResult};
 
-use super::model::{ApiEnvelope, VipPrivilegeData, VipPrivilegeItem};
+use super::model::{ApiEnvelope, VipPrivilegeData, VipPrivilegeItem, VipSignInfoData};
 use super::{BiliClient, CookieJar};
 
+const VIP_TASK_REFERER: &str = "https://big.bilibili.com/mobile/bigPoint/task";
+const VIP_SIGN_REFERER: &str = "https://big.bilibili.com/mobile/index";
+const VIP_ORIGIN: &str = "https://big.bilibili.com";
+
 impl BiliClient {
-    /// 大积分签到。返回 `Ok(true)` 表示成功，`Ok(false)` 表示今日已签到。
+    /// 大积分签到。返回 `Ok(true)` 表示成功，`Ok(false)` 表示今日已签到或非大会员。
     pub async fn vip_score_sign(&self, cookie: &CookieJar) -> AppResult<bool> {
         let csrf = cookie.csrf()?;
-        let form = vec![("csrf", csrf.to_string())];
+        // 先查今日是否已签到，避免重复请求 sign2
+        let info_query = vec![
+            ("csrf", csrf.to_string()),
+            ("mobi_app", "android".to_string()),
+            ("platform", "android".to_string()),
+        ];
+        let info: ApiEnvelope<VipSignInfoData> = self
+            .get_json_with_origin(
+                "/x/vip/vip_center/sign_in/three_days_sign",
+                &info_query,
+                VIP_TASK_REFERER,
+                VIP_ORIGIN,
+                Some(cookie),
+            )
+            .await?;
+        if info.code != 0 {
+            // 非大会员等业务码按“无需执行”处理
+            if is_already_done(info.code, &info.message) {
+                return Ok(false);
+            }
+            return Err(super::map_api_error(
+                "/x/vip/vip_center/sign_in/three_days_sign",
+                info.code,
+                &info.message,
+            ));
+        }
+        if info.data.three_day_sign.signed {
+            return Ok(false);
+        }
+
+        // 未签到：调用 sign2。请求体字段与社区实现一致（毫秒/秒时间戳 + device=phone）
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let body = serde_json::json!({
+            "device": "phone",
+            "t": now_ms,
+            "ts": now_ms / 1000,
+        });
+        let sign_query = vec![
+            ("mobi_app", "android".to_string()),
+            ("csrf", csrf.to_string()),
+            ("platform", "android".to_string()),
+        ];
         let env: ApiEnvelope<serde_json::Value> = self
-            .post_form("/pgc/activity/score/task/sign", &form, Some(cookie))
+            .post_json_with_origin(
+                "/pgc/activity/score/task/sign2",
+                &sign_query,
+                &body,
+                VIP_SIGN_REFERER,
+                VIP_ORIGIN,
+                Some(cookie),
+            )
             .await?;
         if env.code == 0 {
             return Ok(true);
         }
-        // 已签到 / 非大会员 都当作“无需执行”，由上层记 skipped
         if is_already_done(env.code, &env.message) {
             return Ok(false);
         }
         Err(super::map_api_error(
-            "/pgc/activity/score/task/sign",
+            "/pgc/activity/score/task/sign2",
             env.code,
             &env.message,
         ))

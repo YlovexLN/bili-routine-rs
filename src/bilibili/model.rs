@@ -93,11 +93,38 @@ impl RewardStatus {
 }
 
 /// `GET /x/web-interface/coin/today/exp`
-#[derive(Debug, Clone, Default, Deserialize)]
+///
+/// 上游现在把 `data` 直接返回为数字（投币经验），旧格式是 `{ "exp": 数字 }`；
+/// 两种都要接受，缺失/`null` 按 0 处理。
+#[derive(Debug, Clone, Default)]
 pub struct CoinTodayExp {
     /// 今日通过投币已获得的经验：每投 1 枚 +10，上限 50
-    #[serde(default)]
     pub exp: i64,
+}
+
+impl<'de> serde::Deserialize<'de> for CoinTodayExp {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let exp = match value {
+            serde_json::Value::Number(n) => n
+                .as_i64()
+                .or_else(|| n.as_f64().map(|v| v as i64))
+                .unwrap_or(0),
+            serde_json::Value::String(s) => s.trim().parse().unwrap_or(0),
+            serde_json::Value::Object(map) => map
+                .get("exp")
+                .and_then(|v| {
+                    v.as_i64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+                .unwrap_or(0),
+            _ => 0,
+        };
+        Ok(Self { exp })
+    }
 }
 
 impl CoinTodayExp {
@@ -327,6 +354,19 @@ mod tests {
     }
 
     #[test]
+    fn parses_coin_exp_number_object_and_null() {
+        let number: ApiEnvelope<CoinTodayExp> =
+            serde_json::from_str(r#"{"code":0,"message":"OK","data":0}"#).expect("number");
+        assert_eq!(number.data.exp, 0);
+        let object: ApiEnvelope<CoinTodayExp> =
+            serde_json::from_str(r#"{"code":0,"data":{"exp":30}}"#).expect("object");
+        assert_eq!(object.data.exp, 30);
+        let null: ApiEnvelope<CoinTodayExp> =
+            serde_json::from_str(r#"{"code":0,"data":null}"#).expect("null");
+        assert_eq!(null.data.exp, 0);
+    }
+
+    #[test]
     fn parses_qr_poll() {
         let ok = r#"{"code":0,"message":"0","data":{"url":"https://passport.bilibili.com/x/passport-login/web/crossDomain?DedeUserID=42&SESSDATA=test-ph&bili_jct=abc","refresh_token":"test-refresh","timestamp":1700000000,"code":0,"message":""}}"#;
         let env: ApiEnvelope<QrPollData> = serde_json::from_str(ok).expect("poll");
@@ -385,6 +425,25 @@ pub struct VipPrivilegeItem {
     /// 距下一轮兑换剩余天数
     #[serde(default)]
     pub next_receive_days: i64,
+}
+
+/// `GET /x/vip/vip_center/sign_in/three_days_sign` 的 `data`。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VipSignInfoData {
+    #[serde(default)]
+    pub three_day_sign: VipThreeDaySign,
+}
+
+/// 大会员三日签到状态。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VipThreeDaySign {
+    /// 今日是否已签到
+    #[serde(default)]
+    pub signed: bool,
+    #[serde(default)]
+    pub count: i64,
+    #[serde(default)]
+    pub duration: i64,
 }
 
 impl VipPrivilegeItem {

@@ -473,7 +473,8 @@ async fn vip_sign_success_then_already_signed() {
         .await
         .expect("run");
     assert_eq!(outcome_of(&summary, "vip_sign"), Some(StepOutcome::Success));
-    assert_eq!(mock.count("/pgc/activity/score/task/sign"), 1);
+    assert_eq!(mock.count("/x/vip/vip_center/sign_in/three_days_sign"), 1);
+    assert_eq!(mock.count("/pgc/activity/score/task/sign2"), 1);
 
     // 第二次运行时上游返回“已签到” → 记为跳过而不是失败
     mock.set(|s| s.vip_already_signed = true);
@@ -483,6 +484,8 @@ async fn vip_sign_success_then_already_signed() {
         .await
         .expect("run");
     assert_eq!(outcome_of(&summary, "vip_sign"), Some(StepOutcome::Skipped));
+    // 已签到时先查接口就会跳过，不应再次调用 sign2
+    assert_eq!(mock.count("/pgc/activity/score/task/sign2"), 1);
 }
 
 #[tokio::test]
@@ -539,6 +542,23 @@ async fn manga_sign_does_clock_in_when_needed() {
     assert_eq!(mock.count("/twirp/activity.v1.Activity/ClockIn"), 1);
     // 签到后 mock 状态变为已签到，重复运行应跳过
     assert_eq!(mock.snapshot().manga_status, 1);
+}
+
+#[tokio::test]
+async fn manga_clock_in_http_400_duplicate_is_treated_as_already_signed() {
+    let mock = MockServer::start_with(MockState {
+        manga_status: 1,
+        ..MockState::default()
+    })
+    .await;
+    let cookie = bili_routine_rs::bilibili::CookieJar::parse_cookie_header(&test_cookie());
+    let done = mock
+        .client()
+        .manga_clock_in(&cookie)
+        .await
+        .expect("duplicate HTTP 400 should be handled");
+    assert!(!done);
+    assert_eq!(mock.count("/twirp/activity.v1.Activity/ClockIn"), 1);
 }
 
 #[tokio::test]
@@ -649,7 +669,7 @@ async fn silver2coin_skipped_without_enough_silver() {
     );
     // 余额不足时绝不能调用兑换接口
     assert_eq!(mock.snapshot().silver_convert_calls, 0);
-    assert_eq!(mock.count("/xlive/revenue/v1/wallet"), 1);
+    assert_eq!(mock.count("/xlive/revenue/v1/wallet/getStatus"), 1);
 }
 
 #[tokio::test]

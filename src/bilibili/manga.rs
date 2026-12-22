@@ -2,10 +2,10 @@
 //!
 //! 文档：
 //! * 查询签到状态 `POST https://manga.bilibili.com/twirp/activity.v1.Activity/GetClockInInfo`
-//! * 签到 `POST https://manga.bilibili.com/twirp/activity.v1.Activity/ClockIn`（form: `platform=android`）
+//! * 签到 `POST https://manga.bilibili.com/twirp/activity.v1.Activity/ClockIn?platform=android`
 //!
 //! 注意：漫画接口的 `code` 可能是数字 `0`，也可能是字符串 `"invalid_argument"`（今日已签到），
-//! 因此这里按 `serde_json::Value` 解析后再判断。
+//! 因此这里按 `serde_json::Value` 解析后再判断；Twirp 对重复签到可能返回 HTTP 400。
 
 use crate::error::{AppError, AppResult};
 
@@ -56,43 +56,52 @@ impl MangaClockInInfo {
     }
 }
 
+fn parse_envelope<T: serde::de::DeserializeOwned + Default>(
+    path: &str,
+    status: reqwest::StatusCode,
+    body: &str,
+) -> AppResult<MangaEnvelope<T>> {
+    serde_json::from_str(body)
+        .map_err(|_| AppError::Upstream(format!("{path} 返回 HTTP {status}，响应无法解析为 JSON")))
+}
+
+fn upstream_error<T>(path: &str, status: reqwest::StatusCode, env: &MangaEnvelope<T>) -> AppError {
+    let msg = crate::redact::scrub(env.msg.trim());
+    if status.is_success() {
+        AppError::Upstream(format!("{path}：{} {msg}", env.code))
+    } else {
+        AppError::Upstream(format!("{path} 返回 HTTP {status}：{} {msg}", env.code))
+    }
+}
+
 impl BiliClient {
     /// 查询漫画签到状态。
     pub async fn manga_clock_in_info(&self, cookie: &CookieJar) -> AppResult<MangaClockInInfo> {
-        let env: MangaEnvelope<MangaClockInInfo> = self
-            .manga_post_form(
-                "/twirp/activity.v1.Activity/GetClockInInfo",
-                &[],
-                Some(cookie),
-            )
-            .await?;
-        if !env.ok() {
-            return Err(AppError::Upstream(format!(
-                "漫画签到状态查询失败：{} {}",
-                env.code,
-                crate::redact::scrub(&env.msg)
-            )));
+        let path = "/twirp/activity.v1.Activity/GetClockInInfo";
+        let (status, body) = self.manga_post(path, &[], Some(cookie)).await?;
+        let env: MangaEnvelope<MangaClockInInfo> = parse_envelope(path, status, &body)?;
+        if !status.is_success() || !env.ok() {
+            return Err(upstream_error(path, status, &env));
         }
         Ok(env.data)
     }
 
     /// 执行漫画签到。返回 `Ok(true)` 表示本次签到成功，`Ok(false)` 表示今日已签到。
     pub async fn manga_clock_in(&self, cookie: &CookieJar) -> AppResult<bool> {
-        let form = vec![("platform", "android".to_string())];
-        let env: MangaEnvelope<serde_json::Value> = self
-            .manga_post_form("/twirp/activity.v1.Activity/ClockIn", &form, Some(cookie))
-            .await?;
-        if env.ok() {
+        let path = "/twirp/activity.v1.Activity/ClockIn";
+        let query = [("platform", "android".to_string())];
+        let (status, body) = self.manga_post(path, &query, Some(cookie)).await?;
+        let env: MangaEnvelope<serde_json::Value> = parse_envelope(path, status, &body)?;
+        if status.is_success() && env.ok() {
             return Ok(true);
         }
-        if env.already_clocked_in() {
+        // 重复签到可能返回 HTTP 400 + code=invalid_argument/msg=duplicate
+        if (status.is_success() || status == reqwest::StatusCode::BAD_REQUEST)
+            && env.already_clocked_in()
+        {
             return Ok(false);
         }
-        Err(AppError::Upstream(format!(
-            "漫画签到失败：{} {}",
-            env.code,
-            crate::redact::scrub(&env.msg)
-        )))
+        Err(upstream_error(path, status, &env))
     }
 }
 

@@ -34,6 +34,8 @@ pub const WEB_REFERER: &str = "https://www.bilibili.com/";
 pub const WEB_ORIGIN: &str = "https://www.bilibili.com/";
 pub const LIVE_REFERER: &str = "https://live.bilibili.com/";
 pub const LIVE_ORIGIN: &str = "https://live.bilibili.com";
+pub const MANGA_REFERER: &str = "https://manga.bilibili.com/";
+pub const MANGA_ORIGIN: &str = "https://manga.bilibili.com";
 
 /// 直播相关接口的主机名与主站不同，单独记一个 base。
 pub const DEFAULT_LIVE_BASE_URL: &str = "https://api.live.bilibili.com";
@@ -192,6 +194,52 @@ impl BiliClient {
         Self::decode::<T>(path, response).await
     }
 
+    /// 带自定义 Referer / Origin 的 GET（大会员大积分等子站接口）。
+    pub(crate) async fn get_json_with_origin<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        referer: &'static str,
+        origin: &'static str,
+        cookie: Option<&CookieJar>,
+    ) -> AppResult<T> {
+        let mut headers = self.headers(cookie)?;
+        headers.insert(REFERER, HeaderValue::from_static(referer));
+        headers.insert(ORIGIN, HeaderValue::from_static(origin));
+        let response = self
+            .http
+            .get(self.url(path))
+            .headers(headers)
+            .query(query)
+            .send()
+            .await?;
+        Self::decode::<T>(path, response).await
+    }
+
+    /// 带自定义 Referer / Origin、查询参数和 JSON body 的 POST。
+    pub(crate) async fn post_json_with_origin<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        body: &serde_json::Value,
+        referer: &'static str,
+        origin: &'static str,
+        cookie: Option<&CookieJar>,
+    ) -> AppResult<T> {
+        let mut headers = self.headers(cookie)?;
+        headers.insert(REFERER, HeaderValue::from_static(referer));
+        headers.insert(ORIGIN, HeaderValue::from_static(origin));
+        let response = self
+            .http
+            .post(self.url(path))
+            .headers(headers)
+            .query(query)
+            .json(body)
+            .send()
+            .await?;
+        Self::decode::<T>(path, response).await
+    }
+
     /// 直播接口（`api.live.bilibili.com`）。
     pub(crate) async fn live_get_json<T: serde::de::DeserializeOwned>(
         &self,
@@ -240,22 +288,32 @@ impl BiliClient {
         Self::decode::<T>(path, response).await
     }
 
-    /// 漫画接口（`manga.bilibili.com`）。
-    pub(crate) async fn manga_post_form<T: serde::de::DeserializeOwned>(
+    /// 漫画接口（`manga.bilibili.com`）：POST 空 body，返回状态码与响应体。
+    ///
+    /// Twirp 在“今日已签到”等场景会返回 HTTP 400，但响应体仍是可解析的信封；
+    /// 所以这里不把非 2xx 直接当错误，交给调用方按信封判断。
+    pub(crate) async fn manga_post(
         &self,
         path: &str,
-        form: &[(&str, String)],
+        query: &[(&str, String)],
         cookie: Option<&CookieJar>,
-    ) -> AppResult<T> {
-        let headers = self.headers(cookie)?;
+    ) -> AppResult<(reqwest::StatusCode, String)> {
+        let mut headers = self.headers(cookie)?;
+        headers.insert(REFERER, HeaderValue::from_static(MANGA_REFERER));
+        headers.insert(ORIGIN, HeaderValue::from_static(MANGA_ORIGIN));
         let response = self
             .http
             .post(self.manga_url(path))
             .headers(headers)
-            .form(form)
+            .query(query)
             .send()
             .await?;
-        Self::decode::<T>(path, response).await
+        let status = response.status();
+        let body = response
+            .text()
+            .await
+            .map_err(|_| AppError::Upstream(format!("{path} 读取响应体失败")))?;
+        Ok((status, body))
     }
 
     /// 通行证接口（`passport.bilibili.com`），用于扫码登录二维码生成与轮询。

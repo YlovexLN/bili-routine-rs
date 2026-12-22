@@ -258,12 +258,16 @@ impl MockServer {
             .route("/x/ugcpay/web/v2/trade/elec/pay/quick", post(charge_up))
             .route("/x/vip/privilege/my", get(vip_privilege_my))
             .route("/x/vip/privilege/receive", post(vip_privilege_receive))
-            .route("/xlive/revenue/v1/wallet", get(live_wallet))
+            .route("/xlive/revenue/v1/wallet/getStatus", get(live_wallet))
             .route(
                 "/xlive/revenue/v1/wallet/silver2coin",
                 post(live_silver2coin),
             )
-            .route("/pgc/activity/score/task/sign", post(vip_sign))
+            .route(
+                "/x/vip/vip_center/sign_in/three_days_sign",
+                get(vip_sign_info),
+            )
+            .route("/pgc/activity/score/task/sign2", post(vip_sign))
             .route(
                 "/twirp/activity.v1.Activity/GetClockInInfo",
                 post(manga_clock_info),
@@ -406,7 +410,7 @@ async fn reward(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> J
 async fn coin_today_exp(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {
     record(&shared, "GET", &uri, &headers);
     let exp = shared.0.lock().expect("state").coin_exp;
-    Json(json!({ "code": 0, "message": "0", "data": { "exp": exp } }))
+    Json(json!({ "code": 0, "message": "OK", "ttl": 1, "data": exp }))
 }
 
 async fn coin_add(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {
@@ -599,8 +603,74 @@ async fn live_do_sign(State(shared): State<Shared>, uri: Uri, headers: HeaderMap
     Json(json!({ "code": 0, "message": "3000点用户经验", "ttl": 1, "data": {} }))
 }
 
-async fn vip_sign(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {
+fn big_referer_matches(headers: &HeaderMap, expected: &str) -> bool {
+    headers
+        .get("referer")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value == expected)
+        .unwrap_or(false)
+}
+
+fn manga_headers_ok(headers: &HeaderMap) -> bool {
+    headers
+        .get("origin")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value == "https://manga.bilibili.com")
+        .unwrap_or(false)
+        && big_referer_matches(headers, "https://manga.bilibili.com/")
+}
+
+fn query_has(uri: &Uri, expected: &str) -> bool {
+    uri.query()
+        .unwrap_or_default()
+        .split('&')
+        .any(|pair| pair == expected)
+}
+
+async fn vip_sign_info(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {
+    record(&shared, "GET", &uri, &headers);
+    let query_ok = query_has(&uri, "csrf=test-jct-placeholder")
+        && query_has(&uri, "mobi_app=android")
+        && query_has(&uri, "platform=android");
+    if !query_ok || !big_referer_matches(&headers, "https://big.bilibili.com/mobile/bigPoint/task")
+    {
+        return Json(json!({ "code": -400, "message": "参数或来源错误" }));
+    }
+    let already = shared.0.lock().expect("state").vip_already_signed;
+    Json(json!({
+        "code": 0,
+        "message": "OK",
+        "ttl": 1,
+        "data": {
+            "big_point": { "point": 0, "expire_point": 0, "expire_time": 0, "expire_days": 0 },
+            "three_day_sign": { "signed": already, "count": 1, "duration": 3 }
+        }
+    }))
+}
+
+async fn vip_sign(
+    State(shared): State<Shared>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: String,
+) -> Json<Value> {
     record(&shared, "POST", &uri, &headers);
+    let query_ok = query_has(&uri, "csrf=test-jct-placeholder")
+        && query_has(&uri, "mobi_app=android")
+        && query_has(&uri, "platform=android");
+    let body_ok = serde_json::from_str::<Value>(&body)
+        .map(|value| {
+            value.get("device").and_then(|v| v.as_str()) == Some("phone")
+                && value.get("t").and_then(|v| v.as_i64()).is_some()
+                && value.get("ts").and_then(|v| v.as_i64()).is_some()
+        })
+        .unwrap_or(false);
+    if !query_ok
+        || !body_ok
+        || !big_referer_matches(&headers, "https://big.bilibili.com/mobile/index")
+    {
+        return Json(json!({ "code": -400, "message": "参数错误" }));
+    }
     let already = shared.0.lock().expect("state").vip_already_signed;
     if already {
         return Json(json!({ "code": -1014, "message": "今日已签到" }));
@@ -612,10 +682,16 @@ async fn manga_clock_info(
     State(shared): State<Shared>,
     uri: Uri,
     headers: HeaderMap,
-) -> Json<Value> {
+) -> (axum::http::StatusCode, Json<Value>) {
     record(&shared, "POST", &uri, &headers);
+    if !manga_headers_ok(&headers) {
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(json!({ "code": "invalid_argument", "msg": "origin or referer rejected" })),
+        );
+    }
     let status = shared.0.lock().expect("state").manga_status;
-    Json(json!({
+    let body = Json(json!({
         "code": 0,
         "msg": "",
         "data": {
@@ -626,22 +702,39 @@ async fn manga_clock_info(
                 { "point": 10, "origin_point": 10, "is_activity": false, "title": "10积分" }
             ]
         }
-    }))
+    }));
+    (axum::http::StatusCode::OK, body)
 }
 
-async fn manga_clock_in(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {
+async fn manga_clock_in(
+    State(shared): State<Shared>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> (axum::http::StatusCode, Json<Value>) {
     record(&shared, "POST", &uri, &headers);
+    if !manga_headers_ok(&headers) || !query_has(&uri, "platform=android") {
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(json!({ "code": "invalid_argument", "msg": "参数错误" })),
+        );
+    }
     let mut s = shared.0.lock().expect("state");
     if s.manga_status == 1 {
         // 已签到时上游返回字符串 code，正好覆盖解析分支
-        return Json(json!({
-            "code": "invalid_argument",
-            "msg": "clockin clockin is duplicate",
-            "meta": { "argument": "clockin" }
-        }));
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(json!({
+                "code": "invalid_argument",
+                "msg": "clockin clockin is duplicate",
+                "meta": { "argument": "clockin" }
+            })),
+        );
     }
     s.manga_status = 1;
-    Json(json!({ "code": 0, "msg": "", "data": {} }))
+    (
+        axum::http::StatusCode::OK,
+        Json(json!({ "code": 0, "msg": "", "data": {} })),
+    )
 }
 
 async fn vip_privilege_my(
@@ -743,6 +836,9 @@ async fn live_silver2coin(
         .collect();
     if form.get("csrf").map(|v| v.as_str()) != Some("test-jct-placeholder") {
         return Json(json!({ "code": -111, "message": "csrf 校验失败", "ttl": 1 }));
+    }
+    if !form.contains_key("visit_id") {
+        return Json(json!({ "code": -400, "message": "缺少 visit_id", "ttl": 1 }));
     }
     let mut s = shared.0.lock().expect("state");
     s.silver_convert_calls += 1;

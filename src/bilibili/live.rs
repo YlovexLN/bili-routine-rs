@@ -210,28 +210,30 @@ impl BiliClient {
         Ok(())
     }
 
-    /// `GET /xlive/revenue/v1/wallet` —— 查询直播钱包（瓜子/硬币）。
+    /// `GET /xlive/revenue/v1/wallet/getStatus` —— 查询直播钱包（瓜子/硬币）。
     ///
     /// 注意：该端点未收录于 bilibili-API-collect，属于社区通用接口，
     /// 因此这里只把它当作**前置校验**：查不到余额就绝不执行兑换。
     pub async fn live_wallet(&self, cookie: &CookieJar) -> AppResult<LiveWallet> {
-        let env: ApiEnvelope<LiveWallet> = self
-            .live_get("/xlive/revenue/v1/wallet", Some(cookie))
-            .await?;
-        BiliClient::unwrap_data("/xlive/revenue/v1/wallet", env)
+        let path = "/xlive/revenue/v1/wallet/getStatus";
+        let env: ApiEnvelope<LiveWallet> = self.live_get(path, Some(cookie)).await?;
+        BiliClient::unwrap_data(path, env)
     }
 
     /// `POST /xlive/revenue/v1/wallet/silver2coin` —— 银瓜子换硬币。
     ///
-    /// 同上：未收录于公开文档，默认关闭（`ENABLE_SILVER2COIN=false`）。
     /// 调用方必须先用 [`BiliClient::live_wallet`] 校验银瓜子余额。
     pub async fn silver_to_coin(&self, cookie: &CookieJar) -> AppResult<SilverToCoinResult> {
         let csrf = cookie.csrf()?;
-        let form = vec![("csrf", csrf.to_string()), ("csrf_token", csrf.to_string())];
-        let env: ApiEnvelope<SilverToCoinResult> = self
-            .live_post_form("/xlive/revenue/v1/wallet/silver2coin", &form, Some(cookie))
-            .await?;
-        BiliClient::unwrap_data("/xlive/revenue/v1/wallet/silver2coin", env)
+        let form = vec![
+            ("csrf", csrf.to_string()),
+            ("csrf_token", csrf.to_string()),
+            ("visit_id", String::new()),
+        ];
+        let path = "/xlive/revenue/v1/wallet/silver2coin";
+        let env: ApiEnvelope<SilverToCoinResult> =
+            self.live_post_form(path, &form, Some(cookie)).await?;
+        BiliClient::unwrap_data(path, env)
     }
 
     /// `GET /xlive/web-ucenter/v1/sign/DoSign` —— 直播签到。

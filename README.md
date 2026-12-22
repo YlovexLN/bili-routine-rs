@@ -94,12 +94,12 @@
 ### 关于「银瓜子换硬币」的说明
 
 这个功能默认**开启**（`[tasks.silver2coin] enabled = true`），但端点来源需要你知道：
-`/xlive/revenue/v1/wallet/silver2coin` 及其余额查询 `/xlive/revenue/v1/wallet`
+`/xlive/revenue/v1/wallet/silver2coin` 及其余额查询 `/xlive/revenue/v1/wallet/getStatus`
 **没有收录在 bilibili-API-collect 里**，属社区通用端点，可能随上游变更。
 
 因此实现上做了两道保护：
 
-1. 先 `GET /xlive/revenue/v1/wallet` 查银瓜子余额，**查不到就中止**，绝不盲换；
+1. 先 `GET /xlive/revenue/v1/wallet/getStatus` 查银瓜子余额，**查不到就中止**，绝不盲换；
 2. 余额 < 700（B 站 1 硬币 = 700 银瓜子）直接跳过，不发兑换请求。
 
 它不消耗真实货币（银瓜子是免费获得的），但会消耗你的银瓜子余额。
