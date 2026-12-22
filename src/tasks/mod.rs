@@ -8,7 +8,10 @@ mod medal;
 
 pub use crate::bilibili::vip::privileges_to_claim;
 pub use coin::{batch_sizes, coins_to_send};
-pub use medal::{filter_medals, like_batches, lit_count, medals_to_light, parse_uid_filter};
+pub use medal::{
+    filter_medals, like_batches, lit_count, medals_needing_intimacy, medals_to_light,
+    parse_uid_filter,
+};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -33,6 +36,8 @@ use crate::store::{account, logs, Account, AccountStatus, LogLevel, RunTrigger, 
 pub struct RunConfig {
     pub delay_min_ms: u64,
     pub delay_max_ms: u64,
+    /// 配置时区（IANA 名称），用于按本地日界判断「今日已完成」。
+    pub timezone: String,
     pub watch_duration_secs: u32,
     pub watch_step_secs: u32,
     pub watch_max_steps: u32,
@@ -218,6 +223,20 @@ impl TaskRunner {
 
         let mut results: Vec<(TaskKind, StepOutcome)> = Vec::new();
         let mut fatal = None;
+        // 当日已成功完成的任务：再次运行时直接跳过，不再发业务请求。
+        // 读取失败只告警，不影响本次运行（仍走上游「先查后做」）。
+        let done_today = match crate::config::parse_tz(&cfg.timezone)
+            .and_then(|tz| logs::local_day_bounds(tz, chrono::Utc::now()))
+            .and_then(|(day_start, day_end)| {
+                logs::completed_today(&self.store, id, day_start, day_end)
+            }) {
+            Ok(list) => list,
+            Err(err) => {
+                tracing::warn!(error = %err, "读取今日已完成任务失败，将不使用本地跳过");
+                Vec::new()
+            }
+        };
+        let done = |kind: TaskKind| done_today.iter().any(|t| t == kind.as_str());
 
         if cancelled.load(Ordering::Relaxed) {
             return Ok(self.finish(
@@ -263,7 +282,10 @@ impl TaskRunner {
         let mut reward_watch = false;
         let mut reward_share = false;
         let mut reward_coins = 0_i64;
-        if fatal.is_none() {
+        let need_reward = (cfg.tasks.watch && !done(TaskKind::Watch))
+            || (cfg.tasks.share && !done(TaskKind::Share))
+            || (cfg.tasks.coin && !done(TaskKind::Coin));
+        if fatal.is_none() && need_reward {
             match self.client.reward_status(&cookie).await {
                 Ok(status) => {
                     reward_watch = status.watch;
@@ -297,7 +319,15 @@ impl TaskRunner {
 
         // 3) 观看
         if fatal.is_none() && cfg.tasks.watch {
-            if reward_watch {
+            if done(TaskKind::Watch) {
+                self.log(
+                    id,
+                    TaskKind::Watch.as_str(),
+                    LogLevel::Skipped,
+                    "今日已完成（本地记录），跳过",
+                );
+                results.push((TaskKind::Watch, StepOutcome::Skipped));
+            } else if reward_watch {
                 self.log(
                     id,
                     TaskKind::Watch.as_str(),
@@ -332,7 +362,15 @@ impl TaskRunner {
 
         // 4) 分享
         if fatal.is_none() && cfg.tasks.share {
-            if reward_share {
+            if done(TaskKind::Share) {
+                self.log(
+                    id,
+                    TaskKind::Share.as_str(),
+                    LogLevel::Skipped,
+                    "今日已完成（本地记录），跳过",
+                );
+                results.push((TaskKind::Share, StepOutcome::Skipped));
+            } else if reward_share {
                 self.log(
                     id,
                     TaskKind::Share.as_str(),
@@ -367,102 +405,162 @@ impl TaskRunner {
 
         // 5) 投币
         if fatal.is_none() && cfg.tasks.coin {
-            self.sleep_step(cfg, cancelled).await;
-            match self.coin(id, &cookie, cfg, balance, reward_coins).await {
-                Ok(outcome) => results.push((TaskKind::Coin, outcome)),
-                Err(err) => {
-                    self.log(
-                        id,
-                        TaskKind::Coin.as_str(),
-                        LogLevel::Failed,
-                        format!("投币失败：{err}"),
-                    );
-                    results.push((TaskKind::Coin, StepOutcome::Failed));
+            if done(TaskKind::Coin) {
+                self.log(
+                    id,
+                    TaskKind::Coin.as_str(),
+                    LogLevel::Skipped,
+                    "今日已完成（本地记录），跳过",
+                );
+                results.push((TaskKind::Coin, StepOutcome::Skipped));
+            } else {
+                self.sleep_step(cfg, cancelled).await;
+                match self.coin(id, &cookie, cfg, balance, reward_coins).await {
+                    Ok(outcome) => results.push((TaskKind::Coin, outcome)),
+                    Err(err) => {
+                        self.log(
+                            id,
+                            TaskKind::Coin.as_str(),
+                            LogLevel::Failed,
+                            format!("投币失败：{err}"),
+                        );
+                        results.push((TaskKind::Coin, StepOutcome::Failed));
+                    }
                 }
             }
         }
 
         // 6) 直播粉丝牌：点亮 / 弹幕 / 点赞（直播间来自账号已有粉丝牌）
         if fatal.is_none() && cfg.tasks.live_medal {
-            self.sleep_step(cfg, cancelled).await;
-            match self.live_medal(id, &cookie, cfg).await {
-                Ok(outcome) => results.push((TaskKind::LiveMedal, outcome)),
-                Err(err) => {
-                    self.log(
-                        id,
-                        TaskKind::LiveMedal.as_str(),
-                        LogLevel::Failed,
-                        format!("点亮粉丝勋章失败：{err}"),
-                    );
-                    results.push((TaskKind::LiveMedal, StepOutcome::Failed));
+            if done(TaskKind::LiveMedal) {
+                self.log(
+                    id,
+                    TaskKind::LiveMedal.as_str(),
+                    LogLevel::Skipped,
+                    "今日已完成（本地记录），跳过",
+                );
+                results.push((TaskKind::LiveMedal, StepOutcome::Skipped));
+            } else {
+                self.sleep_step(cfg, cancelled).await;
+                match self.live_medal(id, &cookie, cfg).await {
+                    Ok(outcome) => results.push((TaskKind::LiveMedal, outcome)),
+                    Err(err) => {
+                        self.log(
+                            id,
+                            TaskKind::LiveMedal.as_str(),
+                            LogLevel::Failed,
+                            format!("点亮粉丝勋章失败：{err}"),
+                        );
+                        results.push((TaskKind::LiveMedal, StepOutcome::Failed));
+                    }
                 }
             }
         }
 
         // 7) 大会员：大积分签到
         if fatal.is_none() && cfg.tasks.vip_sign {
-            self.sleep_step(cfg, cancelled).await;
-            match self.vip_sign(id, &cookie).await {
-                Ok(outcome) => results.push((TaskKind::VipSign, outcome)),
-                Err(err) => {
-                    self.log(
-                        id,
-                        TaskKind::VipSign.as_str(),
-                        LogLevel::Failed,
-                        format!("大会员签到失败：{err}"),
-                    );
-                    results.push((TaskKind::VipSign, StepOutcome::Failed));
+            if done(TaskKind::VipSign) {
+                self.log(
+                    id,
+                    TaskKind::VipSign.as_str(),
+                    LogLevel::Skipped,
+                    "今日已完成（本地记录），跳过",
+                );
+                results.push((TaskKind::VipSign, StepOutcome::Skipped));
+            } else {
+                self.sleep_step(cfg, cancelled).await;
+                match self.vip_sign(id, &cookie).await {
+                    Ok(outcome) => results.push((TaskKind::VipSign, outcome)),
+                    Err(err) => {
+                        self.log(
+                            id,
+                            TaskKind::VipSign.as_str(),
+                            LogLevel::Failed,
+                            format!("大会员签到失败：{err}"),
+                        );
+                        results.push((TaskKind::VipSign, StepOutcome::Failed));
+                    }
                 }
             }
         }
 
         // 8) 哔哩哔哩漫画：每日签到
         if fatal.is_none() && cfg.tasks.manga_sign {
-            self.sleep_step(cfg, cancelled).await;
-            match self.manga_sign(id, &cookie).await {
-                Ok(outcome) => results.push((TaskKind::MangaSign, outcome)),
-                Err(err) => {
-                    self.log(
-                        id,
-                        TaskKind::MangaSign.as_str(),
-                        LogLevel::Failed,
-                        format!("漫画签到失败：{err}"),
-                    );
-                    results.push((TaskKind::MangaSign, StepOutcome::Failed));
+            if done(TaskKind::MangaSign) {
+                self.log(
+                    id,
+                    TaskKind::MangaSign.as_str(),
+                    LogLevel::Skipped,
+                    "今日已完成（本地记录），跳过",
+                );
+                results.push((TaskKind::MangaSign, StepOutcome::Skipped));
+            } else {
+                self.sleep_step(cfg, cancelled).await;
+                match self.manga_sign(id, &cookie).await {
+                    Ok(outcome) => results.push((TaskKind::MangaSign, outcome)),
+                    Err(err) => {
+                        self.log(
+                            id,
+                            TaskKind::MangaSign.as_str(),
+                            LogLevel::Failed,
+                            format!("漫画签到失败：{err}"),
+                        );
+                        results.push((TaskKind::MangaSign, StepOutcome::Failed));
+                    }
                 }
             }
         }
 
         // 9) 大会员：领取月度权益（B币券、漫画福利券等）
         if fatal.is_none() && cfg.tasks.vip_privilege {
-            self.sleep_step(cfg, cancelled).await;
-            match self.vip_privilege(id, &cookie, cfg).await {
-                Ok(outcome) => results.push((TaskKind::VipPrivilege, outcome)),
-                Err(err) => {
-                    self.log(
-                        id,
-                        TaskKind::VipPrivilege.as_str(),
-                        LogLevel::Failed,
-                        format!("领取大会员权益失败：{err}"),
-                    );
-                    results.push((TaskKind::VipPrivilege, StepOutcome::Failed));
+            if done(TaskKind::VipPrivilege) {
+                self.log(
+                    id,
+                    TaskKind::VipPrivilege.as_str(),
+                    LogLevel::Skipped,
+                    "今日已完成（本地记录），跳过",
+                );
+                results.push((TaskKind::VipPrivilege, StepOutcome::Skipped));
+            } else {
+                self.sleep_step(cfg, cancelled).await;
+                match self.vip_privilege(id, &cookie, cfg).await {
+                    Ok(outcome) => results.push((TaskKind::VipPrivilege, outcome)),
+                    Err(err) => {
+                        self.log(
+                            id,
+                            TaskKind::VipPrivilege.as_str(),
+                            LogLevel::Failed,
+                            format!("领取大会员权益失败：{err}"),
+                        );
+                        results.push((TaskKind::VipPrivilege, StepOutcome::Failed));
+                    }
                 }
             }
         }
 
         // 10) 银瓜子换硬币（默认关闭，且必须先查到余额）
         if fatal.is_none() && cfg.tasks.silver2coin {
-            self.sleep_step(cfg, cancelled).await;
-            match self.silver2coin(id, &cookie).await {
-                Ok(outcome) => results.push((TaskKind::Silver2Coin, outcome)),
-                Err(err) => {
-                    self.log(
-                        id,
-                        TaskKind::Silver2Coin.as_str(),
-                        LogLevel::Failed,
-                        format!("银瓜子换硬币失败：{err}"),
-                    );
-                    results.push((TaskKind::Silver2Coin, StepOutcome::Failed));
+            if done(TaskKind::Silver2Coin) {
+                self.log(
+                    id,
+                    TaskKind::Silver2Coin.as_str(),
+                    LogLevel::Skipped,
+                    "今日已完成（本地记录），跳过",
+                );
+                results.push((TaskKind::Silver2Coin, StepOutcome::Skipped));
+            } else {
+                self.sleep_step(cfg, cancelled).await;
+                match self.silver2coin(id, &cookie).await {
+                    Ok(outcome) => results.push((TaskKind::Silver2Coin, outcome)),
+                    Err(err) => {
+                        self.log(
+                            id,
+                            TaskKind::Silver2Coin.as_str(),
+                            LogLevel::Failed,
+                            format!("银瓜子换硬币失败：{err}"),
+                        );
+                        results.push((TaskKind::Silver2Coin, StepOutcome::Failed));
+                    }
                 }
             }
         }
@@ -496,17 +594,27 @@ impl TaskRunner {
 
         // 12) B 币券充电（默认关；没有可用券就跳过）
         if fatal.is_none() && cfg.tasks.charge {
-            self.sleep_step(cfg, cancelled).await;
-            match self.charge(id, &cookie, cfg).await {
-                Ok(outcome) => results.push((TaskKind::Charge, outcome)),
-                Err(err) => {
-                    self.log(
-                        id,
-                        TaskKind::Charge.as_str(),
-                        LogLevel::Failed,
-                        format!("充电失败：{err}"),
-                    );
-                    results.push((TaskKind::Charge, StepOutcome::Failed));
+            if done(TaskKind::Charge) {
+                self.log(
+                    id,
+                    TaskKind::Charge.as_str(),
+                    LogLevel::Skipped,
+                    "今日已完成（本地记录），跳过",
+                );
+                results.push((TaskKind::Charge, StepOutcome::Skipped));
+            } else {
+                self.sleep_step(cfg, cancelled).await;
+                match self.charge(id, &cookie, cfg).await {
+                    Ok(outcome) => results.push((TaskKind::Charge, outcome)),
+                    Err(err) => {
+                        self.log(
+                            id,
+                            TaskKind::Charge.as_str(),
+                            LogLevel::Failed,
+                            format!("充电失败：{err}"),
+                        );
+                        results.push((TaskKind::Charge, StepOutcome::Failed));
+                    }
                 }
             }
         }
@@ -715,6 +823,7 @@ impl TaskRunner {
 
         let lit = lit_count(&selected);
         let targets = medals_to_light(&selected);
+        let intimacy = medals_needing_intimacy(&selected);
         self.log(
             account_id,
             TaskKind::LiveMedal.as_str(),
@@ -765,14 +874,34 @@ impl TaskRunner {
 
         // ---- 2) 按牌子对应的直播间发弹幕 / 点赞 ----
         let (danmaku_ok, danmaku_skip) = if cfg.danmaku_enabled {
-            self.medal_rooms_danmaku(account_id, cookie, cfg, &selected)
-                .await
+            if intimacy.is_empty() {
+                self.log(
+                    account_id,
+                    TaskKind::LiveMedal.as_str(),
+                    LogLevel::Skipped,
+                    "所选粉丝牌今日亲密度已满，跳过弹幕",
+                );
+                (0, 0)
+            } else {
+                self.medal_rooms_danmaku(account_id, cookie, cfg, &intimacy)
+                    .await
+            }
         } else {
             (0, 0)
         };
         let (like_ok, like_skip) = if cfg.live_like_enabled {
-            self.medal_rooms_like(account_id, cookie, cfg, &selected)
-                .await
+            if intimacy.is_empty() {
+                self.log(
+                    account_id,
+                    TaskKind::LiveMedal.as_str(),
+                    LogLevel::Skipped,
+                    "所选粉丝牌今日亲密度已满，跳过点赞",
+                );
+                (0, 0)
+            } else {
+                self.medal_rooms_like(account_id, cookie, cfg, &intimacy)
+                    .await
+            }
         } else {
             (0, 0)
         };
@@ -791,7 +920,7 @@ impl TaskRunner {
             parts.push(format!("点赞 {like_ok} 个直播间，跳过 {like_skip} 个"));
         }
 
-        let nothing_done = lit_ok == 0 && danmaku_ok == 0 && like_ok == 0 && !targets.is_empty();
+        let nothing_done = lit_ok == 0 && danmaku_ok == 0 && like_ok == 0;
         if parts.is_empty() || nothing_done {
             self.log(
                 account_id,
@@ -1096,7 +1225,7 @@ impl TaskRunner {
                     self.log(
                         account_id,
                         TaskKind::VipPrivilege.as_str(),
-                        LogLevel::Success,
+                        LogLevel::Info,
                         format!("已领取「{label}」（type={kind}）"),
                     );
                 }
@@ -1124,6 +1253,15 @@ impl TaskRunner {
             }
         }
 
+        if claimed == 0 {
+            self.log(
+                account_id,
+                TaskKind::VipPrivilege.as_str(),
+                LogLevel::Skipped,
+                "权益此前已领取，跳过",
+            );
+            return Ok(StepOutcome::Skipped);
+        }
         self.log(
             account_id,
             TaskKind::VipPrivilege.as_str(),
@@ -1196,7 +1334,7 @@ impl TaskRunner {
                     self.log(
                         account_id,
                         TaskKind::Unfollow.as_str(),
-                        LogLevel::Success,
+                        LogLevel::Info,
                         format!("已取关 mid={fid}"),
                     );
                 }
@@ -1372,6 +1510,7 @@ mod tests {
         RunConfig {
             delay_min_ms: 0,
             delay_max_ms: 0,
+            timezone: "Asia/Shanghai".to_string(),
             watch_duration_secs: 60,
             watch_step_secs: 15,
             watch_max_steps: 10,

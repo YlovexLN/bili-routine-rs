@@ -90,6 +90,11 @@ pub fn lit_count(items: &[LiveMedalItem]) -> usize {
     items.iter().filter(|m| m.lit()).count()
 }
 
+/// 挑出今日亲密度未满的粉丝牌（用于弹幕 / 点赞）。
+pub fn medals_needing_intimacy(items: &[LiveMedalItem]) -> Vec<LiveMedalItem> {
+    items.iter().filter(|m| !m.today_full()).cloned().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,6 +161,21 @@ mod tests {
             medal(3, false, 0, 0),
         ];
         assert_eq!(lit_count(&items), 2);
+    }
+
+    #[test]
+    fn intimacy_filter_skips_full_and_keeps_lit() {
+        let items = vec![
+            medal(1, true, 0, 1500),
+            medal(2, true, 1500, 1500),
+            medal(3, false, 0, 1500),
+            medal(4, false, 10, 0),
+        ];
+        let kept: Vec<u64> = medals_needing_intimacy(&items)
+            .iter()
+            .map(|m| m.medal_id)
+            .collect();
+        assert_eq!(kept, vec![1, 3, 4]);
     }
 
     #[test]

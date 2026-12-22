@@ -416,6 +416,7 @@ pub fn run_config_from(settings: &Settings) -> RunConfig {
     RunConfig {
         delay_min_ms: settings.network.delay_min_secs * 1_000,
         delay_max_ms: settings.network.delay_max_secs * 1_000,
+        timezone: settings.timezone.clone(),
         watch_duration_secs: t.daily.watch_duration_secs,
         watch_step_secs: t.daily.watch_step_secs,
         watch_max_steps: t.daily.watch_max_steps,

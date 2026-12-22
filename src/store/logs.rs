@@ -180,6 +180,30 @@ pub fn completed_today(
     })
 }
 
+/// 计算 `now` 在指定时区下所在自然日的 UTC 半开区间 `[day_start, day_end)`。
+///
+/// “今日已完成”必须按配置时区的本地日界统计，而不是 UTC 日界；
+/// 否则在本地 00:00–08:00（如 Asia/Shanghai）会查到前一天的记录。
+pub fn local_day_bounds(
+    tz: chrono_tz::Tz,
+    now: DateTime<Utc>,
+) -> AppResult<(DateTime<Utc>, DateTime<Utc>)> {
+    use chrono::{NaiveTime, TimeZone};
+    let today = now.with_timezone(&tz).date_naive();
+    let next = today
+        .succ_opt()
+        .ok_or_else(|| crate::error::AppError::Config("无法计算本地日期".into()))?;
+    let day_start = tz
+        .from_local_datetime(&today.and_time(NaiveTime::MIN))
+        .earliest()
+        .ok_or_else(|| crate::error::AppError::Config("无法计算本地日界".into()))?;
+    let day_end = tz
+        .from_local_datetime(&next.and_time(NaiveTime::MIN))
+        .earliest()
+        .ok_or_else(|| crate::error::AppError::Config("无法计算本地日界".into()))?;
+    Ok((day_start.with_timezone(&Utc), day_end.with_timezone(&Utc)))
+}
+
 pub fn start_run(store: &Store, account_id: i64, trigger: RunTrigger) -> AppResult<i64> {
     store.with_conn(move |conn| {
         conn.execute(

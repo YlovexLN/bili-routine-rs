@@ -15,6 +15,7 @@ fn run_config() -> RunConfig {
         // 测试里把延迟压到 0，否则一次运行要几十秒
         delay_min_ms: 0,
         delay_max_ms: 0,
+        timezone: "Asia/Shanghai".to_string(),
         watch_duration_secs: 30,
         watch_step_secs: 15,
         watch_max_steps: 2,
@@ -944,4 +945,211 @@ async fn charge_insufficient_is_skipped_not_failed() {
 
     // status=-4（B币不足）属于“没做成”，记 skipped 而不是 failed
     assert_eq!(outcome_of(&summary, "charge"), Some(StepOutcome::Skipped));
+}
+
+#[tokio::test]
+async fn live_medal_danmaku_skips_full_intimacy_rooms() {
+    let mock = MockServer::start_with(MockState {
+        medals: vec![(1, 1), (2, 1)],
+        medal_today_full: vec![1],
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.danmaku_enabled = true;
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+    assert_eq!(
+        outcome_of(&summary, "live_medal"),
+        Some(StepOutcome::Success)
+    );
+    let rooms: Vec<u64> = mock
+        .snapshot()
+        .danmaku_sent
+        .iter()
+        .map(|(r, _)| *r)
+        .collect();
+    assert_eq!(rooms, vec![1002u64], "亲密度已满的牌子不应再发弹幕");
+}
+
+#[tokio::test]
+async fn live_medal_all_rooms_full_is_skipped() {
+    let mock = MockServer::start_with(MockState {
+        medals: vec![(1, 1), (2, 1)],
+        medal_today_full: vec![1, 2],
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.danmaku_enabled = true;
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+    assert_eq!(
+        outcome_of(&summary, "live_medal"),
+        Some(StepOutcome::Skipped)
+    );
+    assert_eq!(mock.count("/msg/send"), 0);
+}
+
+#[tokio::test]
+async fn vip_privilege_race_already_claimed_is_skipped() {
+    let mock = MockServer::start_with(MockState {
+        vip_privileges: vec![(1, 0)],
+        vip_receive_already: true,
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+    assert_eq!(
+        outcome_of(&summary, "vip_privilege"),
+        Some(StepOutcome::Skipped)
+    );
+    assert_eq!(mock.snapshot().privilege_claims, vec![1]);
+}
+
+#[tokio::test]
+async fn silver2coin_not_converted_twice_same_day() {
+    let mock = MockServer::start_with(MockState {
+        silver: 1400,
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let first = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("first");
+    assert_eq!(
+        outcome_of(&first, "silver2coin"),
+        Some(StepOutcome::Success)
+    );
+    assert_eq!(mock.snapshot().silver_convert_calls, 1);
+    assert_eq!(mock.count("/xlive/revenue/v1/wallet/getStatus"), 1);
+
+    let second = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("second");
+    assert_eq!(
+        outcome_of(&second, "silver2coin"),
+        Some(StepOutcome::Skipped)
+    );
+    assert_eq!(
+        mock.snapshot().silver_convert_calls,
+        1,
+        "同一天不应重复兑换"
+    );
+    assert_eq!(
+        mock.count("/xlive/revenue/v1/wallet/getStatus"),
+        1,
+        "本地跳过不应再查钱包"
+    );
+}
+
+#[tokio::test]
+async fn second_run_same_day_skips_completed_tasks() {
+    let mock = MockServer::start_with(MockState {
+        medals: vec![(1, 0)],
+        vip_privileges: vec![(1, 0)],
+        manga_status: 0,
+        silver: 700,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let cfg = run_config();
+
+    let first = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("first");
+    for task in [
+        "watch",
+        "share",
+        "coin",
+        "live_medal",
+        "vip_sign",
+        "manga_sign",
+        "vip_privilege",
+        "silver2coin",
+    ] {
+        assert_eq!(
+            outcome_of(&first, task),
+            Some(StepOutcome::Success),
+            "首跑 {task} 应成功"
+        );
+    }
+    let paths = [
+        "/x/click-interface/web/heartbeat",
+        "/x/web-interface/share/add",
+        "/x/web-interface/coin/add",
+        "/xlive/web-room/v1/fansMedal/wear",
+        "/pgc/activity/score/task/sign2",
+        "/twirp/activity.v1.Activity/ClockIn",
+        "/x/vip/privilege/receive",
+        "/xlive/revenue/v1/wallet/silver2coin",
+        "/x/member/web/exp/reward",
+    ];
+    let before: Vec<usize> = paths.iter().map(|p| mock.count(p)).collect();
+
+    let second = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("second");
+    for task in [
+        "watch",
+        "share",
+        "coin",
+        "live_medal",
+        "vip_sign",
+        "manga_sign",
+        "vip_privilege",
+        "silver2coin",
+    ] {
+        assert_eq!(
+            outcome_of(&second, task),
+            Some(StepOutcome::Skipped),
+            "次跑 {task} 应跳过"
+        );
+    }
+    let after: Vec<usize> = paths.iter().map(|p| mock.count(p)).collect();
+    assert_eq!(before, after, "同日次跑不应再发业务请求");
 }

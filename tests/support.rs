@@ -137,6 +137,8 @@ pub struct MockState {
     pub coin_limit_reached: bool,
     /// 粉丝勋章：要返回的列表（`(medal_id, is_lighted)`）
     pub medals: Vec<(u64, i64)>,
+    /// 今日亲密度已满的粉丝勋章 id（mock 返回 `today_feed = day_limit`）
+    pub medal_today_full: Vec<u64>,
     /// 收到 wear 请求时记录的 medal_id
     pub wear_calls: Vec<u64>,
     /// 直播签到状态：0 未签到，1 已签到
@@ -151,6 +153,8 @@ pub struct MockState {
     pub vip_is_vip: bool,
     /// 大会员权益列表 `(type, state)`
     pub vip_privileges: Vec<(i64, i64)>,
+    /// 无论列表状态如何，领取接口都返回 69801（模拟竞态）
+    pub vip_receive_already: bool,
     /// 直播钱包银瓜子余额
     pub silver: i64,
     /// 银瓜子换硬币被调用的次数
@@ -185,6 +189,7 @@ impl Default for MockState {
             coin_add_calls: 0,
             coin_limit_reached: false,
             medals: Vec::new(),
+            medal_today_full: Vec::new(),
             wear_calls: Vec::new(),
             live_sign_status: 1,
             live_sign_offline: false,
@@ -192,6 +197,7 @@ impl Default for MockState {
             manga_status: 1,
             vip_is_vip: true,
             vip_privileges: Vec::new(),
+            vip_receive_already: false,
             silver: 0,
             silver_convert_calls: 0,
             privilege_claims: Vec::new(),
@@ -469,7 +475,10 @@ async fn qr_poll(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> 
 
 async fn live_medals(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {
     record(&shared, "GET", &uri, &headers);
-    let medals = shared.0.lock().expect("state").medals.clone();
+    let (medals, full) = {
+        let s = shared.0.lock().expect("state");
+        (s.medals.clone(), s.medal_today_full.clone())
+    };
     let items: Vec<Value> = medals
         .iter()
         .enumerate()
@@ -481,7 +490,7 @@ async fn live_medals(State(shared): State<Shared>, uri: Uri, headers: HeaderMap)
                 "level": 5 + idx as i64,
                 "intimacy": 100,
                 "next_intimacy": 200,
-                "today_feed": 0,
+                "today_feed": if full.contains(id) { 1500 } else { 0 },
                 "day_limit": 1500,
                 "roomid": 1000 + id,
                 "target_id": 9000 + id,
@@ -794,6 +803,9 @@ async fn vip_privilege_receive(
     let kind: i64 = form.get("type").and_then(|v| v.parse().ok()).unwrap_or(-1);
     let mut s = shared.0.lock().expect("state");
     s.privilege_claims.push(kind);
+    if s.vip_receive_already {
+        return Json(json!({ "code": 69801, "message": "你已领取过该权益", "ttl": 1 }));
+    }
     // 把列表中对应项标记为已兑换，重复领取会返回 69801
     let mut already = false;
     for (k, state) in s.vip_privileges.iter_mut() {
