@@ -1,0 +1,86 @@
+# 开发
+
+## 本地运行与测试
+
+```bash
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cp config.example.toml config.toml      # 可选：不复制则全部用内置默认值
+export ENCRYPTION_KEY=$(openssl rand -hex 32)   # 必填，且只走环境变量
+cargo run                                        # 默认监听 0.0.0.0:23386
+```
+
+目录结构与编码规范见 [`AGENTS.md`](../AGENTS.md)。
+
+- 集成测试使用**本地 mock** 的 B 站服务端（`tests/support.rs`），不会访问真实接口。
+- 单元测试在各自模块内（`#[cfg(test)] mod tests`）与 `src/selftests/`。
+- 前端产物在 `static/`，由 Vite 生成；依赖清单见 `web/package.json` 与 `web/pnpm-lock.yaml`。
+- 测试与构建脚本都不需要联网（依赖已固定，见 `Cargo.lock`）。
+- `.vscode/` 里已备好 rust-analyzer 设置、构建/测试/运行任务与调试配置；调试用的 `ENCRYPTION_KEY` / `WEBUI_TOKEN` 从**你自己的环境变量**读取，不会写进仓库。
+- 在本机（Windows）构建与测试前，先按 [`team-build.md`](team-build.md) 设置本地工具链环境变量（`.tools/` 缓存、`rustup run stable-gnu`、`--offline`）。
+- 本地自检 Agent 资产（等价于 CI 的 `agent-assets` 任务）：
+
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-agent-assets.ps1
+  ```
+
+## 前端开发
+
+WebUI 是 **React 18 + TypeScript** 单页应用，用 Vite 6 构建；产物输出到 `static/`，由 `rust-embed` 编进二进制，因此**构建 Rust 时不需要 Node**。
+
+| 用途 | 选型 | 说明 |
+| --- | --- | --- |
+| 框架 | React 18 + TypeScript（严格模式） | 源码在 `web/src/` |
+| 构建 | Vite 6，`base=/assets/` | 产物直接输出到 `../static/` |
+| 样式 | Tailwind CSS **v4** | CSS-first 配置，**没有** `tailwind.config.js` |
+| 组件 | shadcn/ui | 源码在 `web/src/components/ui/` |
+| 图标 | Lucide React | — |
+| 路由 | 自研极简 history 路由 | `web/src/components/layout/router.tsx`，不用 react-router |
+
+主题令牌定义在 `web/src/index.css` 的 `@theme inline` 里，是 CSS 变量而不是 JS 配置。新增颜色必须同时写 `:root` 与 `.dark` 两套值并在 `@theme inline` 映射 `--color-*`，否则 Tailwind 不会生成对应类名。
+
+### 为什么产物要提交
+
+`static/` 是构建产物，但**必须提交进 git**：项目主打「单二进制、`cargo build` 不依赖 Node」，`rust-embed` 直接把 `static/` 编进二进制，Docker 镜像因此只有 distroless + 一个二进制。
+
+代价是：**改了前端源码必须手动重建产物**，否则嵌入的还是旧资产。
+
+### 改了前端之后
+
+```bash
+cd web
+pnpm add <包名>         # 加依赖用这个，不要全量 pnpm install
+pnpm exec tsc --noEmit  # 类型检查
+pnpm exec vite build    # 产物输出到 ../static/
+```
+
+然后把 `static/` 里的新产物与源码**一起提交**，再 `cargo build` 让新资产嵌入二进制。仅跑 `vite build` 不重新 `cargo build` 的话，页面不会变化。
+
+## 新增一个可配置项时
+
+按顺序改这几处，避免文档与代码分叉：
+
+1. `src/config.rs`：结构体字段 + `Default` 实现 + 需要时的 `validate()`；
+2. `config.example.toml`：加键 + 中文注释（字段名必须与结构体一致）；
+3. WebUI：`/tasks` 页的任务字段（`web/src/pages/TasksPage.tsx` 的 `TASK_META` / `TASK_FIELDS`）或 `/settings` 的设置页；
+4. 配置文档：[`docs/configuration.md`](configuration.md) 的配置表。
+
+## 在 VS Code 中使用
+
+1. 安装推荐扩展（打开仓库时会提示）：`rust-analyzer`、`Even Better TOML`、`Dependi`。
+2. `Ctrl+Shift+B` 运行默认构建任务（`cargo build --release`）。
+3. 命令面板 → `Tasks: Run Task` 可跑 `cargo test` / `cargo clippy` / `cargo fmt` / `docker compose up (build)` / 资产自检。
+4. 调试：先把 `ENCRYPTION_KEY`（以及可选的 `WEBUI_TOKEN`）设为系统环境变量，然后 F5 启动 `.vscode/launch.json` 里的「调试 bili-routine-rs」。
+
+## AI 代理开发说明
+
+仓库面向 AI 编码代理做了专门约定：
+
+- [`AGENTS.md`](../AGENTS.md)：项目目标、硬性约束、技术栈、配置优先级、常用命令、编码规范、Agent 工作流与完成定义（DoD）。
+- [`.agents/`](../.agents/README.md)：规则与检查表索引
+  - [`.agents/rules/rust.md`](../.agents/rules/rust.md)、[`.agents/rules/security.md`](../.agents/rules/security.md)、[`.agents/rules/bilibili-api.md`](../.agents/rules/bilibili-api.md)、[`.agents/rules/license.md`](../.agents/rules/license.md)
+  - [`.agents/prompts/implement-task.md`](../.agents/prompts/implement-task.md)
+  - [`.agents/checklists/release.md`](../.agents/checklists/release.md)、[`.agents/checklists/security.md`](../.agents/checklists/security.md)
+
+代理在开始任务前应先读 `.agents/rules/`，提交前按 `.agents/checklists/` 自查；CI 会校验 `AGENTS.md` 与 `.agents/` 结构是否完整。
