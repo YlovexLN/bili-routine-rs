@@ -18,7 +18,8 @@ pub use cookie::{random_buvid3, CookieJar};
 use std::time::Duration;
 
 use reqwest::header::{
-    HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, COOKIE, ORIGIN, REFERER, USER_AGENT,
+    HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, COOKIE, ORIGIN, REFERER, SET_COOKIE,
+    USER_AGENT,
 };
 use reqwest::Client;
 
@@ -264,6 +265,22 @@ impl BiliClient {
         query: &[(&str, String)],
         cookie: Option<&CookieJar>,
     ) -> AppResult<T> {
+        let (data, _) = self
+            .passport_get_json_with_cookies(path, query, cookie)
+            .await?;
+        Ok(data)
+    }
+
+    /// 通行证接口，同时返回响应头里的 `Set-Cookie` 名值对。
+    ///
+    /// 扫码登录成功时，B 站可能只把部分 Cookie（例如 `bili_jct`）放在
+    /// `Set-Cookie` 响应头里，`data.url` 的查询串并不完整；两者要合并使用。
+    pub(crate) async fn passport_get_json_with_cookies<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        cookie: Option<&CookieJar>,
+    ) -> AppResult<(T, Vec<(String, String)>)> {
         let headers = self.headers(cookie)?;
         let response = self
             .http
@@ -272,7 +289,9 @@ impl BiliClient {
             .query(query)
             .send()
             .await?;
-        Self::decode::<T>(path, response).await
+        let set_cookies = parse_set_cookie_pairs(response.headers());
+        let data = Self::decode::<T>(path, response).await?;
+        Ok((data, set_cookies))
     }
 
     async fn decode<T: serde::de::DeserializeOwned>(
@@ -306,6 +325,20 @@ impl BiliClient {
             Err(map_api_error(path, envelope.code, &envelope.message))
         }
     }
+}
+
+/// 从响应的 `Set-Cookie` 头里提取 `name=value` 对（只取分号前的部分，忽略
+/// `Path` / `Domain` 等属性）。值保留上游原样，不做百分号解码，方便直接拼回 Cookie 头。
+fn parse_set_cookie_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
+    headers
+        .get_all(SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .filter_map(|raw| raw.split(';').next())
+        .filter_map(|pair| pair.trim().split_once('='))
+        .map(|(name, value)| (name.trim().to_string(), value.trim().to_string()))
+        .filter(|(name, _)| !name.is_empty())
+        .collect()
 }
 
 /// 把 B 站业务码映射为领域错误。登录失效（-101 / -111）需要重新扫码。
@@ -357,5 +390,28 @@ mod tests {
             BiliClient::unwrap_data("/p", bad),
             Err(AppError::Relogin(_))
         ));
+    }
+
+    #[test]
+    fn parses_set_cookie_headers() {
+        let mut headers = HeaderMap::new();
+        headers.append(
+            SET_COOKIE,
+            HeaderValue::from_static("bili_jct=test-jct-placeholder; Path=/; Domain=bilibili.com"),
+        );
+        headers.append(
+            SET_COOKIE,
+            HeaderValue::from_static("SESSDATA=test-sessdata%2Cplaceholder; HttpOnly"),
+        );
+        let pairs = parse_set_cookie_pairs(&headers);
+        let map: std::collections::HashMap<_, _> = pairs.into_iter().collect();
+        assert_eq!(
+            map.get("bili_jct").map(String::as_str),
+            Some("test-jct-placeholder")
+        );
+        assert_eq!(
+            map.get("SESSDATA").map(String::as_str),
+            Some("test-sessdata%2Cplaceholder")
+        );
     }
 }

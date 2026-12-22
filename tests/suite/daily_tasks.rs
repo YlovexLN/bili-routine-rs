@@ -287,7 +287,10 @@ async fn qr_login_flow_yields_cookie() {
     ));
     let cookie = outcome.cookie.expect("cookie");
     assert_eq!(cookie.dede_user_id, "10086");
-    // 瑙ｅ嚭鐨?Cookie 鑳界洿鎺ョ敤浜?nav
+    // bili_jct 来自响应头 Set-Cookie（data.url 里没有）
+    let cookie_header = cookie.header_value().expect("cookie header");
+    assert!(cookie_header.contains("bili_jct=test-jct-placeholder"));
+    // 解出的 Cookie 能直接用于 nav
     let nav = client.require_login(&cookie).await.expect("nav");
     assert_eq!(nav.mid, 10086);
 }

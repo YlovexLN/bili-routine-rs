@@ -7,7 +7,9 @@
 use std::sync::{Arc, Mutex};
 
 use axum::extract::State;
-use axum::http::{HeaderMap, Uri};
+use axum::http::header::SET_COOKIE;
+use axum::http::{HeaderMap, HeaderValue, Uri};
+use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use bili_routine_rs::bilibili::BiliClient;
@@ -440,19 +442,25 @@ async fn qr_generate(State(shared): State<Shared>, uri: Uri, headers: HeaderMap)
     }))
 }
 
-async fn qr_poll(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {
+async fn qr_poll(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> impl IntoResponse {
     record(&shared, "GET", &uri, &headers);
-    Json(json!({
+    // 模拟上游现状：`bili_jct` 只在 Set-Cookie 响应头里，`data.url` 中缺失。
+    let resp_headers = [(
+        SET_COOKIE,
+        HeaderValue::from_static("bili_jct=test-jct-placeholder; Path=/; Domain=bilibili.com"),
+    )];
+    let body = Json(json!({
         "code": 0,
         "message": "0",
         "data": {
-            "url": "https://passport.bilibili.com/x/passport-login/web/crossDomain?DedeUserID=10086&SESSDATA=test-sessdata-placeholder&bili_jct=test-jct-placeholder&Buvid3=TESTBUVID3PLACEHOLDER",
+            "url": "https://passport.bilibili.com/x/passport-login/web/crossDomain?DedeUserID=10086&SESSDATA=test-sessdata-placeholder&Buvid3=TESTBUVID3PLACEHOLDER",
             "refresh_token": "test-refresh-token-placeholder",
             "timestamp": 1700000000,
             "code": 0,
             "message": ""
         }
-    }))
+    }));
+    (resp_headers, body)
 }
 
 async fn live_medals(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {

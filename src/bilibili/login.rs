@@ -71,8 +71,8 @@ impl BiliClient {
 
     /// `GET https://passport.bilibili.com/x/passport-login/web/qrcode/poll`
     pub async fn poll_qr(&self, qrcode_key: &str) -> AppResult<PollOutcome> {
-        let env: ApiEnvelope<QrPollData> = self
-            .passport_get_json(
+        let (env, set_cookies): (ApiEnvelope<QrPollData>, _) = self
+            .passport_get_json_with_cookies(
                 "/x/passport-login/web/qrcode/poll",
                 &[("qrcode_key", qrcode_key.to_string())],
                 None,
@@ -90,15 +90,24 @@ impl BiliClient {
         let data = env.data;
         match data.code {
             0 => {
-                let pairs = super::model::parse_login_cookie(&data.url);
-                if pairs.is_empty() {
+                let url_pairs = super::model::parse_login_cookie(&data.url);
+                if url_pairs.is_empty() && set_cookies.is_empty() {
                     return Err(AppError::Upstream("登录成功但未返回 Cookie".into()));
                 }
-                let map: HashMap<String, String> = pairs.clone().into_iter().collect();
-                if !map.contains_key("SESSDATA") || !map.contains_key("bili_jct") {
+                // 以 `Set-Cookie` 响应头为准（它通常更完整，包含 bili_jct 等字段），
+                // 再用 `data.url` 查询串补缺；两边任一方缺失都不应直接判定失败。
+                let mut map: HashMap<String, String> = url_pairs.into_iter().collect();
+                for (name, value) in set_cookies {
+                    if !value.is_empty() {
+                        map.insert(name, value);
+                    }
+                }
+                let has_sessdata = map.get("SESSDATA").is_some_and(|value| !value.is_empty());
+                let has_bili_jct = map.get("bili_jct").is_some_and(|value| !value.is_empty());
+                if !has_sessdata || !has_bili_jct {
                     return Err(AppError::Upstream("登录返回的 Cookie 缺少关键字段".into()));
                 }
-                let mut cookie = CookieJar::from_pairs(pairs);
+                let mut cookie = CookieJar::from_pairs(map);
                 if cookie.refresh_token.expose().is_empty() && !data.refresh_token.is_empty() {
                     cookie.refresh_token = crate::error::Secret::new(data.refresh_token);
                 }
