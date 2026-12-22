@@ -11,6 +11,7 @@ import {
   Eye,
   EyeOff,
   Globe2,
+  HeartHandshake,
   Info,
   Languages,
   Loader2,
@@ -32,6 +33,7 @@ import { errorMessage } from '@/api/client';
 import { MASK_KEEP, settingsApi, systemApi } from '@/api/endpoints';
 import type { NotifyConfig, Settings } from '@/api/types';
 import { EmptyState } from '@/components/EmptyState';
+import { MedalListEditor } from '@/components/MedalListEditor';
 import { PageHeader } from '@/components/PageHeader';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -349,9 +351,38 @@ function ThemeTab() {
 
 // ------------------------------------------------------------------ 页面
 
+const SETTINGS_TABS = [
+  'theme',
+  'language',
+  'defaults',
+  'medal-list',
+  'notify',
+  'data',
+  'system',
+] as const;
+
+type SettingsTab = (typeof SETTINGS_TABS)[number];
+
+function initialSettingsTab(): SettingsTab {
+  if (typeof window === 'undefined') return 'theme';
+  const tab = new URLSearchParams(window.location.search).get('tab');
+  return SETTINGS_TABS.includes(tab as SettingsTab) ? (tab as SettingsTab) : 'theme';
+}
+
 export default function SettingsPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+
+  const [tab, setTab] = React.useState<SettingsTab>(initialSettingsTab);
+  const handleTabChange = React.useCallback((next: string) => {
+    if (!SETTINGS_TABS.includes(next as SettingsTab)) return;
+    const value = next as SettingsTab;
+    setTab(value);
+    const url = new URL(window.location.href);
+    if (value === 'theme') url.searchParams.delete('tab');
+    else url.searchParams.set('tab', value);
+    window.history.replaceState(window.history.state, '', url);
+  }, []);
 
   const [draft, setDraft] = React.useState<Settings | null>(null);
   const [dirty, setDirty] = React.useState(false);
@@ -525,6 +556,7 @@ export default function SettingsPage() {
         description: `Cron ${saved.settings.schedule.cron}（${saved.settings.timezone}）· 无需重启进程`,
       });
       void queryClient.invalidateQueries({ queryKey: ['tasks', 'status'] });
+      void queryClient.invalidateQueries({ queryKey: ['tasks', 'config'] });
       void queryClient.invalidateQueries({ queryKey: ['health'] });
     } catch (error) {
       toast.update(id, { variant: 'error', title: '保存失败', description: errorMessage(error) });
@@ -651,7 +683,7 @@ export default function SettingsPage() {
         }
       />
 
-      <Tabs defaultValue="theme">
+      <Tabs value={tab} onValueChange={handleTabChange}>
         <TabsList className="h-auto w-full flex-wrap justify-start sm:w-auto">
           <TabsTrigger value="theme">
             <Palette aria-hidden />
@@ -664,6 +696,10 @@ export default function SettingsPage() {
           <TabsTrigger value="defaults">
             <Sliders aria-hidden />
             默认参数
+          </TabsTrigger>
+          <TabsTrigger value="medal-list">
+            <HeartHandshake aria-hidden />
+            粉丝牌名单
           </TabsTrigger>
           <TabsTrigger value="notify">
             <BellRing aria-hidden />
@@ -1050,6 +1086,26 @@ export default function SettingsPage() {
                 className="max-w-[20rem] font-mono text-[0.75rem]"
               />
             </FormRow>
+          </SectionCard>
+        </TabsContent>
+
+        {/* -------------------------------------------------- 粉丝牌名单 */}
+        <TabsContent value="medal-list" className="flex flex-col gap-4">
+          <SectionCard
+            title="粉丝牌名单"
+            icon={HeartHandshake}
+            description="只列出账号已有粉丝牌对应的主播；白名单非空时只处理白名单，否则跳过黑名单。修改后点击底部「保存设置」生效。"
+          >
+            <MedalListEditor
+              whitelist={settings.tasks.live_medal.whitelist_uids}
+              blacklist={settings.tasks.live_medal.blacklist_uids}
+              onChange={({ whitelist, blacklist }) =>
+                patch((next) => {
+                  next.tasks.live_medal.whitelist_uids = whitelist;
+                  next.tasks.live_medal.blacklist_uids = blacklist;
+                })
+              }
+            />
           </SectionCard>
         </TabsContent>
 

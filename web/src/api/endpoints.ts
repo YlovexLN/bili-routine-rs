@@ -16,6 +16,7 @@ import type {
   ImportAccountsResult,
   LogEntry,
   LoginForm,
+  MedalsData,
   NotifyConfig,
   QrCodeData,
   QrPollData,
@@ -51,6 +52,9 @@ export const accountsApi = {
   setEnabled: (id: number, enabled: boolean) =>
     accountsApi.update(id, { enabled }),
   rename: (id: number, name: string) => accountsApi.update(id, { name }),
+  /** 该账号已有粉丝牌对应的主播，用于设置页的粉丝牌名单选择器。 */
+  medals: async (id: number, signal?: AbortSignal): Promise<MedalsData['medals']> =>
+    (await http.get<MedalsData>(`/accounts/${id}/medals`, { signal })).medals,
 };
 export const loginApi = {
   qrcode: (signal?: AbortSignal) => http.get<QrCodeData>('/login/qrcode', { signal }),

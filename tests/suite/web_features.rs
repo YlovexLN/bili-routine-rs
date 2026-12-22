@@ -1,4 +1,4 @@
-﻿//! 账号分组、批量导入、失败重试、执行耗时这四项后端能力的集成测试。
+//! 账号分组、批量导入、失败重试、执行耗时这四项后端能力的集成测试。
 //!
 //! 全部打到本地 mock（见 `tests/support.rs`），不访问真实 B 站。
 
@@ -17,7 +17,7 @@ use serde_json::json;
 use std::sync::Arc;
 use tower::ServiceExt;
 
-use bili_routine_rs_tests::support::{test_cookie, EnvGuard, MockServer};
+use bili_routine_rs_tests::support::{test_cookie, EnvGuard, MockServer, MockState};
 
 const WEBUI_TOKEN: &str = "test-webui-token-placeholder";
 
@@ -236,6 +236,44 @@ fn temp_store() -> (Store, tempfile::TempDir) {
     let dir = bili_routine_rs_tests::support::project_temp_dir("t");
     let store = Store::open(dir.path().join("bili.db")).expect("store");
     (store, dir)
+}
+
+#[tokio::test]
+async fn account_medals_endpoint_returns_anchor_choices_without_cookie() {
+    let mock = MockServer::start_with(MockState {
+        medals: vec![(1, 0), (2, 1)],
+        ..MockState::default()
+    })
+    .await;
+    let dir = bili_routine_rs_tests::support::project_temp_dir("t");
+    let _env = isolated_env(&dir);
+    let app = build(&mock, &dir);
+
+    let (status, body) = post_json(
+        &app,
+        "/api/accounts",
+        json!({ "cookie": test_cookie(), "name": "名单账号" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "创建失败：{body}");
+    let id = body["data"]["account"]["id"].as_i64().expect("id");
+
+    let (status, body) = get(&app, &format!("/api/accounts/{id}/medals")).await;
+    assert_eq!(status, StatusCode::OK, "读取失败：{body}");
+    let medals = body["data"]["medals"].as_array().expect("medals array");
+    assert_eq!(medals.len(), 2);
+    assert_eq!(medals[0]["uid"], "9001");
+    assert_eq!(medals[0]["name"], "主播1");
+    assert_eq!(medals[0]["level"], 5);
+    assert_eq!(medals[0]["is_lighted"], false);
+    assert_eq!(medals[1]["uid"], "9002");
+    assert_eq!(medals[1]["is_lighted"], true);
+    let text = body.to_string().to_lowercase();
+    assert!(!text.contains("sessdata"), "响应不得包含 Cookie 字段");
+    assert!(!text.contains("cookie"), "响应不得包含 Cookie 字段");
+
+    let (status, _) = get(&app, "/api/accounts/999999/medals").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[test]

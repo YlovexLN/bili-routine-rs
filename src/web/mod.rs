@@ -59,6 +59,7 @@ pub fn router(state: AppState) -> Router {
             delete(api::accounts::delete).patch(api::accounts::patch),
         )
         .route("/accounts/:id/run", post(api::accounts::run))
+        .route("/accounts/:id/medals", get(api::accounts::medals))
         .route("/accounts/import", post(api::accounts::import))
         .route("/login/qrcode", get(api::login::qrcode))
         .route("/login/poll", get(api::login::poll))

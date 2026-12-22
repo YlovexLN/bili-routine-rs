@@ -15,6 +15,7 @@ import {
   Play,
   PlayCircle,
   RefreshCw,
+  Settings2,
   TriangleAlert,
   UserMinus,
 } from 'lucide-react';
@@ -26,12 +27,14 @@ import type {
   Account,
   LogEntry,
   LogLevel,
+  LiveMedalTaskSettings,
   TaskConfigMap,
   TaskId,
   TasksStatusData,
 } from '@/api/types';
 import { TASK_IDS } from '@/api/types';
 import { PageHeader } from '@/components/PageHeader';
+import { useNavigate } from '@/components/layout/router';
 import { Badge } from '@/components/ui/badge';
 import type { BadgeProps } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -49,6 +52,7 @@ import { useToast } from '@/hooks/useToast';
 import { useSse } from '@/hooks/useSse';
 import { cn } from '@/lib/utils';
 import { formatDateTime, formatRelative } from '@/lib/format';
+import { parseUidList } from '@/lib/uidList';
 
 const RECENT_LOG_LIMIT = 500;
 
@@ -97,7 +101,7 @@ const TASK_META: Record<TaskId, TaskMeta> = {
     description:
       '拉取账号已有粉丝牌，按黑白名单与等级阈值筛选后，执行点亮、自定义次数点赞（默认 30 次、上限 1000 次）及可选发弹幕。不送礼物、不产生消费。',
     detail:
-      '填写主播 UID 白名单后只执行白名单内的粉丝牌（黑名单失效）；未填白名单时按黑名单排除。设置「跳过等级」可自动跳过 21 级等已达标的牌子。单房间禁言/未开播只跳过该房间。',
+      '在系统设置中搜索主播名并批量选择白名单/黑名单：白名单非空时只处理白名单，否则跳过黑名单。设置「跳过等级」可自动跳过 21 级等已达标的牌子。单房间禁言/未开播只跳过该房间。',
     category: 'live',
     icon: HeartHandshake,
     risky: true,
@@ -258,22 +262,6 @@ const TASK_FIELDS: Record<TaskId, readonly FieldDef[]> = {
       width: 'narrow',
       min: 0,
       max: 120,
-    },
-    {
-      key: 'whitelist_uids',
-      label: '主播 UID 白名单',
-      hint: '逗号分隔；填写后仅处理白名单内主播（黑名单失效）',
-      kind: 'text',
-      width: 'wide',
-      placeholder: '留空则不启用白名单，例如 12345,67890',
-    },
-    {
-      key: 'blacklist_uids',
-      label: '主播 UID 黑名单',
-      hint: '逗号分隔；白名单为空时跳过这些主播',
-      kind: 'text',
-      width: 'wide',
-      placeholder: '留空则不排除任何主播，例如 12345,67890',
     },
     {
       key: 'room_interval_ms',
@@ -1114,7 +1102,12 @@ interface TaskPanelProps {
 
 function TaskPanel({ meta, panelId, config, runInfo, onSaved }: TaskPanelProps) {
   const { toast } = useToast();
+  const navigate = useNavigate();
   const fields = TASK_FIELDS[meta.id];
+  const liveMedalConfig =
+    meta.id === 'live_medal' ? (config as LiveMedalTaskSettings | undefined) : undefined;
+  const whitelistCount = liveMedalConfig ? parseUidList(liveMedalConfig.whitelist_uids).length : 0;
+  const blacklistCount = liveMedalConfig ? parseUidList(liveMedalConfig.blacklist_uids).length : 0;
   const [draft, setDraft] = useState<DraftValues>(() =>
     config ? pickParams(meta.id, config) : {},
   );
@@ -1169,6 +1162,31 @@ function TaskPanel({ meta, panelId, config, runInfo, onSaved }: TaskPanelProps) 
             <div className="mb-4 flex gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-[0.78125rem] leading-5 text-foreground">
               <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
               <span>{meta.riskNote}</span>
+            </div>
+          ) : null}
+
+          {meta.id === 'live_medal' ? (
+            <div className="mb-4 rounded-md border border-border bg-secondary/40 px-3 py-2.5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[0.8125rem] font-medium text-foreground">主播范围</p>
+                  <p className="mt-1 max-w-[68ch] text-[0.75rem] leading-5 text-muted-foreground">
+                    在系统设置中搜索主播名并批量选择；白名单非空时只处理白名单，否则跳过黑名单。
+                  </p>
+                  <p className="mt-1 text-[0.71875rem] text-muted-foreground">
+                    白名单 {whitelistCount} 位 · 黑名单 {blacklistCount} 位
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => navigate('/settings?tab=medal-list')}
+                  disabled={saving}
+                >
+                  <Settings2 aria-hidden />
+                  选择主播名单
+                </Button>
+              </div>
             </div>
           ) : null}
 

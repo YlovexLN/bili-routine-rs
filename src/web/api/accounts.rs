@@ -4,6 +4,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::bilibili::CookieJar;
@@ -146,6 +147,54 @@ pub async fn create(
         status,
         ok(serde_json::json!({ "account": account, "created": created })),
     ))
+}
+
+/// `GET /api/accounts/:id/medals` —— 该账号已有粉丝牌对应的主播，供粉丝牌名单选择。
+///
+/// 只返回选择器需要的公开字段；Cookie 只在服务端解密使用，绝不回传。
+pub async fn medals(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<Json<ApiOk<serde_json::Value>>> {
+    let secrets = account::load_secrets(&state.store, &state.crypto, id)?;
+    let items = state.client.all_medals(&secrets.cookie).await?;
+    // 按主播 UID 去重；同一主播若出现多条，保留先出现的一条。
+    let mut by_uid: BTreeMap<u64, MedalAnchor> = BTreeMap::new();
+    for medal in items {
+        if medal.target_id == 0 {
+            continue;
+        }
+        let name = medal.anchor_name().trim();
+        let name = if name.is_empty() {
+            format!("UID {}", medal.target_id)
+        } else {
+            name.to_string()
+        };
+        by_uid
+            .entry(medal.target_id)
+            .or_insert_with(|| MedalAnchor {
+                uid: medal.target_id.to_string(),
+                name,
+                level: medal.level,
+                roomid: medal.roomid,
+                is_lighted: medal.lit(),
+            });
+    }
+    Ok(ok(serde_json::json!({
+        "medals": by_uid.into_values().collect::<Vec<_>>()
+    })))
+}
+
+/// 粉丝牌名单选择器中的主播条目。
+#[derive(Debug, Serialize)]
+pub struct MedalAnchor {
+    /// 主播 UID（字符串，与前端账号 UID 类型一致）
+    pub uid: String,
+    /// 主播昵称；上游缺失时回退为 "UID xxxx"
+    pub name: String,
+    pub level: i64,
+    pub roomid: u64,
+    pub is_lighted: bool,
 }
 
 /// `POST /api/accounts/import` —— 批量导入。

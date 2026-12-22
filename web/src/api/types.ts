@@ -74,6 +74,19 @@ export interface AccountPatch {
   cookie?: string;
 }
 
+/** 粉丝牌名单选择器中的主播（来自账号已有粉丝牌）。 */
+export interface MedalAnchor {
+  uid: string;
+  name: string;
+  level: number;
+  roomid: number;
+  is_lighted: boolean;
+}
+
+export interface MedalsData {
+  medals: MedalAnchor[];
+}
+
 export interface CreateAccountRequest {
   cookie?: string;
   qrcode_key?: string;
