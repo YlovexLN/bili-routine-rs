@@ -214,14 +214,6 @@ const TASK_FIELDS: Record<TaskId, readonly FieldDef[]> = {
       min: 0,
       max: 5,
     },
-    {
-      key: 'coin_keep_count',
-      label: '投币后保留硬币',
-      hint: '至少保留的余额，防止把硬币花光',
-      kind: 'number',
-      width: 'narrow',
-      min: 0,
-    },
   ]),
   live_medal: defineFields<'live_medal'>([
     {

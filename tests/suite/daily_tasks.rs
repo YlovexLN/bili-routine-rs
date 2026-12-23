@@ -20,7 +20,6 @@ fn run_config() -> RunConfig {
         watch_step_secs: 15,
         watch_max_steps: 2,
         share_aid: 2,
-        coin_keep_count: 1,
         coin_max_count: 5,
         unfollow_uids: String::new(),
         danmaku_enabled: false,
@@ -199,8 +198,8 @@ async fn coins_are_skipped_when_daily_exp_full() {
 }
 
 #[tokio::test]
-async fn coin_amount_is_minimal_and_never_drains_balance() {
-    // 今日已得 30 经验（还差 2 枚），余额 2 枚且保留 1 枚，因此只能投 1 枚
+async fn coin_amount_is_limited_by_balance_and_can_spend_to_zero() {
+    // 今日已得 30 经验（还差 2 枚），余额正好 2 枚：全部投出，允许余额变 0
     let mock = MockServer::start_with(MockState {
         coin_exp: 30,
         money: 2.0,
@@ -211,18 +210,19 @@ async fn coin_amount_is_minimal_and_never_drains_balance() {
     .await;
     let h = harness(&mock).await;
     let cancelled = AtomicBool::new(false);
-    let mut cfg = run_config();
-    cfg.coin_keep_count = 1;
 
     let summary = h
         .runner
-        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
         .await
         .expect("run");
 
     assert_eq!(outcome_of(&summary, "coin"), Some(StepOutcome::Success));
     let coin_calls = mock.count("/x/web-interface/coin/add");
     assert_eq!(coin_calls, 1);
+    let adds = mock.snapshot().coin_adds;
+    assert_eq!(adds.len(), 1);
+    assert_eq!(adds[0].1, 2, "余额 2 枚时应投 2 枚");
     let text = logs::recent(&h.store, 50)
         .expect("logs")
         .into_iter()
@@ -230,7 +230,7 @@ async fn coin_amount_is_minimal_and_never_drains_balance() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(text.contains("计划投"), "实际日志：{text}");
-    assert!(text.contains("共投 1 枚"), "实际日志：{text}");
+    assert!(text.contains("共投 2 枚"), "实际日志：{text}");
 }
 
 #[tokio::test]

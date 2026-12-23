@@ -276,7 +276,6 @@ export interface DailyTaskSettings {
   watch_step_secs: number;
   watch_max_steps: number;
   share_aid: number;
-  coin_keep_count: number;
   coin_max_count: number;
 }
 

@@ -22,7 +22,7 @@
 4. **前端**用 React + TS + Vite + Tailwind v4 + shadcn/ui + Lucide。不引入 Vue/Svelte 等第二套框架，不引入重型 UI 库。
 5. 不得在日志、数据库明文、提交记录、API 响应中出现 Cookie、SESSDATA、bili_jct、`ENCRYPTION_KEY`、`WEBUI_TOKEN`。
 6. 外部输入必须校验；禁止对用户输入使用 `unwrap` / `expect`。
-7. 投币必须先查 `/x/web-interface/coin/today/exp`，再算投币数量；禁止重复投币、禁止把硬币花光。
+7. 投币必须先查 `/x/web-interface/coin/today/exp`，再算投币数量；禁止重复投币、禁止超出每日上限或余额。
 8. 许可证为 AGPL-3.0-only。修改版本若通过网络向用户提供服务，必须履行 AGPL 第 13 条的源码提供义务。
 9. `.agents/` 与 `docs/` 不参与 Docker 镜像构建，不得包含任何真实密钥。
 10. 配置的唯一事实来源是 `config.toml` 与 `src/config.rs`。环境变量只用于 Docker 覆盖

@@ -45,7 +45,6 @@ pub struct RunConfig {
     pub watch_step_secs: u32,
     pub watch_max_steps: u32,
     pub share_aid: u64,
-    pub coin_keep_count: u32,
     /// 每日累计投币上限（0 = 跳过投币）
     pub coin_max_count: u32,
     /// 批量取关的目标 mid 列表（逗号分隔，仅 ENABLE_UNFOLLOW 打开且手动运行时生效）
@@ -865,22 +864,17 @@ impl TaskRunner {
             );
             return Ok(StepOutcome::Skipped);
         }
-        // 先查今日投币经验，再按每日上限、余额和保留数算本次投几枚
+        // 先查今日投币经验，再按每日上限和余额算本次投几枚
         let today = self.client.coin_today_exp(cookie).await?;
-        let plan = plan_coins(today.exp, balance, cfg.coin_keep_count, cfg.coin_max_count);
+        let plan = plan_coins(today.exp, balance, cfg.coin_max_count);
         let cap = cfg.coin_max_count.min(coin::MAX_DAILY_COINS);
         self.log(
             account_id,
             TaskKind::Coin.as_str(),
             LogLevel::Info,
             format!(
-                "今日投币经验 {}（已投 {} 枚），余额 {:.0}，保留 {} 枚，每日最多 {} 枚，计划投 {} 枚",
-                plan.today_exp,
-                plan.already,
-                balance,
-                cfg.coin_keep_count,
-                cap,
-                plan.to_send
+                "今日投币经验 {}（已投 {} 枚），余额 {:.0}，每日最多 {} 枚，计划投 {} 枚",
+                plan.today_exp, plan.already, balance, cap, plan.to_send
             ),
         );
         if plan.to_send == 0 {
@@ -889,7 +883,7 @@ impl TaskRunner {
             } else if plan.remaining_cap == 0 {
                 "已达到每日最多投币数".to_string()
             } else if plan.spendable == 0 {
-                format!("硬币余额不足（需保留 {} 枚）", cfg.coin_keep_count)
+                "硬币余额不足".to_string()
             } else {
                 "无需投币".to_string()
             };
@@ -945,12 +939,7 @@ impl TaskRunner {
                         );
                         // 34005 可能是当前视频已满，也可能是今日上限；重查一次经验再决定是否结束。
                         if let Ok(latest) = self.client.coin_today_exp(cookie).await {
-                            let latest_plan = plan_coins(
-                                latest.exp,
-                                balance,
-                                cfg.coin_keep_count,
-                                cfg.coin_max_count,
-                            );
+                            let latest_plan = plan_coins(latest.exp, balance, cfg.coin_max_count);
                             if latest.exp >= coin::DAILY_COIN_EXP_CAP
                                 || latest_plan.remaining_cap == 0
                             {
@@ -1915,7 +1904,6 @@ mod tests {
             watch_step_secs: 15,
             watch_max_steps: 10,
             share_aid: 1,
-            coin_keep_count: 1,
             coin_max_count: 5,
             unfollow_uids: String::new(),
             danmaku_enabled: false,

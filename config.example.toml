@@ -48,8 +48,6 @@ watch_max_steps = 20
 share_aid = 1705676063
 # 每日最多投多少枚硬币（0 = 跳过投币；B 站硬上限每天 5 枚）
 coin_max_count = 5
-# 投币后至少保留的硬币数（0 = 不保留）
-coin_keep_count = 1
 
 [tasks.live_medal]
 enabled = true

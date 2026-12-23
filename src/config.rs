@@ -83,7 +83,6 @@ pub struct DailyTaskSettings {
     pub watch_step_secs: u32,
     pub watch_max_steps: u32,
     pub share_aid: u64,
-    pub coin_keep_count: u32,
     /// 每日累计投币上限（0 = 跳过投币），不得超过 B 站硬上限 5 枚。
     pub coin_max_count: u32,
 }
@@ -100,7 +99,6 @@ impl Default for DailyTaskSettings {
             watch_step_secs: 15,
             watch_max_steps: 20,
             share_aid: 1_705_676_063,
-            coin_keep_count: 1,
             coin_max_count: MAX_DAILY_COINS,
         }
     }
@@ -995,18 +993,17 @@ watch_duration_secs = 600
     }
 
     #[test]
-    fn daily_coin_max_defaults_to_five_and_accepts_zero_to_five() {
+    fn daily_coin_max_defaults_to_five_and_old_keep_key_is_ignored() {
         assert_eq!(DailyTaskSettings::default().coin_max_count, 5);
         for value in 0..=MAX_DAILY_COINS {
             let mut s = valid();
             s.tasks.daily.coin_max_count = value;
             assert!(s.validate().is_ok(), "coin_max_count={value} 应合法");
         }
-        // 旧配置没有这个键时回落到默认 5，原有保留值仍独立生效
+        // 旧配置没有这个键时回落到默认 5；已删除的 coin_keep_count 作为未知键被忽略
         let legacy = "[tasks.daily]\ncoin_keep_count = 2\n";
         let parsed = parse_toml(legacy).expect("parse legacy");
         assert_eq!(parsed.tasks.daily.coin_max_count, 5);
-        assert_eq!(parsed.tasks.daily.coin_keep_count, 2);
     }
 
     #[test]
