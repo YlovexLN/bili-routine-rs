@@ -277,6 +277,7 @@ export interface DailyTaskSettings {
   watch_max_steps: number;
   share_aid: number;
   coin_keep_count: number;
+  coin_max_count: number;
 }
 
 export interface LiveMedalTaskSettings {

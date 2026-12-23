@@ -135,11 +135,13 @@ pub struct MockState {
     pub coin_add_calls: u32,
     /// 收到的 coin/add 请求 `(aid, multiply)`
     pub coin_adds: Vec<(u64, u8)>,
-    /// 是否让 coin/add 返回 34005（今日已达上限）
+    /// 是否让所有视频的 coin/add 都返回 34005（模拟连续命中视频上限）
     pub coin_limit_reached: bool,
+    /// 这些视频的 coin/add 返回 34005（该视频已达投币上限）
+    pub coin_video_limit_aids: Vec<u64>,
     /// 让 coin/add 返回指定错误码（例如 -403 账号异常）
     pub coin_reject_code: Option<i64>,
-    /// 这些视频的 coin/add 返回 86002（已投过）
+    /// 这些视频的 coin/add 返回 86002（兼容旧上游的已投过分支）
     pub coin_already_aids: Vec<u64>,
     /// `/x/web-interface/ranking/v2` 返回的视频 aid 列表
     pub ranking_aids: Vec<u64>,
@@ -202,6 +204,7 @@ impl Default for MockState {
             coin_add_calls: 0,
             coin_adds: Vec::new(),
             coin_limit_reached: false,
+            coin_video_limit_aids: Vec::new(),
             coin_reject_code: None,
             coin_already_aids: Vec::new(),
             ranking_aids: vec![2001, 2002, 2003, 2004, 2005],
@@ -518,7 +521,7 @@ async fn coin_add(
         .and_then(|v| v.parse::<u8>().ok())
         .unwrap_or(0);
     let mut s = shared.0.lock().expect("state");
-    if s.coin_limit_reached {
+    if s.coin_limit_reached || s.coin_video_limit_aids.contains(&aid) {
         return Json(json!({ "code": 34005, "message": "超过投币上限", "data": null }));
     }
     if let Some(code) = s.coin_reject_code {

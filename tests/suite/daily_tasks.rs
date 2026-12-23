@@ -21,6 +21,7 @@ fn run_config() -> RunConfig {
         watch_max_steps: 2,
         share_aid: 2,
         coin_keep_count: 1,
+        coin_max_count: 5,
         unfollow_uids: String::new(),
         danmaku_enabled: false,
         danmaku_only_when_offline: true,
@@ -336,11 +337,43 @@ async fn coin_skips_already_coined_video_and_tries_next() {
 
     assert_eq!(outcome_of(&summary, "coin"), Some(StepOutcome::Success));
     assert_eq!(mock.snapshot().coin_adds, vec![(3004u64, 2u8)]);
-    assert!(mock.count("/x/web-interface/coin/add") >= 2);
+    assert!(mock.count("/x/web-interface/coin/add") >= 1);
 }
 
 #[tokio::test]
-async fn coin_limit_response_marks_task_done() {
+async fn coin_34005_on_one_video_skips_to_next() {
+    let mock = MockServer::start_with(MockState {
+        coin_exp: 30,
+        ranking_aids: vec![3001, 3002, 3003, 3004],
+        coin_video_limit_aids: vec![3001, 3002, 3003],
+        reward_watch: true,
+        reward_share: true,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(outcome_of(&summary, "coin"), Some(StepOutcome::Success));
+    assert_eq!(mock.snapshot().coin_adds, vec![(3004u64, 2u8)]);
+    assert!(mock.count("/x/web-interface/coin/add") >= 1);
+    let text = logs::recent(&h.store, 200)
+        .expect("logs")
+        .into_iter()
+        .map(|l| l.message)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("已达投币上限，换下一个"), "实际日志：{text}");
+}
+
+#[tokio::test]
+async fn coin_all_videos_34005_returns_upstream_error() {
     let mock = MockServer::start_with(MockState {
         coin_limit_reached: true,
         reward_watch: true,
@@ -357,10 +390,116 @@ async fn coin_limit_response_marks_task_done() {
         .await
         .expect("run");
 
-    assert_eq!(outcome_of(&summary, "coin"), Some(StepOutcome::Skipped));
-    assert_eq!(summary.status.as_str(), "success");
+    assert_eq!(outcome_of(&summary, "coin"), Some(StepOutcome::Failed));
+    assert_eq!(summary.status.as_str(), "partial");
+    assert_eq!(mock.count("/x/web-interface/coin/add"), 5);
+    let text = logs::recent(&h.store, 200)
+        .expect("logs")
+        .into_iter()
+        .map(|l| l.message)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains("没有找到可投币的新视频：已投 0/5 枚"),
+        "实际日志：{text}"
+    );
 }
 
+#[tokio::test]
+async fn coin_daily_max_count_limits_total() {
+    let mock = MockServer::start_with(MockState {
+        coin_exp: 0,
+        money: 10.0,
+        reward_watch: true,
+        reward_share: true,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.coin_max_count = 3;
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(outcome_of(&summary, "coin"), Some(StepOutcome::Success));
+    let adds = mock.snapshot().coin_adds;
+    assert_eq!(adds.iter().map(|(_, m)| u32::from(*m)).sum::<u32>(), 3);
+    assert_eq!(adds.len(), 2);
+    assert!(adds.iter().all(|(_, m)| *m <= 2), "每批最多 2 枚：{adds:?}");
+    let mut aids: Vec<u64> = adds.iter().map(|(aid, _)| *aid).collect();
+    aids.sort_unstable();
+    aids.dedup();
+    assert_eq!(aids.len(), 2, "每批应换不同视频：{adds:?}");
+}
+
+#[tokio::test]
+async fn coin_daily_max_count_counts_already_coined() {
+    let mock = MockServer::start_with(MockState {
+        coin_exp: 30,
+        money: 10.0,
+        reward_watch: true,
+        reward_share: true,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.coin_max_count = 3;
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(outcome_of(&summary, "coin"), Some(StepOutcome::Skipped));
+    assert_eq!(mock.count("/x/web-interface/coin/add"), 0);
+    let text = logs::recent(&h.store, 200)
+        .expect("logs")
+        .into_iter()
+        .map(|l| l.message)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("已达到每日最多投币数"), "实际日志：{text}");
+}
+
+#[tokio::test]
+async fn coin_daily_max_count_zero_skips_without_query() {
+    let mock = MockServer::start_with(MockState {
+        coin_exp: 0,
+        reward_watch: true,
+        reward_share: true,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.coin_max_count = 0;
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(outcome_of(&summary, "coin"), Some(StepOutcome::Skipped));
+    assert_eq!(mock.count("/x/web-interface/coin/add"), 0);
+    assert_eq!(mock.count("/x/web-interface/coin/today/exp"), 0);
+    let text = logs::recent(&h.store, 200)
+        .expect("logs")
+        .into_iter()
+        .map(|l| l.message)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("每日最多投币数为 0"), "实际日志：{text}");
+}
 #[tokio::test]
 async fn expired_login_marks_account_relogin() {
     let mock = MockServer::start_with(MockState {

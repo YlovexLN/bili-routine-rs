@@ -7,7 +7,7 @@ mod coin;
 mod medal;
 
 pub use crate::bilibili::vip::privileges_to_claim;
-pub use coin::{batch_sizes, coins_to_send};
+pub use coin::{batch_sizes, plan_coins};
 pub use medal::{
     filter_medals, like_batches, lit_count, medals_needing_intimacy, medals_to_light,
     parse_uid_filter,
@@ -46,6 +46,8 @@ pub struct RunConfig {
     pub watch_max_steps: u32,
     pub share_aid: u64,
     pub coin_keep_count: u32,
+    /// 每日累计投币上限（0 = 跳过投币）
+    pub coin_max_count: u32,
     /// 批量取关的目标 mid 列表（逗号分隔，仅 ENABLE_UNFOLLOW 打开且手动运行时生效）
     pub unfollow_uids: String,
     /// 是否给每个粉丝牌对应的直播间发弹幕
@@ -845,6 +847,15 @@ impl TaskRunner {
         balance: f64,
         reward_coins: i64,
     ) -> AppResult<StepOutcome> {
+        if cfg.coin_max_count == 0 {
+            self.log(
+                account_id,
+                TaskKind::Coin.as_str(),
+                LogLevel::Skipped,
+                "每日最多投币数为 0，跳过投币",
+            );
+            return Ok(StepOutcome::Skipped);
+        }
         if reward_coins >= coin::DAILY_COIN_EXP_CAP {
             self.log(
                 account_id,
@@ -854,24 +865,39 @@ impl TaskRunner {
             );
             return Ok(StepOutcome::Skipped);
         }
-        // 先查今日投币经验，再决定投几枚
+        // 先查今日投币经验，再按每日上限、余额和保留数算本次投几枚
         let today = self.client.coin_today_exp(cookie).await?;
-        let needed = coins_to_send(today.exp, balance, cfg.coin_keep_count);
+        let plan = plan_coins(today.exp, balance, cfg.coin_keep_count, cfg.coin_max_count);
+        let cap = cfg.coin_max_count.min(coin::MAX_DAILY_COINS);
         self.log(
             account_id,
             TaskKind::Coin.as_str(),
             LogLevel::Info,
             format!(
-                "今日投币经验 {}，余额 {:.0}，计划投 {} 枚",
-                today.exp, balance, needed
+                "今日投币经验 {}（已投 {} 枚），余额 {:.0}，保留 {} 枚，每日最多 {} 枚，计划投 {} 枚",
+                plan.today_exp,
+                plan.already,
+                balance,
+                cfg.coin_keep_count,
+                cap,
+                plan.to_send
             ),
         );
-        if needed == 0 {
+        if plan.to_send == 0 {
+            let reason = if plan.today_exp >= coin::DAILY_COIN_EXP_CAP {
+                "今日投币经验已满".to_string()
+            } else if plan.remaining_cap == 0 {
+                "已达到每日最多投币数".to_string()
+            } else if plan.spendable == 0 {
+                format!("硬币余额不足（需保留 {} 枚）", cfg.coin_keep_count)
+            } else {
+                "无需投币".to_string()
+            };
             self.log(
                 account_id,
                 TaskKind::Coin.as_str(),
                 LogLevel::Skipped,
-                "无需投币（已拿满经验或余额不足）",
+                format!("无需投币：{reason}"),
             );
             return Ok(StepOutcome::Skipped);
         }
@@ -888,7 +914,7 @@ impl TaskRunner {
         let mut sent = 0u8;
         let mut next_video = 0usize;
         let mut attempts = 0usize;
-        let batches = batch_sizes(needed);
+        let batches = batch_sizes(plan.to_send);
         for (batch_index, batch) in batches.iter().enumerate() {
             let mut batch_done = false;
             while next_video < videos.len() && attempts < MAX_COIN_VIDEO_ATTEMPTS {
@@ -915,9 +941,42 @@ impl TaskRunner {
                             account_id,
                             TaskKind::Coin.as_str(),
                             LogLevel::Skipped,
-                            "今日投币已达上限，按已完成处理",
+                            format!("视频 av{} 已达投币上限，换下一个", video.aid),
                         );
-                        return Ok(StepOutcome::Skipped);
+                        // 34005 可能是当前视频已满，也可能是今日上限；重查一次经验再决定是否结束。
+                        if let Ok(latest) = self.client.coin_today_exp(cookie).await {
+                            let latest_plan = plan_coins(
+                                latest.exp,
+                                balance,
+                                cfg.coin_keep_count,
+                                cfg.coin_max_count,
+                            );
+                            if latest.exp >= coin::DAILY_COIN_EXP_CAP
+                                || latest_plan.remaining_cap == 0
+                            {
+                                let message = if sent > 0 {
+                                    format!("今日投币已达上限，共投 {sent} 枚硬币")
+                                } else {
+                                    "今日投币已达上限，按已完成处理".to_string()
+                                };
+                                self.log(
+                                    account_id,
+                                    TaskKind::Coin.as_str(),
+                                    if sent > 0 {
+                                        LogLevel::Success
+                                    } else {
+                                        LogLevel::Skipped
+                                    },
+                                    message,
+                                );
+                                return Ok(if sent > 0 {
+                                    StepOutcome::Success
+                                } else {
+                                    StepOutcome::Skipped
+                                });
+                            }
+                        }
+                        continue;
                     }
                     Err(err) if coin_error_code(&err) == Some(86002) => {
                         self.log(
@@ -933,7 +992,8 @@ impl TaskRunner {
             }
             if !batch_done {
                 return Err(AppError::Upstream(format!(
-                    "没有找到可投币的新视频：已投 {sent}/{needed} 枚"
+                    "没有找到可投币的新视频：已投 {sent}/{} 枚",
+                    plan.to_send
                 )));
             }
             if batch_index + 1 < batches.len() {
@@ -1856,6 +1916,7 @@ mod tests {
             watch_max_steps: 10,
             share_aid: 1,
             coin_keep_count: 1,
+            coin_max_count: 5,
             unfollow_uids: String::new(),
             danmaku_enabled: false,
             danmaku_only_when_offline: true,
