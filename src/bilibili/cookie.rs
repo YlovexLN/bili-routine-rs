@@ -121,28 +121,31 @@ impl CookieJar {
     }
 }
 
-/// 生成未登录访问 B 站接口时使用的 buvid3（37 位十六进制 + `infoc`）。
-pub fn random_buvid3() -> String {
-    use rand::Rng;
-    const HEX: &[u8] = b"0123456789ABCDEF";
-    let mut rng = rand::thread_rng();
-    let mut out = String::with_capacity(42);
-    for _ in 0..37 {
-        out.push(HEX[rng.gen_range(0..HEX.len())] as char);
-    }
-    out.push_str("infoc");
-    out
+/// 旧版本随机拼出来的 buvid3 形态（37 位大写十六进制 + `infoc`）；
+/// B 站对这类伪造指纹会返回 `-403 账号异常`，加载时必须替换成 finger/spi 下发的真值。
+pub fn looks_fabricated_buvid3(value: &str) -> bool {
+    let bytes = value.trim().as_bytes();
+    bytes.len() == 42
+        && bytes.ends_with(b"infoc")
+        && bytes[..37]
+            .iter()
+            .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(b))
 }
 
-/// 扫码/粘贴的 Cookie 若缺少 buvid3，补一个随机值，避免请求缺少浏览器指纹字段。
 impl CookieJar {
-    pub fn ensure_buvid3(&mut self) {
-        if self.buvid3.expose().is_empty() {
-            self.buvid3 = Secret::new(random_buvid3());
-        }
+    /// 是否缺少可用的浏览器设备指纹。
+    pub fn needs_fingerprint_refresh(&self) -> bool {
+        let b3 = self.buvid3.expose().trim();
+        let b4 = self.buvid4.expose().trim();
+        b3.is_empty() || b4.is_empty() || looks_fabricated_buvid3(b3)
+    }
+
+    /// 写入 finger/spi 返回的真实指纹；值属于敏感信息，不打印。
+    pub fn apply_fingerprint(&mut self, buvid3: &str, buvid4: &str) {
+        self.buvid3 = Secret::new(buvid3.trim().to_string());
+        self.buvid4 = Secret::new(buvid4.trim().to_string());
     }
 }
-
 impl Serialize for Secret {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str("<redacted>")
@@ -187,9 +190,21 @@ mod tests {
     }
 
     #[test]
-    fn random_buvid3_shape() {
-        let b = random_buvid3();
-        assert_eq!(b.len(), 42);
-        assert!(b.ends_with("infoc"));
+    fn detects_fabricated_buvid3_and_missing_fingerprint() {
+        let fabricated = "0123456789ABCDEF0123456789ABCDEF01234infoc";
+        assert_eq!(fabricated.len(), 42);
+        assert!(looks_fabricated_buvid3(fabricated));
+        assert!(!looks_fabricated_buvid3(
+            "1415A137-5CD8-6749-516F-7436DCBF5FD541362infoc"
+        ));
+        let mut jar = CookieJar::default();
+        assert!(jar.needs_fingerprint_refresh());
+        jar.apply_fingerprint(fabricated, "b4-placeholder");
+        assert!(jar.needs_fingerprint_refresh());
+        jar.apply_fingerprint(
+            "1415A137-5CD8-6749-516F-7436DCBF5FD541362infoc",
+            "b4-placeholder",
+        );
+        assert!(!jar.needs_fingerprint_refresh());
     }
 }

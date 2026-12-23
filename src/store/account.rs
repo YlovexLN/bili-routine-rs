@@ -280,6 +280,21 @@ pub fn set_enabled(store: &Store, id: i64, enabled: bool) -> AppResult<()> {
     })
 }
 
+/// 用新 Cookie 覆盖账号的加密凭据（仅内部流程，例如刷新设备指纹）。
+pub fn save_cookie(store: &Store, id: i64, key: &CryptoKey, cookie: &CookieJar) -> AppResult<()> {
+    let encrypted = key.encrypt_str(&cookie_json(cookie)?)?;
+    let now = Utc::now();
+    store.with_conn(move |conn| {
+        let affected = conn.execute(
+            "UPDATE accounts SET cookie_encrypted = ?2, updated_at = ?3 WHERE id = ?1",
+            params![id, encrypted, now],
+        )?;
+        if affected == 0 {
+            return Err(AppError::NotFound("账号不存在".into()));
+        }
+        Ok(())
+    })
+}
 pub fn record_run(store: &Store, id: i64, status: AccountStatus, message: &str) -> AppResult<()> {
     let message = crate::redact::scrub(message);
     let message: String = message.chars().take(500).collect();

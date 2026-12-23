@@ -13,7 +13,8 @@
 3. GET  /x/click-interface/web/heartbeat     观看上报 × N（仅当 reward.watch == false）
 4. POST /x/web-interface/share/add           分享（仅当 reward.share == false）
 5. GET  /x/web-interface/coin/today/exp      今日投币经验
-6. POST /x/web-interface/coin/add            投币（数量由第 5 步推算）
+6. GET  /x/web-interface/ranking/v2           排行榜取不同视频（投币前）
+   POST /x/web-interface/coin/add            投币（每视频最多 2 枚，数量由第 5 步推算）
 7. GET  /xlive/app-ucenter/v1/user/GetMyMedals   粉丝勋章（直播域，先查）
 8. POST /xlive/web-room/v1/fansMedal/wear        点亮未点亮的勋章
 9. GET  /xlive/web-ucenter/v1/sign/WebGetSignInfo 直播签到状态
@@ -41,9 +42,10 @@
 - `coin/today/exp` 返回今日已获投币经验（每投 1 枚 +10，上限 50）。
 - 需要投的枚数 = `ceil((50 - exp) / 10)`，再受余额与保留数约束：
   `可用 = max(0, floor(money) - COIN_KEEP_COUNT)`，实际投 `min(需要, 可用)`。
-- 单次请求最多 5 枚（`multiply` 参数上限），超过则分批。
+- 单个视频最多投 2 枚（`multiply` 上限 2），每日 5 枚必须用多个视频分 2+2+1 批完成；禁止对固定 `av170001` 一次投 5 枚。
+- 投币前从 `/x/web-interface/ranking/v2?rid=0&type=all` 取排行榜视频并随机打乱，每个批次换不同 aid；请求带视频页 Referer 与网页端常见参数（`eab_x/ramval/source/ga`）。
 - `reward.coins >= 50` 视为任务已完成，直接跳过。
-- 返回 `34005`（今日已达上限）或 `86002`（已投过）视为已完成，不重试。
+- 返回 `34005`（今日已达上限）→ 按已完成跳过并结束；`86002`（该视频已投过）→ 跳过该视频换下一个，不把整项任务判成已完成。
 - 必须有边界测试，见 `src/tasks/coin.rs`。
 
 ## 3. 随机延迟与节奏
@@ -65,6 +67,7 @@
 - 统一 `User-Agent`（桌面 Chrome）、`Referer: https://www.bilibili.com/`、`Origin`、`Accept`。
 - 需要 `w_rid`/`wts` 的接口使用 `src/bilibili/sign.rs` 的 `sign()`（WBI 签名）。
 - `dm_*` 指纹参数每次请求重新随机（`fingerprint_params()`），只为让请求形态一致。
+- 浏览器设备指纹 `buvid3`/`buvid4` 必须来自 `GET /x/frontend/finger/spi`（`b_3`/`b_4`）；扫码登录通常不返回这两项，代码在登录/创建账号/任务运行时检测缺失或旧版伪造形态并自动刷新、加密写回。禁止再随机拼接伪造 `buvid3`，否则写接口会返回 `-403 账号异常,操作失败`。
 - 心跳接口在拿不到真实 `cid` 时不发送该字段（不伪造不存在的 cid）。
 
 ## 6. 错误码映射
@@ -72,10 +75,13 @@
 | 业务码 | 处理 |
 | --- | --- |
 | `0` | 成功 |
-| `-101` / `-111` / `-400` / `-403` | 转为 `AppError::Relogin`，提示重新扫码 |
+| `-101` / `-111` | 转为 `AppError::Relogin`，提示重新扫码 |
+| `-400` | 转为 `Upstream`，提示请求参数错误 |
+| `-403` | 转为 `Upstream`，保留上游 message 并提示账号异常/权限不足/设备指纹；**不得**标记 `relogin` |
 | `-352` / `-412` / `-799` | 转为 `Upstream`，提示“可能触发风控或请求过快，请增大延迟” |
 | `-509` | 转为 `Upstream`，提示请求过于频繁 |
-| `34005` / `86002` | 投币任务按“已完成”处理 |
+| `34005` | 投币任务按“当日已达上限”跳过并结束 |
+| `86002` | 该视频已投过：跳过该视频换下一个，不结束任务 |
 | 其他 | `Upstream`，只回显路径、码、上游 message（已脱敏） |
 
 ## 7. 扫码登录

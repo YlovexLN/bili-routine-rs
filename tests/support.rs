@@ -133,8 +133,16 @@ pub struct MockState {
     pub reward_share: bool,
     /// 收到 coin/add 的次数
     pub coin_add_calls: u32,
+    /// 收到的 coin/add 请求 `(aid, multiply)`
+    pub coin_adds: Vec<(u64, u8)>,
     /// 是否让 coin/add 返回 34005（今日已达上限）
     pub coin_limit_reached: bool,
+    /// 让 coin/add 返回指定错误码（例如 -403 账号异常）
+    pub coin_reject_code: Option<i64>,
+    /// 这些视频的 coin/add 返回 86002（已投过）
+    pub coin_already_aids: Vec<u64>,
+    /// `/x/web-interface/ranking/v2` 返回的视频 aid 列表
+    pub ranking_aids: Vec<u64>,
     /// 粉丝勋章：要返回的列表（`(medal_id, is_lighted)`）
     pub medals: Vec<(u64, i64)>,
     /// 直播间开播状态覆盖：`(room_id, live_status)`；未列出的房间默认 0（未开播）
@@ -192,7 +200,11 @@ impl Default for MockState {
             reward_watch: false,
             reward_share: false,
             coin_add_calls: 0,
+            coin_adds: Vec::new(),
             coin_limit_reached: false,
+            coin_reject_code: None,
+            coin_already_aids: Vec::new(),
+            ranking_aids: vec![2001, 2002, 2003, 2004, 2005],
             medals: Vec::new(),
             live_rooms: Vec::new(),
             medal_today_full: Vec::new(),
@@ -252,6 +264,8 @@ impl MockServer {
             .route("/x/member/web/exp/reward", get(reward))
             .route("/x/web-interface/coin/today/exp", get(coin_today_exp))
             .route("/x/web-interface/coin/add", post(coin_add))
+            .route("/x/frontend/finger/spi", get(finger_spi))
+            .route("/x/web-interface/ranking/v2", get(ranking_v2))
             .route("/x/web-interface/share/add", post(share_add))
             .route("/x/click-interface/web/heartbeat", post(heartbeat))
             .route("/x/passport-login/web/qrcode/generate", get(qr_generate))
@@ -349,7 +363,7 @@ fn record(shared: &Shared, method: &str, uri: &Uri, headers: &HeaderMap) {
 
 /// 一个固定的测试 Cookie（占位符，不是真实凭据）。
 pub fn test_cookie() -> String {
-    "SESSDATA=test-sessdata-placeholder; bili_jct=test-jct-placeholder; DedeUserID=10086; buvid3=TESTBUVID3PLACEHOLDER"
+    "SESSDATA=test-sessdata-placeholder; bili_jct=test-jct-placeholder; DedeUserID=10086; buvid3=TESTBUVID3PLACEHOLDER; buvid4=TEST-BUVID4-PLACEHOLDER"
         .to_string()
 }
 
@@ -483,15 +497,72 @@ async fn coin_today_exp(State(shared): State<Shared>, uri: Uri, headers: HeaderM
     Json(json!({ "code": 0, "message": "OK", "ttl": 1, "data": exp }))
 }
 
-async fn coin_add(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {
+async fn coin_add(
+    State(shared): State<Shared>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: String,
+) -> Json<Value> {
     record(&shared, "POST", &uri, &headers);
+    let form: std::collections::HashMap<String, String> = body
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (percent_decode(k), percent_decode(v)))
+        .collect();
+    let aid = form
+        .get("aid")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
+    let multiply = form
+        .get("multiply")
+        .and_then(|v| v.parse::<u8>().ok())
+        .unwrap_or(0);
     let mut s = shared.0.lock().expect("state");
     if s.coin_limit_reached {
         return Json(json!({ "code": 34005, "message": "超过投币上限", "data": null }));
     }
+    if let Some(code) = s.coin_reject_code {
+        return Json(json!({
+            "code": code,
+            "message": if code == -403 { "账号异常,操作失败" } else { "模拟错误" },
+            "data": null
+        }));
+    }
+    if !(1..=2).contains(&multiply) {
+        return Json(json!({ "code": -400, "message": "投币数量错误", "data": null }));
+    }
+    if s.coin_already_aids.contains(&aid) {
+        return Json(json!({ "code": 86002, "message": "已投过该视频", "data": null }));
+    }
     s.coin_add_calls += 1;
-    s.coin_exp = (s.coin_exp + 50).min(50);
+    s.coin_adds.push((aid, multiply));
+    s.coin_exp = (s.coin_exp + 10 * i64::from(multiply)).min(50);
     Json(json!({ "code": 0, "message": "0", "data": { "like": true } }))
+}
+
+async fn finger_spi(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {
+    record(&shared, "GET", &uri, &headers);
+    Json(json!({
+        "code": 0,
+        "message": "ok",
+        "data": {
+            "b_3": "11111111-2222-3333-4444-55555555555541362infoc",
+            "b_4": "TEST-BUVID4-PLACEHOLDER"
+        }
+    }))
+}
+
+async fn ranking_v2(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {
+    record(&shared, "GET", &uri, &headers);
+    let list: Vec<Value> = shared
+        .0
+        .lock()
+        .expect("state")
+        .ranking_aids
+        .iter()
+        .map(|aid| json!({ "aid": aid, "bvid": format!("BV{aid}"), "title": format!("视频{aid}") }))
+        .collect();
+    Json(json!({ "code": 0, "message": "0", "data": { "list": list } }))
 }
 
 async fn share_add(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {

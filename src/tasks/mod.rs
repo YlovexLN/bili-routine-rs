@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use std::collections::HashMap;
 
+use rand::seq::SliceRandom;
 use rand::Rng;
 use serde::Serialize;
 use tokio::sync::Semaphore;
@@ -318,7 +319,18 @@ impl TaskRunner {
     ) -> AppResult<RunSummary> {
         let secrets = account::load_secrets(&self.store, &self.crypto, account_id)?;
         let Account { id, name, .. } = secrets.account.clone();
-        let cookie = secrets.cookie;
+        let mut cookie = secrets.cookie;
+        match self.client.ensure_fingerprint(&mut cookie).await {
+            Ok(true) => {
+                if let Err(err) = account::save_cookie(&self.store, id, &self.crypto, &cookie) {
+                    tracing::warn!(account_id = id, error = %err, "保存刷新后的设备指纹失败");
+                }
+            }
+            Ok(false) => {}
+            Err(err) => {
+                tracing::warn!(account_id = id, error = %err, "获取设备指纹失败，继续使用现有 Cookie");
+            }
+        }
         let run_id = logs::start_run(&self.store, id, trigger)?;
         self.log(id, "run", LogLevel::Info, "开始运行");
         let _ = self
@@ -864,35 +876,70 @@ impl TaskRunner {
             return Ok(StepOutcome::Skipped);
         }
 
+        // 单视频最多 2 枚：每天要投 5 枚必须换不同视频，固定 av170001 很快会被“已投过”卡住。
+        let mut videos = self.client.ranking_videos(cookie).await?;
+        if videos.is_empty() {
+            return Err(AppError::Upstream(
+                "/x/web-interface/ranking/v2 没有返回可投币的视频".into(),
+            ));
+        }
+        videos.shuffle(&mut rand::thread_rng());
+
         let mut sent = 0u8;
-        for batch in batch_sizes(needed) {
-            match self
-                .client
-                .add_coin(cookie, DEFAULT_WATCH_AID, batch, true)
-                .await
-            {
-                Ok(result) => {
-                    sent += batch;
-                    self.log(
-                        account_id,
-                        TaskKind::Coin.as_str(),
-                        LogLevel::Info,
-                        format!("已投 {batch} 枚（同时点赞：{}）", result.like),
-                    );
+        let mut next_video = 0usize;
+        let mut attempts = 0usize;
+        let batches = batch_sizes(needed);
+        for (batch_index, batch) in batches.iter().enumerate() {
+            let mut batch_done = false;
+            while next_video < videos.len() && attempts < MAX_COIN_VIDEO_ATTEMPTS {
+                let video = &videos[next_video];
+                next_video += 1;
+                attempts += 1;
+                match self.client.add_coin(cookie, video.aid, *batch, true).await {
+                    Ok(result) => {
+                        sent += *batch;
+                        batch_done = true;
+                        self.log(
+                            account_id,
+                            TaskKind::Coin.as_str(),
+                            LogLevel::Info,
+                            format!(
+                                "已给「{}」(av{}) 投 {} 枚（同时点赞：{}）",
+                                video.title, video.aid, batch, result.like
+                            ),
+                        );
+                        break;
+                    }
+                    Err(err) if coin_error_code(&err) == Some(34005) => {
+                        self.log(
+                            account_id,
+                            TaskKind::Coin.as_str(),
+                            LogLevel::Skipped,
+                            "今日投币已达上限，按已完成处理",
+                        );
+                        return Ok(StepOutcome::Skipped);
+                    }
+                    Err(err) if coin_error_code(&err) == Some(86002) => {
+                        self.log(
+                            account_id,
+                            TaskKind::Coin.as_str(),
+                            LogLevel::Skipped,
+                            format!("视频 av{} 已投过，换下一个", video.aid),
+                        );
+                        continue;
+                    }
+                    Err(err) => return Err(err),
                 }
-                Err(err) if is_already_done(&err) => {
-                    self.log(
-                        account_id,
-                        TaskKind::Coin.as_str(),
-                        LogLevel::Skipped,
-                        "该视频今日不可再投币，按已完成处理",
-                    );
-                    return Ok(StepOutcome::Skipped);
-                }
-                Err(err) => return Err(err),
             }
-            let backoff = rand::thread_rng().gen_range(800..=2_000);
-            tokio::time::sleep(Duration::from_millis(backoff)).await;
+            if !batch_done {
+                return Err(AppError::Upstream(format!(
+                    "没有找到可投币的新视频：已投 {sent}/{needed} 枚"
+                )));
+            }
+            if batch_index + 1 < batches.len() {
+                let backoff = rand::thread_rng().gen_range(800..=2_000);
+                tokio::time::sleep(Duration::from_millis(backoff)).await;
+            }
         }
         self.log(
             account_id,
@@ -902,7 +949,6 @@ impl TaskRunner {
         );
         Ok(StepOutcome::Success)
     }
-
     /// 直播粉丝牌：点亮未点亮的牌子，并按牌子对应的直播间发弹幕 / 点赞。
     ///
     /// 三个动作共用同一份粉丝牌列表——要操作的直播间就是账号已有的牌子，
@@ -1784,10 +1830,15 @@ fn danmaku_skip_reason_from(err: &AppError) -> String {
     }
 }
 
-fn is_already_done(err: &AppError) -> bool {
+const MAX_COIN_VIDEO_ATTEMPTS: usize = 10;
+
+/// 从上游错误里取出 B 站业务码（投币用它区分 34005/86002）。
+fn coin_error_code(err: &AppError) -> Option<i64> {
     match err {
-        AppError::Upstream(msg) => msg.contains("34005") || msg.contains("86002"),
-        _ => false,
+        AppError::Upstream(msg) => msg
+            .split_whitespace()
+            .find_map(|t| t.trim_end_matches(':').parse::<i64>().ok()),
+        _ => None,
     }
 }
 
@@ -1851,11 +1902,19 @@ mod tests {
     }
 
     #[test]
-    fn already_done_detection() {
-        assert!(is_already_done(&AppError::Upstream(
-            "/x: 34005 超过限制".into()
-        )));
-        assert!(!is_already_done(&AppError::Upstream("/x: -101".into())));
+    fn coin_error_code_detection() {
+        assert_eq!(
+            coin_error_code(&AppError::Upstream("/x: 34005 超过限制".into())),
+            Some(34005)
+        );
+        assert_eq!(
+            coin_error_code(&AppError::Upstream("/x: 86002 已投过".into())),
+            Some(86002)
+        );
+        assert_eq!(
+            coin_error_code(&AppError::Upstream("/x: -403 账号异常".into())),
+            Some(-403)
+        );
     }
 
     #[test]

@@ -5,8 +5,8 @@
 pub const DAILY_COIN_EXP_CAP: i64 = 50;
 /// 每投 1 枚硬币获得的经验。
 pub const EXP_PER_COIN: i64 = 10;
-/// 单次请求最多投 5 枚（B 站接口上限）。
-pub const MAX_COINS_PER_REQUEST: u8 = 5;
+/// 单个视频最多投 2 枚（B 站规则）；每日 5 枚需要分散到多个视频。
+pub const MAX_COINS_PER_REQUEST: u8 = 2;
 
 /// 根据「今日已得投币经验」「当前硬币余额」「需要保留的硬币数」计算本次应投数量。
 ///
@@ -75,8 +75,8 @@ mod tests {
     #[test]
     fn batching() {
         assert_eq!(batch_sizes(0), Vec::<u8>::new());
-        assert_eq!(batch_sizes(5), vec![5]);
-        assert_eq!(batch_sizes(7), vec![5, 2]);
-        assert_eq!(batch_sizes(10), vec![5, 5]);
+        assert_eq!(batch_sizes(5), vec![2, 2, 1]);
+        assert_eq!(batch_sizes(4), vec![2, 2]);
+        assert_eq!(batch_sizes(1), vec![1]);
     }
 }

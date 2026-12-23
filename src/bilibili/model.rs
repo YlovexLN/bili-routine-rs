@@ -4,14 +4,40 @@
 use serde::{Deserialize, Serialize};
 
 /// 通用信封 `{ code, message, data }`。
-#[derive(Debug, Clone, Deserialize)]
+///
+/// 上游失败时经常把 `data` 写成 `null`；直接按 `T` 反序列化会让调用方
+/// 看不到真正的错误码，所以这里把缺失或 `null` 都落回 `T::default()`。
+#[derive(Debug, Clone)]
 pub struct ApiEnvelope<T> {
-    #[serde(default)]
     pub code: i64,
-    #[serde(default)]
     pub message: String,
-    #[serde(default)]
     pub data: T,
+}
+
+impl<'de, T> Deserialize<'de> for ApiEnvelope<T>
+where
+    T: Deserialize<'de> + Default,
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Raw<T> {
+            #[serde(default)]
+            code: i64,
+            #[serde(default)]
+            message: String,
+            #[serde(default)]
+            data: Option<T>,
+        }
+        let raw = Raw::<T>::deserialize(deserializer)?;
+        Ok(Self {
+            code: raw.code,
+            message: raw.message,
+            data: raw.data.unwrap_or_default(),
+        })
+    }
 }
 
 /// 部分接口直接返回 `{ code, message, data: T }`，另一部分直接平铺字段；
@@ -59,6 +85,31 @@ impl NavUserInfo {
     }
 }
 
+/// `GET /x/frontend/finger/spi` —— 浏览器设备指纹（buvid3/buvid4）。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct FingerSpi {
+    #[serde(default)]
+    pub b_3: String,
+    #[serde(default)]
+    pub b_4: String,
+}
+
+/// `GET /x/web-interface/ranking/v2?rid=0&type=all` 的条目（只取投币需要的字段）。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct RankingVideo {
+    #[serde(default)]
+    pub aid: u64,
+    #[serde(default)]
+    pub bvid: String,
+    #[serde(default)]
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct RankingData {
+    #[serde(default)]
+    pub list: Vec<RankingVideo>,
+}
 /// `GET /x/web-interface/card?mid=...`
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct CardData {

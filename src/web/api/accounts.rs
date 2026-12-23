@@ -129,7 +129,7 @@ pub async fn create(
     State(state): State<AppState>,
     Json(body): Json<CreateAccountRequest>,
 ) -> AppResult<(StatusCode, Json<ApiOk<serde_json::Value>>)> {
-    let cookie = match (body.cookie.as_deref(), body.qrcode_key.as_deref()) {
+    let mut cookie = match (body.cookie.as_deref(), body.qrcode_key.as_deref()) {
         (_, Some(key)) => {
             let pending = state
                 .login
@@ -138,8 +138,7 @@ pub async fn create(
             pending.cookie
         }
         (Some(raw), None) => {
-            let mut jar = CookieJar::parse_cookie_header(raw);
-            jar.ensure_buvid3();
+            let jar = CookieJar::parse_cookie_header(raw);
             jar.header_value()?;
             jar
         }
@@ -149,6 +148,10 @@ pub async fn create(
             ))
         }
     };
+
+    if let Err(err) = state.client.ensure_fingerprint(&mut cookie).await {
+        tracing::warn!(error = %err, "获取设备指纹失败，将在任务运行时重试");
+    }
 
     // 用 nav 校验 Cookie 并拿到昵称；失败则不落库
     let nav = state.client.require_login(&cookie).await?;
@@ -308,7 +311,9 @@ pub async fn import(
 /// 导入一条。成功返回 `Ok(is_new)`；失败返回 `(code, 安全文案)`。
 async fn import_one(state: &AppState, item: ImportItem) -> Result<bool, (String, String)> {
     let mut jar = CookieJar::parse_cookie_header(&item.cookie);
-    jar.ensure_buvid3();
+    if let Err(err) = state.client.ensure_fingerprint(&mut jar).await {
+        tracing::warn!(error = %err, "获取设备指纹失败，导入后将在任务运行时重试");
+    }
     // header_value() 的报错文案只提字段名，不含值
     jar.header_value()
         .map_err(|err| (err.code().to_string(), err.to_string()))?;

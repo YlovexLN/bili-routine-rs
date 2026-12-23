@@ -13,7 +13,7 @@ pub mod sign;
 pub mod tasks;
 pub mod vip;
 
-pub use cookie::{random_buvid3, CookieJar};
+pub use cookie::{looks_fabricated_buvid3, CookieJar};
 
 use std::time::Duration;
 
@@ -194,6 +194,29 @@ impl BiliClient {
         Self::decode::<T>(path, response).await
     }
 
+    /// 带自定义 Referer 的表单 POST（例如投币需要视频页 Referer）。
+    pub(crate) async fn post_form_with_referer<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        form: &[(&str, String)],
+        cookie: Option<&CookieJar>,
+        referer: &str,
+    ) -> AppResult<T> {
+        let mut headers = self.headers(cookie)?;
+        headers.insert(
+            REFERER,
+            HeaderValue::from_str(referer)
+                .map_err(|_| AppError::Config("Referer 含非法字符".into()))?,
+        );
+        let response = self
+            .http
+            .post(self.url(path))
+            .headers(headers)
+            .form(form)
+            .send()
+            .await?;
+        Self::decode::<T>(path, response).await
+    }
     /// 带自定义 Referer / Origin 的 GET（大会员大积分等子站接口）。
     pub(crate) async fn get_json_with_origin<T: serde::de::DeserializeOwned>(
         &self,
@@ -403,7 +426,11 @@ fn parse_set_cookie_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
 pub fn map_api_error(path: &str, code: i64, message: &str) -> AppError {
     let msg = crate::redact::scrub(message.trim());
     match code {
-        -101 | -111 | -400 | -403 => AppError::Relogin(format!("{path}: {code} {msg}")),
+        -101 | -111 => AppError::Relogin(format!("{path}: {code} {msg}")),
+        -400 => AppError::Upstream(format!("{path}: -400 {msg}（请求参数错误）")),
+        -403 => AppError::Upstream(format!(
+            "{path}: -403 {msg}（账号异常或权限不足，请确认账号状态与设备指纹）"
+        )),
         -352 | -412 | -799 => AppError::Upstream(format!(
             "{path}: {code} {msg}（触发风控或请求过快，请增大延迟后重试）"
         )),
@@ -425,6 +452,15 @@ mod tests {
         assert!(matches!(
             map_api_error("/nav", -111, "x"),
             AppError::Relogin(_)
+        ));
+        // -403 是账号异常/权限不足，不是登录失效；不能把账号误标成 relogin
+        assert!(matches!(
+            map_api_error("/coin/add", -403, "账号异常,操作失败"),
+            AppError::Upstream(_)
+        ));
+        assert!(matches!(
+            map_api_error("/coin/add", -400, "请求错误"),
+            AppError::Upstream(_)
         ));
         assert!(matches!(
             map_api_error("/x", -509, "x"),

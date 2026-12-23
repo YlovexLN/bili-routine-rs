@@ -121,7 +121,9 @@ pub async fn poll(
             let mut cookie = outcome
                 .cookie
                 .ok_or_else(|| AppError::Upstream("登录成功但缺少 Cookie".into()))?;
-            cookie.ensure_buvid3();
+            if let Err(err) = state.client.ensure_fingerprint(&mut cookie).await {
+                tracing::warn!(error = %err, "获取设备指纹失败，登录后将在任务运行时重试");
+            }
             // 用 nav 确认登录并拿到昵称
             let nav = state.client.require_login(&cookie).await?;
             state.login.put(query.qrcode_key.clone(), cookie);

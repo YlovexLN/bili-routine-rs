@@ -94,7 +94,7 @@ impl BiliClient {
         BiliClient::unwrap_data("/x/web-interface/share/add", env)
     }
 
-    /// `POST /x/web-interface/coin/add` —— 给视频投币。`num` 必须由上层算好（1..=5）。
+    /// `POST /x/web-interface/coin/add` —— 给视频投币。`num` 必须由上层算好（1..=2）。
     pub async fn add_coin(
         &self,
         cookie: &CookieJar,
@@ -102,8 +102,8 @@ impl BiliClient {
         num: u8,
         select_like: bool,
     ) -> AppResult<CoinAddResult> {
-        if !(1..=5).contains(&num) {
-            return Err(AppError::BadRequest("单次投币数量必须在 1..=5".into()));
+        if !(1..=2).contains(&num) {
+            return Err(AppError::BadRequest("单次投币数量必须在 1..=2".into()));
         }
         let csrf = cookie.csrf()?;
         let mut params: Vec<(&str, String)> = vec![
@@ -111,11 +111,16 @@ impl BiliClient {
             ("multiply", num.to_string()),
             ("select_like", u8::from(select_like).to_string()),
             ("cross_domain", "true".to_string()),
+            ("eab_x", "2".to_string()),
+            ("ramval", "3".to_string()),
+            ("source", "web_normal".to_string()),
+            ("ga", "1".to_string()),
             ("csrf", csrf.to_string()),
         ];
         params.extend(fingerprint_params());
+        let referer = format!("https://www.bilibili.com/video/av{aid}");
         let env: ApiEnvelope<CoinAddResult> = self
-            .post_form("/x/web-interface/coin/add", &params, Some(cookie))
+            .post_form_with_referer("/x/web-interface/coin/add", &params, Some(cookie), &referer)
             .await?;
         BiliClient::unwrap_data("/x/web-interface/coin/add", env)
     }

@@ -2,10 +2,45 @@
 
 use crate::error::{AppError, AppResult};
 
-use super::model::{ApiEnvelope, CardData, CoinTodayExp, NavResponse, NavUserInfo, RewardStatus};
+use super::model::{
+    ApiEnvelope, CardData, CoinTodayExp, FingerSpi, NavResponse, NavUserInfo, RankingData,
+    RankingVideo, RewardStatus,
+};
 use super::{BiliClient, CookieJar};
 
 impl BiliClient {
+    /// `GET /x/frontend/finger/spi` —— 获取浏览器设备指纹（buvid3/buvid4）。
+    pub async fn finger_spi(&self) -> AppResult<FingerSpi> {
+        let env: ApiEnvelope<FingerSpi> =
+            self.get_json("/x/frontend/finger/spi", &[], None).await?;
+        let data = BiliClient::unwrap_data("/x/frontend/finger/spi", env)?;
+        if data.b_3.trim().is_empty() || data.b_4.trim().is_empty() {
+            return Err(AppError::Upstream(
+                "/x/frontend/finger/spi 返回的设备指纹不完整".into(),
+            ));
+        }
+        Ok(data)
+    }
+
+    /// 缺失或仍是旧版伪造指纹时，用 finger/spi 的真实值补齐。
+    pub async fn ensure_fingerprint(&self, cookie: &mut CookieJar) -> AppResult<bool> {
+        if !cookie.needs_fingerprint_refresh() {
+            return Ok(false);
+        }
+        let data = self.finger_spi().await?;
+        cookie.apply_fingerprint(&data.b_3, &data.b_4);
+        Ok(true)
+    }
+
+    /// `GET /x/web-interface/ranking/v2?rid=0&type=all` —— 全站排行榜视频。
+    pub async fn ranking_videos(&self, cookie: &CookieJar) -> AppResult<Vec<RankingVideo>> {
+        let query = vec![("rid", "0".to_string()), ("type", "all".to_string())];
+        let env: ApiEnvelope<RankingData> = self
+            .get_json("/x/web-interface/ranking/v2", &query, Some(cookie))
+            .await?;
+        let data = BiliClient::unwrap_data("/x/web-interface/ranking/v2", env)?;
+        Ok(data.list.into_iter().filter(|v| v.aid > 0).collect())
+    }
     /// `GET /x/web-interface/nav` —— 登录状态与用户信息。
     pub async fn nav(&self, cookie: Option<&CookieJar>) -> AppResult<NavResponse> {
         self.get_json("/x/web-interface/nav", &[], cookie).await

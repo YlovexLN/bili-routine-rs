@@ -57,6 +57,7 @@ struct Harness {
     store: Arc<Store>,
     runner: TaskRunner,
     account_id: i64,
+    crypto: Arc<CryptoKey>,
     _dir: tempfile::TempDir,
 }
 
@@ -67,11 +68,18 @@ async fn harness(mock: &MockServer) -> Harness {
     let jar = bili_routine_rs::bilibili::CookieJar::parse_cookie_header(&test_cookie());
     let account =
         account::insert_with_cookie(&store, &crypto, "娴嬭瘯璐﹀彿", &jar, None).expect("insert");
-    let runner = TaskRunner::new(store.clone(), mock.client(), crypto, EventBus::default(), 1);
+    let runner = TaskRunner::new(
+        store.clone(),
+        mock.client(),
+        crypto.clone(),
+        EventBus::default(),
+        1,
+    );
     Harness {
         store,
         runner,
         account_id: account.id,
+        crypto: crypto.clone(),
         _dir: dir,
     }
 }
@@ -110,7 +118,19 @@ async fn full_run_sends_heartbeats_shares_and_coins() {
 
     assert_eq!(mock.count("/x/click-interface/web/heartbeat"), 2);
     assert_eq!(mock.count("/x/web-interface/share/add"), 1);
-    assert_eq!(mock.count("/x/web-interface/coin/add"), 1);
+    assert_eq!(
+        mock.count("/x/web-interface/coin/add"),
+        3,
+        "5 枚需要 2+2+1 三次请求"
+    );
+    let coin_adds = mock.snapshot().coin_adds;
+    assert_eq!(coin_adds.len(), 3);
+    assert_eq!(coin_adds.iter().map(|(_, m)| *m).sum::<u8>(), 5);
+    assert!(coin_adds.iter().all(|(_, m)| *m <= 2), "单视频最多 2 枚");
+    let mut aids: Vec<u64> = coin_adds.iter().map(|(aid, _)| *aid).collect();
+    aids.sort_unstable();
+    aids.dedup();
+    assert_eq!(aids.len(), 3, "每个批次应使用不同视频");
 
     // 璇锋眰閮藉甫浜?Cookie锛屼笖 CSRF 鍙傛暟鏉ヨ嚜 bili_jct
     let coin_req = mock
@@ -210,6 +230,113 @@ async fn coin_amount_is_minimal_and_never_drains_balance() {
         .join("\n");
     assert!(text.contains("计划投"), "实际日志：{text}");
     assert!(text.contains("共投 1 枚"), "实际日志：{text}");
+}
+
+#[tokio::test]
+async fn legacy_fake_buvid_is_refreshed_and_persisted() {
+    let mock = MockServer::start_with(MockState {
+        coin_exp: 50,
+        reward_watch: true,
+        reward_share: true,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    // 旧版本会随机拼一个 37 位十六进制 + infoc 的 buvid3，真实 B 站会判成账号异常
+    let legacy = "SESSDATA=test-sessdata-placeholder; bili_jct=test-jct-placeholder; DedeUserID=10086; buvid3=0123456789ABCDEF0123456789ABCDEF01234infoc";
+    account::update(
+        &h.store,
+        h.account_id,
+        account::AccountPatch {
+            cookie: Some(legacy.to_string()),
+            ..Default::default()
+        },
+        &h.crypto,
+    )
+    .expect("update legacy cookie");
+
+    let first = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("first run");
+    assert!(!first.live_medal_pending);
+    assert_eq!(mock.count("/x/frontend/finger/spi"), 1);
+
+    // 刷新结果需要加密写回：第二次运行不再请求 finger/spi
+    let second = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("second run");
+    assert_eq!(second.status.as_str(), "success");
+    assert_eq!(mock.count("/x/frontend/finger/spi"), 1);
+
+    let text = logs::recent(&h.store, 200)
+        .expect("logs")
+        .into_iter()
+        .map(|l| l.message)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!text.contains("0123456789ABCDEF0123456789ABCDEF01234infoc"));
+    assert!(!text.contains("11111111-2222-3333-4444-55555555555541362infoc"));
+}
+
+#[tokio::test]
+async fn coin_403_is_reported_as_account_error_not_relogin() {
+    let mock = MockServer::start_with(MockState {
+        coin_reject_code: Some(-403),
+        reward_watch: true,
+        reward_share: true,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(outcome_of(&summary, "coin"), Some(StepOutcome::Failed));
+    assert_eq!(summary.status.as_str(), "partial");
+    assert_eq!(mock.count("/x/web-interface/coin/add"), 1);
+    let text = logs::recent(&h.store, 200)
+        .expect("logs")
+        .into_iter()
+        .map(|l| l.message)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("-403 账号异常,操作失败"), "实际日志：{text}");
+    assert!(!text.contains("账号需要重新登录"), "实际日志：{text}");
+}
+
+#[tokio::test]
+async fn coin_skips_already_coined_video_and_tries_next() {
+    let mock = MockServer::start_with(MockState {
+        coin_exp: 30,
+        ranking_aids: vec![3001, 3002, 3003, 3004],
+        coin_already_aids: vec![3001, 3002, 3003],
+        reward_watch: true,
+        reward_share: true,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(outcome_of(&summary, "coin"), Some(StepOutcome::Success));
+    assert_eq!(mock.snapshot().coin_adds, vec![(3004u64, 2u8)]);
+    assert!(mock.count("/x/web-interface/coin/add") >= 2);
 }
 
 #[tokio::test]
