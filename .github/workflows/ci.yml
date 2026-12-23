@@ -46,6 +46,7 @@ jobs:
           done
           for file in .agents/README.md .agents/rules/rust.md .agents/rules/security.md \
                       .agents/rules/bilibili-api.md .agents/rules/license.md \
+                      .agents/rules/communication.md \
                       .agents/prompts/implement-task.md \
                       .agents/checklists/release.md .agents/checklists/security.md; do
             test -s "$file" || { echo "::error::缺少或为空：$file"; exit 1; }

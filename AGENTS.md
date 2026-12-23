@@ -2,6 +2,7 @@
 
 > 给 AI 编码代理（Codex / Claude Code / Cursor / Copilot Workspace 等）的仓库级操作说明。
 > 开始任何任务之前，先读 [.agents/rules/](.agents/rules/) 下的全部规则；提交任何改动之前，按 [.agents/checklists/](.agents/checklists/) 自查。
+> 白话需求先按 [.agents/rules/communication.md](.agents/rules/communication.md) 转成专业术语与技术规格再动手；聊天与内部思考用中文，专业术语保留英文。
 
 ## 项目概述
 
@@ -286,7 +287,7 @@ cargo run --release   # 首次启动自动生成 config.toml 与 data/encryption
 
 ## Agent 工作流
 
-1. 开始前阅读 [.agents/rules/](.agents/rules/) 下全部规则文件。
+1. 开始前阅读 [.agents/rules/](.agents/rules/) 下全部规则文件（含 [communication.md](.agents/rules/communication.md)），并先把用户的白话需求转成专业术语 + 技术规格（`scope`、`constraint`、`edge case`、`acceptance criteria`）；聊天与内部思考用中文，专业术语保留英文。
 2. 先给出实施计划与里程碑，不要一次性生成无法审查的大段代码。
 3. 优先完成最小闭环：扫码登录 → 保存账号 → 手动运行 → 任务执行 → SSE 日志。
 4. 每个阶段列出变更文件清单与验证命令。

@@ -77,7 +77,7 @@ pnpm exec vite build    # 产物输出到 ../static/
 
 - [`AGENTS.md`](../AGENTS.md)：项目目标、硬性约束、技术栈、配置优先级、常用命令、编码规范、Agent 工作流与完成定义（DoD）。
 - [`.agents/`](../.agents/README.md)：规则与检查表索引
-  - [`.agents/rules/rust.md`](../.agents/rules/rust.md)、[`.agents/rules/security.md`](../.agents/rules/security.md)、[`.agents/rules/bilibili-api.md`](../.agents/rules/bilibili-api.md)、[`.agents/rules/license.md`](../.agents/rules/license.md)
+  - [`.agents/rules/rust.md`](../.agents/rules/rust.md)、[`.agents/rules/security.md`](../.agents/rules/security.md)、[`.agents/rules/bilibili-api.md`](../.agents/rules/bilibili-api.md)、[`.agents/rules/license.md`](../.agents/rules/license.md)、[`.agents/rules/communication.md`](../.agents/rules/communication.md)
   - [`.agents/prompts/implement-task.md`](../.agents/prompts/implement-task.md)
   - [`.agents/checklists/release.md`](../.agents/checklists/release.md)、[`.agents/checklists/security.md`](../.agents/checklists/security.md)
 

@@ -1,4 +1,4 @@
-﻿# 检查仓库的 Agent 资产是否符合 CI 的要求（与 .github/workflows/ci.yml 的
+# 检查仓库的 Agent 资产是否符合 CI 的要求（与 .github/workflows/ci.yml 的
 # `agent-assets` 任务等价，方便在本地 / VS Code 里一次跑完）。
 #
 # 用法： pwsh -NoProfile -File scripts/check-agent-assets.ps1
@@ -39,6 +39,7 @@ try {
         '.agents/rules/security.md',
         '.agents/rules/bilibili-api.md',
         '.agents/rules/license.md',
+        '.agents/rules/communication.md',
         '.agents/prompts/implement-task.md',
         '.agents/checklists/release.md',
         '.agents/checklists/security.md'
