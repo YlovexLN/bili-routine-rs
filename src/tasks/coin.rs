@@ -20,7 +20,7 @@ pub struct CoinPlan {
     pub needed: u8,
     /// 用户每日上限扣除今日已投后的剩余额度。
     pub remaining_cap: u8,
-    /// 余额最多还能花的枚数（允许花到 0）。
+    /// 余额允许投出的枚数上限。
     pub spendable: u64,
     /// 本次实际应投枚数 = 三者取最小。
     pub to_send: u8,
@@ -31,7 +31,7 @@ pub struct CoinPlan {
 /// * `already = 今日经验 / 10`，每日上限要扣掉今天已经投过的部分；
 /// * `needed` 只保证拿满今日经验，不会多投；
 /// * `remaining_cap = min(daily_max, 5) - already`，`daily_max` 是每日累计上限；
-/// * `spendable = floor(max(balance, 0))`，允许把余额投到 0；
+/// * `spendable = floor(max(balance, 0))`，余额不足时按可用枚数投；
 /// * `to_send = min(needed, remaining_cap, spendable)`。
 pub fn plan_coins(today_exp: i64, balance: f64, daily_max: u32) -> CoinPlan {
     let gained = today_exp.clamp(0, DAILY_COIN_EXP_CAP);

@@ -42,7 +42,7 @@
 - `coin/today/exp` 返回今日已获投币经验（每投 1 枚 +10，上限 50）。
 - 需要投的枚数 = `ceil((50 - exp) / 10)`；今日已投枚数 = `floor(exp / 10)`。
 - 用户每日上限 `COIN_MAX_COUNT`（0–5，默认 5）要扣掉今日已投：`剩余上限 = max(0, COIN_MAX_COUNT - floor(exp / 10))`。
-- 余额约束：`可用 = max(0, floor(money))`，允许把余额投到 0；
+- 余额约束：`可用 = max(0, floor(money))`，余额不足时按可用枚数投；不再提供单独的保留硬币选项——每日最多投币数已经限制总量。
   实际投 `min(需要, 剩余上限, 可用)`。`COIN_MAX_COUNT` 是累计上限，不是必须投满的目标。
 - 单个视频最多投 2 枚（`multiply` 上限 2），每日 5 枚必须用多个视频分 2+2+1 批完成；禁止对固定 `av170001` 一次投 5 枚。
 - 投币前从 `/x/web-interface/ranking/v2?rid=0&type=all` 取排行榜视频并随机打乱，每个批次换不同 aid；请求带视频页 Referer 与网页端常见参数（`eab_x/ramval/source/ga`）。

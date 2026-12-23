@@ -198,8 +198,8 @@ async fn coins_are_skipped_when_daily_exp_full() {
 }
 
 #[tokio::test]
-async fn coin_amount_is_limited_by_balance_and_can_spend_to_zero() {
-    // 今日已得 30 经验（还差 2 枚），余额正好 2 枚：全部投出，允许余额变 0
+async fn coin_amount_is_limited_by_balance() {
+    // 今日已得 30 经验（还差 2 枚），余额 2 枚是上限，因此只投 2 枚
     let mock = MockServer::start_with(MockState {
         coin_exp: 30,
         money: 2.0,
