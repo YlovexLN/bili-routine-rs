@@ -246,9 +246,9 @@
     overflow: hidden;
   }
 
-  /* 表格/列表统一行高：用 min-height，字号放大时不裁切文字 */
+  /* 表格行用 height：浏览器把 table-row 的 height 当作最小高度，min-height 对 table-row 无效 */
   .row-table {
-    min-height: 3.25rem;
+    height: 3.75rem;
   }
 }
 

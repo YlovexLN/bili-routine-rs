@@ -197,7 +197,7 @@ cargo run --release   # 首次启动自动生成 config.toml 与 data/encryption
 - 间距节奏：卡片网格 20px、区块 20px、页面内边距 24-28px。
 - 圆角阶梯：控件 10px、卡片 14px、浮层 18px（都走 `--radius-*`，不要写死）。
 - 字号一律用 **rem**（如 `text-[0.8125rem]` = 13px），不写 `text-[13px]`——尊重用户浏览器字号设置。
-- 行高用 `min-height`（表格行 `min-h-13`）而非固定 `height`，字号放大时不裁切。
+- 行高：普通块用 `min-height`；表格行用 `height`（浏览器把 `table-row` 的 `height` 当作最小高度，`min-height` 对 `table-row` 不生效），字号放大时不裁切。
 - 层次靠「背景明度差 + 1px 柔和边框 + 极轻阴影」三层，阴影走 `shadow-2xs/ xs/ sm/ md` 令牌。
 - 按钮高 36px、图标 16-20px、动画 150-200ms；主按钮可用品牌色渐变与柔和投影。
 - 标题与说明加 `text-wrap: pretty`；正文行宽上限约 68 字符。
