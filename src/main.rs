@@ -86,10 +86,7 @@ async fn main() -> anyhow::Result<()> {
         concurrency,
         notifier,
     );
-    if let Err(err) = scheduler
-        .reload(settings.schedule.enabled, &settings.schedule.cron)
-        .await
-    {
+    if let Err(err) = scheduler.reload(&settings).await {
         tracing::warn!(%err, "调度器启动失败，将只能手动运行");
     }
 

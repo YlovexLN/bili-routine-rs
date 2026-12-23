@@ -497,6 +497,14 @@ pub struct LiveWallet {
     pub coin: i64,
 }
 
+/// `GET /room/v1/Room/get_info?room_id=...` —— 直播间信息（只关心开播状态）。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct LiveRoomInfo {
+    /// 0 未开播、1 直播中、2 轮播
+    #[serde(default)]
+    pub live_status: i64,
+}
+
 /// 银瓜子换硬币的结果。
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct SilverToCoinResult {

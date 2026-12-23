@@ -1,14 +1,15 @@
 //! 调度器：按 Cron 触发所有启用账号，支持运行中抑制重复触发、手动运行不排队。
 
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use chrono::Timelike;
 use serde::Serialize;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_cron_scheduler::{Job, JobScheduler};
 
-use crate::config::{Settings, MAX_RETRIES_LIMIT};
+use crate::config::{parse_extra_run_times, parse_hhmm, Settings, MAX_RETRIES_LIMIT};
 use crate::error::{AppError, AppResult};
 use crate::scheduler::{to_six_field, EventBus, EventKind};
 use crate::store::{self, AccountStatus, RunTrigger};
@@ -106,6 +107,8 @@ pub struct Scheduler {
     tz: chrono_tz::Tz,
     concurrency: usize,
     notifier: Option<crate::notify::Notifier>,
+    retry_tokens: Arc<Mutex<HashMap<i64, u64>>>,
+    next_retry_token: Arc<AtomicU64>,
 }
 
 impl Scheduler {
@@ -128,6 +131,8 @@ impl Scheduler {
             tz,
             concurrency: concurrency.max(1),
             notifier,
+            retry_tokens: Arc::new(Mutex::new(HashMap::new())),
+            next_retry_token: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -208,8 +213,10 @@ impl Scheduler {
         }
     }
 
-    /// 启动或重载调度。`enabled=false` 时只停掉定时任务。
-    pub async fn reload(&self, enabled: bool, cron: &str) -> AppResult<()> {
+    /// 启动或重载调度。`schedule.enabled=false` 时只停掉定时任务。
+    pub async fn reload(&self, settings: &Settings) -> AppResult<()> {
+        let enabled = settings.schedule.enabled;
+        let cron = settings.schedule.cron.as_str();
         {
             let mut guard = self.state.lock().await;
             if let Some(mut sched) = guard.take() {
@@ -240,6 +247,21 @@ impl Scheduler {
             .add(job)
             .await
             .map_err(|e| AppError::Config(format!("注册定时任务失败：{e}")))?;
+        for extra in extra_run_crons(settings)? {
+            let this = self.clone();
+            let job = Job::new_async_tz(&extra, self.tz, move |_uuid, _lock| {
+                let this = this.clone();
+                Box::pin(async move {
+                    this.run_all_scoped(RunTrigger::Schedule, RunScope::LiveMedal)
+                        .await;
+                })
+            })
+            .map_err(|e| AppError::BadRequest(format!("Cron 表达式无效：{e}")))?;
+            sched
+                .add(job)
+                .await
+                .map_err(|e| AppError::Config(format!("注册补跑定时任务失败：{e}")))?;
+        }
         sched
             .start()
             .await
@@ -271,6 +293,11 @@ impl Scheduler {
 
     /// 串行跑所有启用账号（受全局并发信号量限制）。失败不 panic。
     pub async fn run_all(&self, trigger: RunTrigger) {
+        self.run_all_scoped(trigger, RunScope::All).await;
+    }
+
+    /// 按任务范围跑所有启用账号；额外补跑时间点只跑 `LiveMedal`，不推送汇总。
+    pub async fn run_all_scoped(&self, trigger: RunTrigger, scope: RunScope) {
         let accounts = match store::account::enabled(&self.store) {
             Ok(list) => list,
             Err(err) => {
@@ -301,7 +328,7 @@ impl Scheduler {
         let mut joins = Vec::new();
         let limiter = Arc::new(tokio::sync::Semaphore::new(self.concurrency));
         for account in accounts {
-            if !self.running.try_begin(account.id, RunScope::All) {
+            if !self.running.try_begin(account.id, scope) {
                 continue;
             }
             let this = self.clone();
@@ -316,7 +343,7 @@ impl Scheduler {
             joins.push(tokio::spawn(async move {
                 let _permit = permit;
                 let result = this
-                    .run_one(account.id, cfg, trigger, max_retries, RunScope::All)
+                    .run_one(account.id, cfg, trigger, max_retries, scope)
                     .await;
                 this.running.end(account.id);
                 result
@@ -330,7 +357,9 @@ impl Scheduler {
                 Err(err) => tracing::warn!(error = %err, "任务线程异常"),
             }
         }
-        self.notify_summary(trigger, &summaries).await;
+        if scope == RunScope::All {
+            self.notify_summary(trigger, &summaries).await;
+        }
     }
 
     /// 触发单个账号。已在运行则拒绝（返回 accepted=false），避免重复投币等浪费。
@@ -420,6 +449,9 @@ impl Scheduler {
             self.bus.publish(EventKind::TaskLog, message);
             summary = self.run_attempt(account_id, &cfg, trigger, scope).await?;
         }
+        if summary.live_medal_pending && cfg.retry_enabled {
+            self.spawn_live_medal_retry(account_id).await;
+        }
         Ok(summary)
     }
 
@@ -445,11 +477,88 @@ impl Scheduler {
         Ok(summary)
     }
 
-    /// 用于进程启动时读取当前设置并启动调度。
+    /// 当前补点令牌是否仍有效（新补点会覆盖旧令牌）。
+    fn retry_token_current(&self, account_id: i64, token: u64) -> bool {
+        let guard = self.retry_tokens.lock().unwrap_or_else(|e| e.into_inner());
+        guard.get(&account_id).copied() == Some(token)
+    }
+
+    /// 进程内补点循环：未开播导致的 pending 会按配置间隔重跑 `live_medal`，直到完成或过窗口。
+    async fn spawn_live_medal_retry(&self, account_id: i64) {
+        let token = self.next_retry_token.fetch_add(1, Ordering::Relaxed) + 1;
+        {
+            let mut guard = self.retry_tokens.lock().unwrap_or_else(|e| e.into_inner());
+            guard.insert(account_id, token);
+        }
+        let this = self.clone();
+        tokio::spawn(async move {
+            loop {
+                if !this.retry_token_current(account_id, token) {
+                    return;
+                }
+                let settings = match Settings::load() {
+                    Ok(settings) => settings,
+                    Err(err) => {
+                        tracing::warn!(error = %err, account_id, "读取配置失败，停止粉丝牌补点");
+                        break;
+                    }
+                };
+                let live_medal = &settings.tasks.live_medal;
+                if !live_medal.enabled || !live_medal.retry_enabled {
+                    break;
+                }
+                if !retry_window_open(&settings.timezone, &live_medal.retry_until) {
+                    break;
+                }
+                let interval = live_medal.retry_interval_mins.clamp(
+                    crate::config::MIN_LIVE_MEDAL_RETRY_INTERVAL_MINS,
+                    crate::config::MAX_LIVE_MEDAL_RETRY_INTERVAL_MINS,
+                ) as u64;
+                tokio::time::sleep(std::time::Duration::from_secs(interval * 60)).await;
+                if !this.retry_token_current(account_id, token) {
+                    return;
+                }
+                let settings = match Settings::load() {
+                    Ok(settings) => settings,
+                    Err(err) => {
+                        tracing::warn!(error = %err, account_id, "读取配置失败，停止粉丝牌补点");
+                        break;
+                    }
+                };
+                let live_medal = &settings.tasks.live_medal;
+                if !live_medal.enabled || !live_medal.retry_enabled {
+                    break;
+                }
+                if !retry_window_open(&settings.timezone, &live_medal.retry_until) {
+                    break;
+                }
+                if !this.running.try_begin(account_id, RunScope::LiveMedal) {
+                    continue;
+                }
+                let cfg = run_config_from(&settings);
+                let result = this
+                    .run_attempt(account_id, &cfg, RunTrigger::Schedule, RunScope::LiveMedal)
+                    .await;
+                this.running.end(account_id);
+                match result {
+                    Ok(summary) if !summary.live_medal_pending => break,
+                    Ok(_) => continue,
+                    Err(err) => {
+                        tracing::warn!(error = %err, account_id, "粉丝牌自动补点失败");
+                        break;
+                    }
+                }
+            }
+            let mut guard = this.retry_tokens.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.get(&account_id).copied() == Some(token) {
+                guard.remove(&account_id);
+            }
+        });
+    }
+
     /// 启动时按当前配置起调度。
     pub async fn bootstrap(&self, settings: &Settings) -> AppResult<()> {
-        self.reload(settings.schedule.enabled, &settings.schedule.cron)
-            .await
+        self.reload(settings).await
     }
 }
 
@@ -493,10 +602,39 @@ pub fn run_config_from(settings: &Settings) -> RunConfig {
         medal_blacklist_uids: t.live_medal.blacklist_uids.clone(),
         medal_skip_level: t.live_medal.skip_level,
         room_interval_ms: t.live_medal.room_interval_ms,
+        danmaku_only_when_offline: t.live_medal.danmaku_only_when_offline,
+        retry_enabled: t.live_medal.retry_enabled,
+        retry_interval_mins: t.live_medal.retry_interval_mins,
+        retry_until: t.live_medal.retry_until.clone(),
         charge_up_mid: t.charge.up_mid,
         charge_bp_num: t.charge.bp_num,
         tasks: t.switches(),
     }
+}
+
+/// 额外补跑时间点生成的 5 段 Cron；开关关闭或时间点为空时返回空列表。
+fn extra_run_crons(settings: &Settings) -> AppResult<Vec<String>> {
+    let live_medal = &settings.tasks.live_medal;
+    if !live_medal.enabled || !live_medal.extra_runs_enabled {
+        return Ok(Vec::new());
+    }
+    Ok(parse_extra_run_times(&live_medal.extra_run_times)?
+        .into_iter()
+        .map(|(hour, minute)| format!("0 {minute} {hour} * * *"))
+        .collect())
+}
+
+/// 当前配置时区下是否还在补点截止时间之前。
+fn retry_window_open(timezone: &str, retry_until: &str) -> bool {
+    let Ok(tz) = crate::config::parse_tz(timezone) else {
+        return false;
+    };
+    let Some((until_hour, until_minute)) = parse_hhmm(retry_until) else {
+        return false;
+    };
+    let now = chrono::Utc::now().with_timezone(&tz);
+    let now_minutes = now.hour() * 60 + now.minute();
+    now_minutes < until_hour * 60 + until_minute
 }
 
 #[cfg(test)]
@@ -525,5 +663,20 @@ mod tests {
         assert_eq!(tasks[0].task.as_deref(), Some("manga"));
         assert_eq!(tasks[1].account_id, 2);
         assert_eq!(tasks[1].task, None);
+    }
+
+    #[test]
+    fn extra_run_crons_are_built_only_when_enabled() {
+        let mut settings = Settings::default();
+        settings.tasks.live_medal.extra_run_times = "10:00,22:30".into();
+        let crons = extra_run_crons(&settings).expect("crons");
+        assert_eq!(crons, vec!["0 0 10 * * *", "0 30 22 * * *"]);
+
+        settings.tasks.live_medal.extra_runs_enabled = false;
+        assert!(extra_run_crons(&settings).expect("crons").is_empty());
+
+        settings.tasks.live_medal.extra_runs_enabled = true;
+        settings.tasks.live_medal.enabled = false;
+        assert!(extra_run_crons(&settings).expect("crons").is_empty());
     }
 }

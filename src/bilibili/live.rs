@@ -15,7 +15,8 @@
 use crate::error::{AppError, AppResult};
 
 use super::model::{
-    ApiEnvelope, LiveMedalItem, LiveMedalPage, LiveSignInfo, LiveWallet, SilverToCoinResult,
+    ApiEnvelope, LiveMedalItem, LiveMedalPage, LiveRoomInfo, LiveSignInfo, LiveWallet,
+    SilverToCoinResult,
 };
 use super::{BiliClient, CookieJar};
 
@@ -60,6 +61,23 @@ pub const MEDAL_PAGE_SIZE: u32 = 10;
 pub const MEDAL_MAX_PAGES: u32 = 20;
 
 impl BiliClient {
+    /// `GET /room/v1/Room/get_info?room_id=...` —— 直播间当前状态。
+    ///
+    /// 返回 `live_status`：1 直播中，0 未开播，2 轮播。该接口是公开接口，无需 Cookie。
+    pub async fn live_room_status(&self, room_id: u64) -> AppResult<i64> {
+        if room_id == 0 {
+            return Err(AppError::BadRequest(
+                "查询开播状态的 room_id 不能为 0".into(),
+            ));
+        }
+        let query = vec![("room_id", room_id.to_string())];
+        let env: ApiEnvelope<LiveRoomInfo> = self
+            .live_get_json("/room/v1/Room/get_info", &query, None)
+            .await?;
+        let data = BiliClient::unwrap_data("/room/v1/Room/get_info", env)?;
+        Ok(data.live_status)
+    }
+
     /// `GET /xlive/app-ucenter/v1/user/GetMyMedals`
     pub async fn my_medals(&self, cookie: &CookieJar, page: u32) -> AppResult<LiveMedalPage> {
         let query = vec![

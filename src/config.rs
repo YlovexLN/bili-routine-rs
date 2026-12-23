@@ -115,6 +115,9 @@ pub struct LiveMedalTaskSettings {
     pub enabled: bool,
     /// 是否给每个牌子对应的直播间发送弹幕（默认关闭）
     pub danmaku: bool,
+    /// 弹幕是否只在主播未开播时发送（默认开启，开播时跳过）
+    #[serde(default = "default_true")]
+    pub danmaku_only_when_offline: bool,
     /// 弹幕内容；留空时用「签到」
     pub danmaku_text: String,
     /// 每个直播间发送弹幕条数（1..=10，默认 1；非大航海点亮通常需 10 条或点赞 30 次）
@@ -131,18 +134,38 @@ pub struct LiveMedalTaskSettings {
     pub skip_level: u32,
     /// 每个直播间请求之间的额外等待（毫秒），避免一秒内打满多个房间
     pub room_interval_ms: u64,
+    /// 未开播时自动补点点赞（当天按间隔轮询到开播或截止时间）
+    pub retry_enabled: bool,
+    /// 补点轮询间隔（分钟，5–120）
+    pub retry_interval_mins: u32,
+    /// 补点截止时间（配置时区，HH:MM）
+    pub retry_until: String,
+    /// 多时段定时运行（每天额外几个时间点只跑粉丝牌任务）
+    pub extra_runs_enabled: bool,
+    /// 额外运行时间点（HH:MM，逗号分隔，最多 12 个）
+    pub extra_run_times: String,
 }
 
 /// 单个粉丝牌直播间每日自动点赞次数上限。
 pub const MAX_LIVE_LIKE_COUNT: u32 = 1_000;
 /// 单个粉丝牌直播间单次运行弹幕条数上限。
 pub const MAX_LIVE_DANMAKU_COUNT: u32 = 10;
+/// 补点轮询间隔范围（分钟）。
+pub const MIN_LIVE_MEDAL_RETRY_INTERVAL_MINS: u32 = 5;
+pub const MAX_LIVE_MEDAL_RETRY_INTERVAL_MINS: u32 = 120;
+/// 额外运行时间点数量上限。
+pub const MAX_LIVE_MEDAL_EXTRA_RUNS: usize = 12;
+
+fn default_true() -> bool {
+    true
+}
 
 impl Default for LiveMedalTaskSettings {
     fn default() -> Self {
         Self {
             enabled: true,
             danmaku: false,
+            danmaku_only_when_offline: true,
             danmaku_text: "签到".to_string(),
             danmaku_count: 1,
             like: false,
@@ -151,7 +174,98 @@ impl Default for LiveMedalTaskSettings {
             blacklist_uids: String::new(),
             skip_level: 0,
             room_interval_ms: 800,
+            retry_enabled: true,
+            retry_interval_mins: 20,
+            retry_until: "23:30".to_string(),
+            extra_runs_enabled: true,
+            extra_run_times: "10:00,15:00,20:00,22:00".to_string(),
         }
+    }
+}
+
+/// 解析 `HH:MM`（00:00–23:59）；非法返回 None。
+pub fn parse_hhmm(raw: &str) -> Option<(u32, u32)> {
+    let raw = raw.trim();
+    let (hour, minute) = raw.split_once(':')?;
+    if hour.len() != 2 || minute.len() != 2 {
+        return None;
+    }
+    let hour: u32 = hour.parse().ok()?;
+    let minute: u32 = minute.parse().ok()?;
+    if hour > 23 || minute > 59 {
+        return None;
+    }
+    Some((hour, minute))
+}
+
+/// 解析额外运行时间点列表（逗号/分号/空格分隔，忽略空项，最多 12 个）。
+pub fn parse_extra_run_times(raw: &str) -> AppResult<Vec<(u32, u32)>> {
+    let mut times = Vec::new();
+    for token in raw.split([',', '，', ';', '；', ' ', '\n', '\r', '\t']) {
+        let token = token.trim();
+        if token.is_empty() {
+            continue;
+        }
+        let parsed = parse_hhmm(token).ok_or_else(|| {
+            AppError::Config(format!(
+                "tasks.live_medal.extra_run_times 时间无效：`{token}`，应为 HH:MM"
+            ))
+        })?;
+        if times.contains(&parsed) {
+            return Err(AppError::Config(format!(
+                "tasks.live_medal.extra_run_times 时间重复：`{token}`"
+            )));
+        }
+        times.push(parsed);
+    }
+    if times.len() > MAX_LIVE_MEDAL_EXTRA_RUNS {
+        return Err(AppError::Config(format!(
+            "tasks.live_medal.extra_run_times 最多 {} 个时间点",
+            MAX_LIVE_MEDAL_EXTRA_RUNS
+        )));
+    }
+    Ok(times)
+}
+
+impl LiveMedalTaskSettings {
+    /// 校验粉丝牌专属配置；保存任务卡与整体配置时共用。
+    pub fn validate(&self) -> AppResult<()> {
+        if !(1..=MAX_LIVE_LIKE_COUNT).contains(&self.like_count) {
+            return Err(AppError::Config(format!(
+                "tasks.live_medal.like_count 必须在 1..={} 之间",
+                MAX_LIVE_LIKE_COUNT
+            )));
+        }
+        if !(1..=MAX_LIVE_DANMAKU_COUNT).contains(&self.danmaku_count) {
+            return Err(AppError::Config(format!(
+                "tasks.live_medal.danmaku_count 必须在 1..={} 之间",
+                MAX_LIVE_DANMAKU_COUNT
+            )));
+        }
+        if self.skip_level > 120 {
+            return Err(AppError::Config(
+                "tasks.live_medal.skip_level 必须在 0..=120 之间".into(),
+            ));
+        }
+        crate::tasks::parse_uid_filter(&self.whitelist_uids)
+            .map_err(|e| AppError::Config(format!("tasks.live_medal.whitelist_uids 无效：{e}")))?;
+        crate::tasks::parse_uid_filter(&self.blacklist_uids)
+            .map_err(|e| AppError::Config(format!("tasks.live_medal.blacklist_uids 无效：{e}")))?;
+        if !(MIN_LIVE_MEDAL_RETRY_INTERVAL_MINS..=MAX_LIVE_MEDAL_RETRY_INTERVAL_MINS)
+            .contains(&self.retry_interval_mins)
+        {
+            return Err(AppError::Config(format!(
+                "tasks.live_medal.retry_interval_mins 必须在 {}..={} 之间",
+                MIN_LIVE_MEDAL_RETRY_INTERVAL_MINS, MAX_LIVE_MEDAL_RETRY_INTERVAL_MINS
+            )));
+        }
+        if parse_hhmm(&self.retry_until).is_none() {
+            return Err(AppError::Config(
+                "tasks.live_medal.retry_until 必须是 HH:MM（00:00–23:59）".into(),
+            ));
+        }
+        parse_extra_run_times(&self.extra_run_times)?;
+        Ok(())
     }
 }
 
@@ -646,25 +760,7 @@ impl Settings {
                 "tasks.charge.bp_num 必须在 2..=9999 之间".into(),
             ));
         }
-        if !(1..=MAX_LIVE_LIKE_COUNT).contains(&self.tasks.live_medal.like_count) {
-            return Err(AppError::Config(format!(
-                "tasks.live_medal.like_count 必须在 1..={MAX_LIVE_LIKE_COUNT} 之间"
-            )));
-        }
-        if !(1..=MAX_LIVE_DANMAKU_COUNT).contains(&self.tasks.live_medal.danmaku_count) {
-            return Err(AppError::Config(format!(
-                "tasks.live_medal.danmaku_count 必须在 1..={MAX_LIVE_DANMAKU_COUNT} 之间"
-            )));
-        }
-        if self.tasks.live_medal.skip_level > 120 {
-            return Err(AppError::Config(
-                "tasks.live_medal.skip_level 必须在 0..=120 之间".into(),
-            ));
-        }
-        crate::tasks::parse_uid_filter(&self.tasks.live_medal.whitelist_uids)
-            .map_err(|e| AppError::Config(format!("tasks.live_medal.whitelist_uids 无效：{e}")))?;
-        crate::tasks::parse_uid_filter(&self.tasks.live_medal.blacklist_uids)
-            .map_err(|e| AppError::Config(format!("tasks.live_medal.blacklist_uids 无效：{e}")))?;
+        self.tasks.live_medal.validate()?;
         Ok(())
     }
 }
@@ -906,6 +1002,39 @@ watch_duration_secs = 600
         let parsed = parse_toml(raw).expect("parse legacy");
         assert_eq!(parsed.schedule.max_retries, 0);
         assert_eq!(parsed.schedule.max_concurrency, 2);
+    }
+
+    #[test]
+    fn live_medal_retry_settings_validate_and_parse() {
+        let mut s = valid();
+        assert_eq!(s.tasks.live_medal.retry_interval_mins, 20);
+        assert_eq!(s.tasks.live_medal.retry_until, "23:30");
+        assert!(s.tasks.live_medal.danmaku_only_when_offline);
+        assert!(s.tasks.live_medal.retry_enabled);
+        assert!(s.tasks.live_medal.extra_runs_enabled);
+        assert!(s.validate().is_ok());
+
+        s.tasks.live_medal.retry_interval_mins = 4;
+        assert!(s.validate().is_err());
+        s.tasks.live_medal.retry_interval_mins = 20;
+        s.tasks.live_medal.retry_until = "24:00".into();
+        assert!(s.validate().is_err());
+        s.tasks.live_medal.retry_until = "23:30".into();
+        s.tasks.live_medal.extra_run_times = "10:00,25:00".into();
+        assert!(s.validate().is_err());
+        s.tasks.live_medal.extra_run_times = "10:00,15:00".into();
+        assert!(s.validate().is_ok());
+    }
+
+    #[test]
+    fn extra_run_times_parse_common_separators() {
+        assert_eq!(
+            parse_extra_run_times("10:00,15:00; 20:00  22:00").expect("parse"),
+            vec![(10, 0), (15, 0), (20, 0), (22, 0)]
+        );
+        assert!(parse_extra_run_times("").expect("empty").is_empty());
+        assert!(parse_extra_run_times("10:00,10:00").is_err());
+        assert!(parse_extra_run_times("9:00").is_err());
     }
 
     #[test]

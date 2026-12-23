@@ -53,6 +53,8 @@ coin_keep_count = 1
 enabled = true
 # 给牌子对应直播间发弹幕 / 点赞（默认关；不送礼物）
 danmaku = false
+# 弹幕默认只在主播未开播时发送；关闭则不做开播判断
+danmaku_only_when_offline = true
 danmaku_text = "签到"
 danmaku_count = 1
 like = false
@@ -63,6 +65,13 @@ blacklist_uids = ""
 # 跳过该等级及以上的粉丝牌（0 = 不限制）
 skip_level = 0
 room_interval_ms = 800
+# 未开播导致的待补点：进程内按间隔自动重试，截止时间后停止
+retry_enabled = true
+retry_interval_mins = 20
+retry_until = "23:30"
+# 多时段定时补跑：额外时间点只运行粉丝牌任务（最多 12 个）
+extra_runs_enabled = true
+extra_run_times = "10:00,15:00,20:00,22:00"
 
 [tasks.vip_sign]
 # 大会员大积分签到（非大会员自动跳过）

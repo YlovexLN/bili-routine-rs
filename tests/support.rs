@@ -137,6 +137,8 @@ pub struct MockState {
     pub coin_limit_reached: bool,
     /// 粉丝勋章：要返回的列表（`(medal_id, is_lighted)`）
     pub medals: Vec<(u64, i64)>,
+    /// 直播间开播状态覆盖：`(room_id, live_status)`；未列出的房间默认 0（未开播）
+    pub live_rooms: Vec<(u64, i64)>,
     /// 今日亲密度已满的粉丝勋章 id（mock 返回 `today_feed = day_limit`）
     pub medal_today_full: Vec<u64>,
     /// 收到 wear 请求时记录的 medal_id
@@ -192,6 +194,7 @@ impl Default for MockState {
             coin_add_calls: 0,
             coin_limit_reached: false,
             medals: Vec::new(),
+            live_rooms: Vec::new(),
             medal_today_full: Vec::new(),
             wear_calls: Vec::new(),
             live_sign_status: 1,
@@ -254,6 +257,7 @@ impl MockServer {
             .route("/x/passport-login/web/qrcode/generate", get(qr_generate))
             .route("/x/passport-login/web/qrcode/poll", get(qr_poll))
             .route("/xlive/app-ucenter/v1/user/GetMyMedals", get(live_medals))
+            .route("/room/v1/Room/get_info", get(live_room_info))
             .route("/xlive/web-room/v1/fansMedal/wear", post(live_wear))
             .route(
                 "/xlive/web-ucenter/v1/sign/WebGetSignInfo",
@@ -402,6 +406,34 @@ async fn nav(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json
 fn card_face(shared: &Shared, mid: u64) -> String {
     let template = shared.0.lock().expect("state").card_face_template.clone();
     template.replace("{mid}", &mid.to_string())
+}
+
+async fn live_room_info(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {
+    record(&shared, "GET", &uri, &headers);
+    let room_id = uri
+        .query()
+        .and_then(|q| q.split('&').find_map(|pair| pair.strip_prefix("room_id=")))
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    let live_status = shared
+        .0
+        .lock()
+        .expect("state")
+        .live_rooms
+        .iter()
+        .rev()
+        .find(|(room, _)| *room == room_id)
+        .map(|(_, status)| *status)
+        .unwrap_or(0);
+    if room_id == 0 {
+        return Json(json!({ "code": -400, "message": "参数错误" }));
+    }
+    Json(json!({
+        "code": 0,
+        "message": "0",
+        "ttl": 1,
+        "data": { "room_id": room_id, "live_status": live_status }
+    }))
 }
 
 async fn card(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {

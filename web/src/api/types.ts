@@ -282,6 +282,7 @@ export interface DailyTaskSettings {
 export interface LiveMedalTaskSettings {
   enabled: boolean;
   danmaku: boolean;
+  danmaku_only_when_offline: boolean;
   danmaku_text: string;
   danmaku_count: number;
   like: boolean;
@@ -290,6 +291,11 @@ export interface LiveMedalTaskSettings {
   blacklist_uids: string;
   skip_level: number;
   room_interval_ms: number;
+  retry_enabled: boolean;
+  retry_interval_mins: number;
+  retry_until: string;
+  extra_runs_enabled: boolean;
+  extra_run_times: string;
 }
 
 export interface VipSignTaskSettings {

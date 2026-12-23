@@ -10,6 +10,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0001_init.sql"),
     include_str!("../../migrations/0002_account_group.sql"),
     include_str!("../../migrations/0003_account_face.sql"),
+    include_str!("../../migrations/0004_live_medal_progress.sql"),
 ];
 
 pub fn current_version(conn: &Connection) -> AppResult<i64> {
@@ -44,7 +45,7 @@ mod tests {
 
     #[test]
     fn latest_matches_embedded_files() {
-        assert_eq!(latest_version(), 3);
+        assert_eq!(latest_version(), 4);
     }
 
     /// 已有数据必须能平滑升级：先只跑初始迁移建库并塞一行，

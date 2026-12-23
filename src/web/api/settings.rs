@@ -26,11 +26,7 @@ async fn persist(state: &AppState, mut settings: Settings) -> AppResult<Settings
     settings.save()?;
     state.webui_token.update(&settings.web.token);
     state.webui_token.set_api_enabled(settings.web.api_enabled);
-    if let Err(err) = state
-        .scheduler
-        .reload(settings.schedule.enabled, &settings.schedule.cron)
-        .await
-    {
+    if let Err(err) = state.scheduler.reload(&settings).await {
         tracing::warn!(error = %err, "重载调度器失败");
     }
     Ok(settings)

@@ -62,14 +62,20 @@
 | `tasks.daily.coin_keep_count` | int | `1` | 投币后至少保留的硬币数（0 = 不保留） |
 | `tasks.live_medal.enabled` | bool | `true` | 点亮未点亮的粉丝牌（弹幕/点赞也受此开关控制） |
 | `tasks.live_medal.danmaku` | bool | `false` | 给每个牌子对应的直播间发弹幕 |
+| `tasks.live_medal.danmaku_only_when_offline` | bool | `true` | 弹幕仅在主播未开播时发送；开播时跳过并等待补发，关闭则不做开播判断 |
 | `tasks.live_medal.danmaku_text` | string | `"签到"` | 弹幕内容，最多 100 字，留空用「签到」 |
 | `tasks.live_medal.danmaku_count` | int | `1` | 单直播间发送弹幕条数（1–10） |
-| `tasks.live_medal.like` | bool | `false` | 给每个牌子对应的直播间点赞（点赞 30 次可点亮，失败跳过） |
+| `tasks.live_medal.like` | bool | `false` | 给每个牌子对应的直播间点赞（仅开播时执行；点赞 30 次可点亮，失败跳过） |
 | `tasks.live_medal.like_count` | int | `30` | 单直播间点赞次数（1–1000，按每批最多 50 次分批上报） |
 | `tasks.live_medal.whitelist_uids` | string | `""` | 主播 UID 白名单（逗号分隔；非空时仅处理白名单内主播，黑名单失效）；在 WebUI「系统设置 → 粉丝牌名单」中选择 |
 | `tasks.live_medal.blacklist_uids` | string | `""` | 主播 UID 黑名单（逗号分隔；白名单为空时跳过这些主播） |
 | `tasks.live_medal.skip_level` | int | `0` | 自动跳过达到该等级及以上的粉丝牌（0 = 不限制，如 21） |
 | `tasks.live_medal.room_interval_ms` | int | `800` | 每个直播间请求之间的额外等待（毫秒） |
+| `tasks.live_medal.retry_enabled` | bool | `true` | 未开播导致待补点时，进程内自动按间隔重跑粉丝牌任务 |
+| `tasks.live_medal.retry_interval_mins` | int | `20` | 自动补点间隔（分钟，5–120） |
+| `tasks.live_medal.retry_until` | string | `"23:30"` | 自动补点截止时间（HH:MM，配置时区） |
+| `tasks.live_medal.extra_runs_enabled` | bool | `true` | 在额外时间点只运行粉丝牌任务 |
+| `tasks.live_medal.extra_run_times` | string | `"10:00,15:00,20:00,22:00"` | 额外补跑时间点（逗号分隔，最多 12 个） |
 | `tasks.vip_sign.enabled` | bool | `true` | 大会员大积分签到 |
 | `tasks.vip_privilege.enabled` | bool | `true` | 大会员权益领取 |
 | `tasks.manga.enabled` | bool | `true` | 漫画签到 |

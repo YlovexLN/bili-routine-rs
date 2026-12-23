@@ -3,6 +3,7 @@
 //! 所有 SQL 都是常量 + 参数绑定，不接受拼接进来的用户输入。
 
 pub mod account;
+pub mod live_medal;
 pub mod logs;
 pub mod migrations;
 

@@ -23,6 +23,7 @@ fn run_config() -> RunConfig {
         coin_keep_count: 1,
         unfollow_uids: String::new(),
         danmaku_enabled: false,
+        danmaku_only_when_offline: true,
         danmaku_text: String::new(),
         danmaku_count: 1,
         live_like_enabled: false,
@@ -31,6 +32,9 @@ fn run_config() -> RunConfig {
         medal_blacklist_uids: String::new(),
         medal_skip_level: 0,
         room_interval_ms: 0,
+        retry_enabled: true,
+        retry_interval_mins: 20,
+        retry_until: "23:30".to_string(),
         charge_up_mid: 0,
         charge_bp_num: 5,
         tasks: TaskSwitches {
@@ -837,6 +841,7 @@ async fn live_medal_like_failure_is_not_a_task_failure() {
     let mock = MockServer::start_with(MockState {
         medals: vec![(1, 1)],
         like_reject: true,
+        live_rooms: vec![(1001, 1)],
         reward_watch: true,
         reward_share: true,
         coin_exp: 50,
@@ -862,6 +867,139 @@ async fn live_medal_like_failure_is_not_a_task_failure() {
         mock.count("/xlive/app-ucenter/v1/like_info_v3/like/likeReportV3"),
         1
     );
+}
+
+#[tokio::test]
+async fn live_medal_offline_defers_like_and_retries_when_live() {
+    let mock = MockServer::start_with(MockState {
+        medals: vec![(1, 1)],
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.danmaku_enabled = true;
+    cfg.live_like_enabled = true;
+    cfg.live_like_count = 1;
+
+    // 未开播：弹幕照发，点赞等待补点，不写成功日志
+    let first = h
+        .runner
+        .run_account_scoped(
+            h.account_id,
+            &cfg,
+            RunTrigger::Manual,
+            &cancelled,
+            RunScope::LiveMedal,
+        )
+        .await
+        .expect("first run");
+    assert_eq!(outcome_of(&first, "live_medal"), Some(StepOutcome::Skipped));
+    assert!(first.live_medal_pending);
+    assert_eq!(mock.snapshot().danmaku_sent.len(), 1);
+    assert_eq!(
+        mock.count("/xlive/app-ucenter/v1/like_info_v3/like/likeReportV3"),
+        0
+    );
+
+    // 开播后补点：弹幕不重复，只补点赞
+    mock.set(|s| s.live_rooms = vec![(1001, 1)]);
+    let second = h
+        .runner
+        .run_account_scoped(
+            h.account_id,
+            &cfg,
+            RunTrigger::Manual,
+            &cancelled,
+            RunScope::LiveMedal,
+        )
+        .await
+        .expect("second run");
+    assert_eq!(
+        outcome_of(&second, "live_medal"),
+        Some(StepOutcome::Success)
+    );
+    assert!(!second.live_medal_pending);
+    assert_eq!(mock.snapshot().danmaku_sent.len(), 1);
+    assert_eq!(
+        mock.count("/xlive/app-ucenter/v1/like_info_v3/like/likeReportV3"),
+        1
+    );
+
+    // 当天已成功：第三次运行直接跳过，不再请求
+    let third = h
+        .runner
+        .run_account_scoped(
+            h.account_id,
+            &cfg,
+            RunTrigger::Manual,
+            &cancelled,
+            RunScope::LiveMedal,
+        )
+        .await
+        .expect("third run");
+    assert!(!third.live_medal_pending);
+    assert_eq!(mock.snapshot().danmaku_sent.len(), 1);
+    assert_eq!(
+        mock.count("/xlive/app-ucenter/v1/like_info_v3/like/likeReportV3"),
+        1
+    );
+}
+
+#[tokio::test]
+async fn live_medal_danmaku_only_when_offline_skips_live_room() {
+    let mock = MockServer::start_with(MockState {
+        medals: vec![(1, 1)],
+        live_rooms: vec![(1001, 1)],
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.danmaku_enabled = true;
+
+    let first = h
+        .runner
+        .run_account_scoped(
+            h.account_id,
+            &cfg,
+            RunTrigger::Manual,
+            &cancelled,
+            RunScope::LiveMedal,
+        )
+        .await
+        .expect("first run");
+    assert!(first.live_medal_pending);
+    assert_eq!(outcome_of(&first, "live_medal"), Some(StepOutcome::Skipped));
+    assert!(mock.snapshot().danmaku_sent.is_empty());
+
+    // 关闭「仅未开播」后，开播中也照常发送
+    cfg.danmaku_only_when_offline = false;
+    let second = h
+        .runner
+        .run_account_scoped(
+            h.account_id,
+            &cfg,
+            RunTrigger::Manual,
+            &cancelled,
+            RunScope::LiveMedal,
+        )
+        .await
+        .expect("second run");
+    assert_eq!(
+        outcome_of(&second, "live_medal"),
+        Some(StepOutcome::Success)
+    );
+    assert!(!second.live_medal_pending);
+    assert_eq!(mock.snapshot().danmaku_sent.len(), 1);
 }
 
 #[tokio::test]
