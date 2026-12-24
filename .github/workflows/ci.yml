@@ -199,12 +199,6 @@ jobs:
         working-directory: web
         run: pnpm exec vite build
 
-      - name: upload frontend build artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: frontend-build
-          path: static/
-
       # 前端产物提交进仓库（static/），由 rust-embed 编译期嵌入二进制。
       # 改了 web/src 却忘了重新构建并提交产物，线上就会用旧前端 —— 这里拦住。
       - name: assets are in sync with sources
