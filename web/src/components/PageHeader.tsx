@@ -42,7 +42,7 @@ export function PageHeader({
             {Icon ? (
               <Icon aria-hidden className="size-5 shrink-0 text-muted-foreground" />
             ) : null}
-            <Heading className="truncate text-[1.25rem] font-semibold leading-[1.35] tracking-[-0.015em] text-foreground">
+            <Heading className="text-pretty truncate text-[1.25rem] font-semibold leading-[1.35] tracking-[-0.015em] text-foreground">
               {title}
             </Heading>
             {badge ? <span className="shrink-0">{badge}</span> : null}

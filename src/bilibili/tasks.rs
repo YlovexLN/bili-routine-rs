@@ -10,7 +10,7 @@ use rand::Rng;
 
 use crate::error::{AppError, AppResult};
 
-use super::model::{ApiEnvelope, CoinAddResult, HeartbeatResult, ShareResult};
+use super::model::{ApiEnvelope, CoinAddResult, HeartbeatResult, ShareResult, VideoView};
 use super::sign::fingerprint_params;
 use super::{BiliClient, CookieJar};
 
@@ -41,25 +41,30 @@ impl WatchStep {
 }
 
 impl BiliClient {
+    /// `GET /x/web-interface/view` —— 按 BV 号取视频的 aid / cid / 时长。
+    pub async fn video_view(&self, cookie: &CookieJar, bvid: &str) -> AppResult<VideoView> {
+        let query = [("bvid", bvid.to_string())];
+        let env: ApiEnvelope<VideoView> = self
+            .get_json("/x/web-interface/view", &query, Some(cookie))
+            .await?;
+        BiliClient::unwrap_data("/x/web-interface/view", env)
+    }
+
     /// `GET /x/click-interface/web/heartbeat` —— 模拟观看上报。
     pub async fn send_heartbeat(
         &self,
         cookie: &CookieJar,
         aid: u64,
+        cid: u64,
         step: WatchStep,
     ) -> AppResult<()> {
         let csrf = cookie.csrf()?;
         let start_ts = super::sign::now_wts().saturating_sub(u64::from(step.elapsed));
-        let cid_known = cid_for_aid(aid).is_some();
         // 先把随机量算完再 await：`ThreadRng` 不是 Send，不能跨 await 持有
         let last_click_time = start_ts.saturating_sub(rand::thread_rng().gen_range(1..5));
         let mut params: Vec<(&str, String)> = vec![
             ("aid", aid.to_string()),
-            // 拿不到真实 cid 时留空，由 B 站按 aid 推断；不伪造一个不存在的 cid
-            (
-                "cid",
-                cid_for_aid(aid).map(|c| c.to_string()).unwrap_or_default(),
-            ),
+            ("cid", cid.to_string()),
             ("mid", cookie.dede_user_id.clone()),
             ("jsonp", "jsonp".to_string()),
             ("type", "3".to_string()),
@@ -73,9 +78,6 @@ impl BiliClient {
             ("csrf", csrf.to_string()),
             ("last_click_time", last_click_time.to_string()),
         ];
-        if !cid_known {
-            params.retain(|(k, _)| *k != "cid");
-        }
         params.extend(fingerprint_params());
 
         let _: HeartbeatResult = self
@@ -85,9 +87,9 @@ impl BiliClient {
     }
 
     /// `POST /x/web-interface/share/add` —— 分享视频（每天一次）。
-    pub async fn share_video(&self, cookie: &CookieJar, aid: u64) -> AppResult<ShareResult> {
+    pub async fn share_video(&self, cookie: &CookieJar, bvid: &str) -> AppResult<ShareResult> {
         let csrf = cookie.csrf()?;
-        let params = vec![("aid", aid.to_string()), ("csrf", csrf.to_string())];
+        let params = vec![("bvid", bvid.to_string()), ("csrf", csrf.to_string())];
         let env: ApiEnvelope<ShareResult> = self
             .post_form("/x/web-interface/share/add", &params, Some(cookie))
             .await?;
@@ -126,17 +128,6 @@ impl BiliClient {
     }
 }
 
-/// 观看默认使用一个固定的公开视频（av170001）。
-pub const DEFAULT_WATCH_AID: u64 = 170_001;
-
-/// 已知视频的 cid。未知视频返回 `None`，心跳请求将不带 cid。
-fn cid_for_aid(aid: u64) -> Option<u64> {
-    match aid {
-        DEFAULT_WATCH_AID => Some(31_611),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,12 +146,6 @@ mod tests {
         let s = WatchStep::new(100, 15, 120);
         assert!(s.played_time <= s.duration);
         assert!(s.elapsed > 0);
-    }
-
-    #[test]
-    fn known_cid_lookup() {
-        assert_eq!(cid_for_aid(DEFAULT_WATCH_AID), Some(31_611));
-        assert_eq!(cid_for_aid(42), None);
     }
 
     #[test]

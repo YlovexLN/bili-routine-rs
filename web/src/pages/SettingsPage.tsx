@@ -225,7 +225,7 @@ function SectionCard({
       <header className="flex items-start gap-2.5 border-b border-border px-4 py-3">
         {Icon ? <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" /> : null}
         <div className="min-w-0">
-          <h2 className="text-[0.875rem] font-semibold text-foreground">{title}</h2>
+          <h2 className="text-pretty text-[0.875rem] font-semibold text-foreground">{title}</h2>
           {description ? (
             <p className="mt-0.5 text-[0.75rem] leading-relaxed text-muted-foreground">{description}</p>
           ) : null}
@@ -815,8 +815,8 @@ export default function SettingsPage() {
                 className="max-w-[14rem] font-mono"
               />
               <p className="mt-1.5 text-[0.71875rem] text-muted-foreground">
-                例：<code className="text-foreground">0 9 * * *</code> 每天 9:00；
-                <code className="ml-1 text-foreground">30 7 * * 1-5</code> 工作日 7:30。
+                例：<code className="tabular-nums text-foreground">0 9 * * *</code> 每天 9:00；
+                <code className="tabular-nums ml-1 text-foreground">30 7 * * 1-5</code> 工作日 7:30。
               </p>
             </FormRow>
             <Separator />
@@ -1537,7 +1537,7 @@ export default function SettingsPage() {
               {versionQuery.data?.source ? (
                 <p className="flex flex-wrap items-center gap-1.5">
                   <span>源码：</span>
-                  <code className="break-all font-mono text-[0.71875rem] text-foreground">
+                  <code className="tabular-nums break-all font-mono text-[0.71875rem] text-foreground">
                     {versionQuery.data.source}
                   </code>
                 </p>

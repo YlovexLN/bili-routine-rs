@@ -130,6 +130,12 @@ pub struct LevelInfo {
     pub current_level: i64,
 }
 
+/// B 站账号最高等级（Lv6）。
+pub const MAX_ACCOUNT_LEVEL: i64 = 6;
+
+/// 每日任务经验上限：登录 5 + 观看 5 + 分享 5 + 投币 50。
+pub const DAILY_TASK_EXP_CAP: i64 = 65;
+
 /// `GET /x/member/web/exp/reward`
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct RewardStatus {
@@ -157,6 +163,11 @@ impl RewardStatus {
     /// 投币任务是否已完成：投币获得 50 经验即达标。
     pub fn coin_done(&self) -> bool {
         self.coins >= 50
+    }
+
+    /// 每日任务经验是否已拿满（65）。
+    pub fn exp_done(&self) -> bool {
+        self.exp >= DAILY_TASK_EXP_CAP
     }
 }
 
@@ -225,6 +236,17 @@ pub struct CoinAddResult {
 /// `GET /x/click-interface/web/heartbeat`
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct HeartbeatResult {}
+
+/// `GET /x/web-interface/view` 的 `data`（只取观看心跳需要的字段）
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VideoView {
+    #[serde(default)]
+    pub aid: u64,
+    #[serde(default)]
+    pub cid: u64,
+    #[serde(default)]
+    pub duration: u32,
+}
 
 // ---------------------------------------------------------------- 直播 / 粉丝勋章
 

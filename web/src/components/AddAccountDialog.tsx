@@ -341,9 +341,9 @@ export function AddAccountDialog({ open, onOpenChange, onAdded }: AddAccountDial
                   Cookie
                 </Label>
                 <p className="mt-1 text-[0.75rem] leading-relaxed text-muted-foreground">
-                  从浏览器开发者工具复制 <code className="font-mono">cookie</code> 请求头，
-                  必须 <code className="font-mono">SESSDATA</code> 与{' '}
-                  <code className="font-mono">bili_jct</code> 齐全的一行文本。
+                  从浏览器开发者工具复制 <code className="tabular-nums font-mono">cookie</code> 请求头，
+                  必须 <code className="tabular-nums font-mono">SESSDATA</code> 与{' '}
+                  <code className="tabular-nums font-mono">bili_jct</code> 齐全的一行文本。
                   Cookie 等同于账号凭据，请勿分享。
                 </p>
               </div>

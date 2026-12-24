@@ -1,6 +1,7 @@
 //! B 站 Web API 客户端。只调用公开的官方 Web 接口，
 //! 不做验证码/风控绕过；请求之间由上层任务执行器加入随机延迟。
 
+pub mod bvid;
 mod cookie;
 pub mod electric;
 pub mod live;

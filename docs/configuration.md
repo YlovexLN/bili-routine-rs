@@ -58,7 +58,7 @@
 | `tasks.daily.watch_duration_secs` | int | `300` | 观看总时长（秒） |
 | `tasks.daily.watch_step_secs` | int | `15` | 单次上报秒数 |
 | `tasks.daily.watch_max_steps` | int | `20` | 最多上报次数 |
-| `tasks.daily.share_aid` | int | `1705676063` | 分享/观看使用的视频 av 号 |
+| `tasks.daily.video_bvid` | string | `""` | 观看与分享共用的视频 BV 号（只接受 BV 号）；观看时通过 view 接口解析 aid/cid。默认留空表示每次从全站排行榜随机挑视频（观看最多 3 个不同视频，分享随机 1 个）；填写则固定使用该 BV 号。旧 `share_aid` 已废弃并被忽略 |
 | `tasks.daily.coin_max_count` | int | `5` | 每日累计最多投币数（0–5，0 = 跳过；B 站每日最多 5 枚） |
 | `tasks.live_medal.enabled` | bool | `true` | 点亮未点亮的粉丝牌（弹幕/点赞也受此开关控制） |
 | `tasks.live_medal.danmaku` | bool | `false` | 给每个牌子对应的直播间发弹幕 |

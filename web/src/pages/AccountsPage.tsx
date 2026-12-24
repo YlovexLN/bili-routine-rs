@@ -289,7 +289,7 @@ function buildColumns(callbacks: ColumnCallbacks) {
           <div className="min-w-0">
             <p className="text-[0.78125rem] text-foreground">{formatRelative(account.last_run_at)}</p>
             <p
-              className="tabular mt-0.5 truncate text-[0.6875rem] text-subtle-foreground"
+              className="tabular-nums mt-0.5 truncate text-[0.6875rem] text-subtle-foreground"
               title={formatDateTime(account.last_run_at)}
             >
               {formatDateTime(account.last_run_at)}
@@ -473,7 +473,7 @@ function EditDialog({ account, existingGroups, saving, onClose, onSubmit }: Edit
             {groupError ? (
               <p className="text-[0.75rem] text-destructive">{groupError}</p>
             ) : (
-              <p className="tabular text-[0.75rem] text-muted-foreground">
+              <p className="tabular-nums text-[0.75rem] text-muted-foreground">
                 {trimmedGroup.length} / 32（清空即移出分组）
               </p>
             )}
@@ -492,7 +492,7 @@ function EditDialog({ account, existingGroups, saving, onClose, onSubmit }: Edit
             {noteError ? (
               <p className="text-[0.75rem] text-destructive">{noteError}</p>
             ) : (
-              <p className="tabular text-[0.75rem] text-muted-foreground">{note.length} / 200</p>
+              <p className="tabular-nums text-[0.75rem] text-muted-foreground">{note.length} / 200</p>
             )}
           </div>
 
@@ -972,7 +972,7 @@ export default function AccountsPage() {
         {selectedCount > 0 ? (
           <div className="flex flex-wrap items-center gap-2 rounded-md border border-brand/30 bg-brand-muted px-3 py-2">
             <span className="text-[0.78125rem] font-medium text-foreground">
-              已选 <span className="tabular text-brand">{selectedCount}</span> 个账号
+              已选 <span className="tabular-nums text-brand">{selectedCount}</span> 个账号
             </span>
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
               <Button size="sm" variant="outline" onClick={() => void handleBulkRun()}>
@@ -1204,7 +1204,7 @@ export default function AccountsPage() {
                       key={row.id}
                       data-state={selected ? 'selected' : undefined}
                       className={cn(
-                        'row-table transition-colors duration-150',
+                        'h-[4.5rem] transition-colors duration-150',
                         selected ? 'bg-brand-muted' : 'hover:bg-secondary/40',
                         !account.enabled && selected === false && 'opacity-75',
                       )}
@@ -1213,7 +1213,7 @@ export default function AccountsPage() {
                         <td
                           key={cell.id}
                           className={cn(
-                            'px-3 align-middle',
+                            'px-3 py-3 align-middle',
                             cell.column.id === 'select' && 'pl-4',
                             cell.column.id === 'enabled' && 'text-center',
                             cell.column.id === 'actions' && 'pr-4 text-right',
@@ -1231,7 +1231,7 @@ export default function AccountsPage() {
 
           {/* 分页 */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-2.5">
-            <p className="tabular text-[0.75rem] text-muted-foreground">
+            <p className="tabular-nums text-[0.75rem] text-muted-foreground">
               {total === 0 ? '无结果' : `显示 ${rangeStart}–${rangeEnd}，共 ${total} 个账号`}
               {selectedCount > 0 ? ` · 已选 ${selectedCount}` : ''}
             </p>
@@ -1263,7 +1263,7 @@ export default function AccountsPage() {
                 >
                   <ChevronLeft aria-hidden />
                 </Button>
-                <span className="tabular min-w-14 text-center text-[0.75rem] text-muted-foreground">
+                <span className="tabular-nums min-w-14 text-center text-[0.75rem] text-muted-foreground">
                   {pageIndex + 1} / {pageCount}
                 </span>
                 <Button

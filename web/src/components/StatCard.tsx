@@ -103,14 +103,14 @@ export function StatCard({
       <div className="mt-2.5 flex flex-wrap items-baseline gap-x-1.5">
         <span
           className={cn(
-            'tabular text-[1.875rem] font-semibold leading-none tracking-[-0.02em]',
+            'tabular-nums text-[1.875rem] font-semibold leading-none tracking-[-0.02em]',
             VALUE_TONE[tone],
           )}
         >
           {typeof value === 'number' ? formatNumber(value) : value}
         </span>
         {total !== undefined ? (
-          <span className="tabular text-[0.875rem] font-medium text-subtle-foreground">
+          <span className="tabular-nums text-[0.875rem] font-medium text-subtle-foreground">
             / {formatNumber(total)}
           </span>
         ) : null}

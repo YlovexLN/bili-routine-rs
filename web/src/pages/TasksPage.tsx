@@ -22,15 +22,15 @@ import {
 import type { LucideIcon } from 'lucide-react';
 
 import { errorMessage } from '@/api/client';
-import { accountsApi, logsApi, tasksApi } from '@/api/endpoints';
+import { accountsApi, tasksApi } from '@/api/endpoints';
 import type {
   Account,
-  LogEntry,
   LogLevel,
   LiveMedalTaskSettings,
   RunningTaskEntry,
   TaskConfigMap,
   TaskId,
+  TaskLatestStatus,
   TasksStatusData,
 } from '@/api/types';
 import { TASK_IDS } from '@/api/types';
@@ -204,7 +204,14 @@ const TASK_FIELDS: Record<TaskId, readonly FieldDef[]> = {
     { key: 'watch_duration_secs', label: '观看总时长', hint: '秒', kind: 'number', width: 'narrow', min: 1 },
     { key: 'watch_step_secs', label: '单次上报', hint: '秒', kind: 'number', width: 'narrow', min: 1 },
     { key: 'watch_max_steps', label: '最多上报次数', hint: '次', kind: 'number', width: 'narrow', min: 1 },
-    { key: 'share_aid', label: '分享 / 观看用的 av 号', kind: 'number', width: 'wide', min: 0 },
+    {
+      key: 'video_bvid',
+      label: '观看 / 分享用的视频 BV 号',
+      hint: '只接受 BV 号，如 BV1bT421e7zF；留空则每次从全站排行榜随机挑视频（观看最多 3 个），填写则观看与分享固定使用该 BV 号',
+      kind: 'text',
+      width: 'wide',
+      placeholder: 'BV1bT421e7zF',
+    },
     {
       key: 'coin_max_count',
       label: '每日最多投币数',
@@ -361,41 +368,50 @@ const CATEGORIES: readonly { key: CategoryKey; label: string }[] = [
   { key: 'manual', label: '仅手动' },
 ];
 
-// ------------------------------------------------------------------ 日志 → 执行结果
+// ------------------------------------------------------------------ 服务端聚合 → 执行结果
+
+interface TaskRunLatest {
+  task_type: string;
+  status: string;
+  message: string;
+  created_at: string;
+  needs_relogin: boolean;
+}
 
 interface TaskRunInfo {
-  latest: LogEntry;
-  latestFailed: LogEntry | null;
+  latest: TaskRunLatest;
+  latestFailed: { message: string; created_at: string } | null;
   successToday: number;
 }
 
-function isToday(iso: string, now: Date): boolean {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return false;
-  return (
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate()
-  );
-}
-
 function buildRunIndex(
-  logs: readonly LogEntry[],
-  now: Date,
+  tasks: Record<string, TaskLatestStatus> | undefined,
 ): Partial<Record<TaskId, TaskRunInfo>> {
   const index: Partial<Record<TaskId, TaskRunInfo>> = {};
+  if (!tasks) return index;
   for (const id of TASK_ORDER) {
-    const types = TASK_META[id].logTypes;
-    let latest: LogEntry | null = null;
-    let latestFailed: LogEntry | null = null;
+    let latest: TaskRunLatest | null = null;
+    let latestFailed: TaskRunInfo['latestFailed'] = null;
     let successToday = 0;
-    for (const entry of logs) {
-      if (!types.includes(entry.task_type)) continue;
-      if (latest === null) latest = entry;
-      if (entry.status === 'failed') {
-        latestFailed ??= entry;
-      } else if (entry.status === 'success' && isToday(entry.created_at, now)) {
-        successToday += 1;
+    for (const taskType of TASK_META[id].logTypes) {
+      const entry = tasks[taskType];
+      if (!entry) continue;
+      successToday += entry.success_today;
+      if (latest === null || Date.parse(entry.created_at) > Date.parse(latest.created_at)) {
+        latest = {
+          task_type: taskType,
+          status: entry.status,
+          message: entry.message,
+          created_at: entry.created_at,
+          needs_relogin: entry.needs_relogin,
+        };
+      }
+      if (
+        entry.latest_failed &&
+        (latestFailed === null ||
+          Date.parse(entry.latest_failed.created_at) > Date.parse(latestFailed.created_at))
+      ) {
+        latestFailed = entry.latest_failed;
       }
     }
     if (latest) index[id] = { latest, latestFailed, successToday };
@@ -506,11 +522,6 @@ export default function DailyTasksPage() {
     queryFn: () => accountsApi.list(),
   });
 
-  const logsQuery = useQuery({
-    queryKey: ['logs', 'recent', RECENT_LOG_LIMIT] as const,
-    queryFn: () => logsApi.recent(RECENT_LOG_LIMIT),
-  });
-
   const configById = useMemo(() => {
     const map: Partial<Record<TaskId, TaskConfigMap[TaskId]>> = {};
     configQueries.forEach((query, index) => {
@@ -522,8 +533,8 @@ export default function DailyTasksPage() {
   }, [configQueries]);
 
   const runIndex = useMemo(
-    () => buildRunIndex(logsQuery.data ?? [], new Date()),
-    [logsQuery.data],
+    () => buildRunIndex(statusQuery.data?.tasks),
+    [statusQuery.data?.tasks],
   );
 
   // SSE：任务日志 / 运行状态变化时，只做一次轻量刷新，不逐条写状态
@@ -531,6 +542,7 @@ export default function DailyTasksPage() {
     maxLines: 100,
     onEvent: (line) => {
       if (line.kind === 'task_log') {
+        void queryClient.invalidateQueries({ queryKey: ['tasks', 'status'] });
         void queryClient.invalidateQueries({ queryKey: ['logs', 'recent', RECENT_LOG_LIMIT] });
       }
       if (line.kind === 'run_started' || line.kind === 'run_finished') {
@@ -689,14 +701,14 @@ export default function DailyTasksPage() {
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[0.8125rem] text-muted-foreground">
           <span>
             已启用{' '}
-            <span className="tabular font-medium text-foreground">
+            <span className="tabular-nums font-medium text-foreground">
               {configLoading && enabledCount === 0 ? '–' : enabledCount}
             </span>{' '}
             / {TASK_ORDER.length} 个任务
           </span>
           <span>
             账号{' '}
-            <span className="tabular font-medium text-foreground">{liveAccounts.length}</span> 个启用
+            <span className="tabular-nums font-medium text-foreground">{liveAccounts.length}</span> 个启用
             {totalAccounts > liveAccounts.length ? (
               <span>（共 {totalAccounts} 个）</span>
             ) : null}
@@ -726,7 +738,7 @@ export default function DailyTasksPage() {
               )}
             >
               {category.label}
-              <span className="tabular text-[0.6875rem] opacity-70">{count}</span>
+              <span className="tabular-nums text-[0.6875rem] opacity-70">{count}</span>
             </button>
           );
         })}
@@ -830,12 +842,12 @@ function TaskTableHeader() {
         'hidden items-center border-b border-border bg-secondary/60 px-4 py-2 text-[0.71875rem] font-medium text-muted-foreground lg:grid',
       )}
     >
-      <span className="text-right tabular">#</span>
+      <span className="text-right tabular-nums">#</span>
       <span>任务</span>
       <span className="text-center">启用</span>
       <span>适用账号</span>
       <span>最近执行</span>
-      <span>执行状态</span>
+      <span>最近一次结果</span>
       <span className="text-right">操作</span>
     </div>
   );
@@ -919,7 +931,7 @@ function TaskRow({
       className="text-[0.8125rem] text-foreground"
       title={accounts.map((account) => account.name).join('、')}
     >
-      全部 <span className="tabular text-muted-foreground">{accounts.length}</span> 个
+      全部 <span className="tabular-nums text-muted-foreground">{accounts.length}</span> 个
     </span>
   );
 
@@ -931,9 +943,18 @@ function TaskRow({
   ) : !enabled ? (
     <span className="text-[0.78125rem] text-subtle-foreground">已停用</span>
   ) : runInfo ? (
-    <Badge variant={LOG_STATUS_META[asLogLevel(runInfo.latest.status)].variant}>
-      {LOG_STATUS_META[asLogLevel(runInfo.latest.status)].label}
-    </Badge>
+    runInfo.latest.needs_relogin ? (
+      <Badge variant="warning" title={runInfo.latest.message}>
+        需要重新登录
+      </Badge>
+    ) : (
+      <Badge
+        variant={LOG_STATUS_META[asLogLevel(runInfo.latest.status)].variant}
+        title={runInfo.latest.message}
+      >
+        {LOG_STATUS_META[asLogLevel(runInfo.latest.status)].label}
+      </Badge>
+    )
   ) : (
     <span className="text-[0.78125rem] text-subtle-foreground">暂无记录</span>
   );
@@ -947,7 +968,7 @@ function TaskRow({
     >
       <div className={cn(GRID, 'px-4 py-3.5 lg:py-3')}>
         {/* 序号 */}
-        <span className="tabular hidden text-right text-[0.75rem] text-subtle-foreground lg:block">
+        <span className="tabular-nums hidden text-right text-[0.75rem] text-subtle-foreground lg:block">
           {order}
         </span>
 

@@ -64,8 +64,32 @@ pub async fn status(State(state): State<AppState>) -> AppResult<Json<ApiOk<serde
         });
     }
 
+    let task_results = logs::latest_by_task(&state.store, day_start, day_end)?;
+    let tasks: serde_json::Map<String, serde_json::Value> = task_results
+        .into_iter()
+        .map(|t| {
+            // 登录失效的失败日志由 AppError::Relogin 的 Display 文案带出；不另加日志级别。
+            let needs_relogin = t.status == "failed" && t.message.contains("账号需要重新登录");
+            let latest_failed = t
+                .latest_failed
+                .map(|f| serde_json::json!({ "message": f.message, "created_at": f.created_at }));
+            (
+                t.task_type,
+                serde_json::json!({
+                    "status": t.status,
+                    "message": t.message,
+                    "created_at": t.created_at,
+                    "success_today": t.success_today,
+                    "needs_relogin": needs_relogin,
+                    "latest_failed": latest_failed,
+                }),
+            )
+        })
+        .collect();
+
     Ok(ok(serde_json::json!({
         "scheduler": scheduler,
         "accounts": items,
+        "tasks": tasks,
     })))
 }

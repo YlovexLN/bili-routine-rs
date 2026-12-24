@@ -157,6 +157,111 @@ pub fn recent(store: &Store, limit: u32) -> AppResult<Vec<LogEntry>> {
     })
 }
 
+/// 某个任务类型最近一次日志结果；按 `task_type` 在服务端聚合，不受日志列表窗口影响。
+#[derive(Debug, Clone, Serialize)]
+pub struct TaskResult {
+    pub task_type: String,
+    pub status: String,
+    pub message: String,
+    pub created_at: DateTime<Utc>,
+    /// 按本地日界统计的今日成功次数。
+    pub success_today: u32,
+    /// 该任务类型最近一次失败；从未失败时为 `None`。
+    pub latest_failed: Option<TaskFailure>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TaskFailure {
+    pub message: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// 每个 `task_type` 的最新一条日志 + 最近一次失败 + 今日成功次数。
+///
+/// 前端任务页必须靠它展示「最近一次结果」：最近的日志列表会被高频道任务
+/// （例如粉丝牌）挤满，靠列表窗口去扫会让其他任务显示成「暂无记录」。
+pub fn latest_by_task(
+    store: &Store,
+    day_start: DateTime<Utc>,
+    day_end: DateTime<Utc>,
+) -> AppResult<Vec<TaskResult>> {
+    store.with_conn(move |conn| {
+        let mut results: std::collections::HashMap<String, TaskResult> =
+            std::collections::HashMap::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT task_type, status, message, created_at FROM task_logs
+                 WHERE id IN (SELECT MAX(id) FROM task_logs GROUP BY task_type)",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, DateTime<Utc>>(3)?,
+                ))
+            })?;
+            for row in rows {
+                let (task_type, status, message, created_at) = row?;
+                results.insert(
+                    task_type.clone(),
+                    TaskResult {
+                        task_type,
+                        status,
+                        message,
+                        created_at,
+                        success_today: 0,
+                        latest_failed: None,
+                    },
+                );
+            }
+        }
+        {
+            let mut stmt = conn.prepare(
+                "SELECT task_type, message, created_at FROM task_logs
+                 WHERE status = 'failed'
+                   AND id IN (SELECT MAX(id) FROM task_logs WHERE status = 'failed' GROUP BY task_type)",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, DateTime<Utc>>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (task_type, message, created_at) = row?;
+                if let Some(entry) = results.get_mut(&task_type) {
+                    entry.latest_failed = Some(TaskFailure { message, created_at });
+                }
+            }
+        }
+        {
+            let mut stmt = conn.prepare(
+                "SELECT task_type, COUNT(*) FROM task_logs
+                 WHERE status = 'success' AND created_at >= ?1 AND created_at < ?2
+                 GROUP BY task_type",
+            )?;
+            let rows = stmt.query_map(params![day_start, day_end], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            for row in rows {
+                let (task_type, count) = row?;
+                if let Some(entry) = results.get_mut(&task_type) {
+                    entry.success_today = count.clamp(0, i64::from(u32::MAX)) as u32;
+                }
+            }
+        }
+        let mut out: Vec<TaskResult> = results.into_values().collect();
+        out.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| a.task_type.cmp(&b.task_type))
+        });
+        Ok(out)
+    })
+}
+
 /// 某账号在 UTC 时间区间 `[day_start, day_end)` 内已成功完成的任务类型集合，
 /// 用于“先查后做”的本地缓存。区间由调用方按本地时区日界换算得到。
 pub fn completed_today(
@@ -394,5 +499,65 @@ mod tests {
         let mut done = completed_today(&store, account_id, day_start, day_end).expect("query");
         done.sort();
         assert_eq!(done, vec!["coin".to_string(), "watch".to_string()]);
+    }
+
+    fn insert_log_row(
+        store: &Store,
+        task_type: &'static str,
+        status: &'static str,
+        message: &'static str,
+        at: DateTime<Utc>,
+    ) {
+        store
+            .with_conn(move |conn| {
+                conn.execute(
+                    "INSERT INTO task_logs (account_id, task_type, status, message, created_at)
+                     VALUES (NULL, ?1, ?2, ?3, ?4)",
+                    params![task_type, status, message, at],
+                )?;
+                Ok(())
+            })
+            .expect("insert log");
+    }
+
+    #[test]
+    fn latest_by_task_survives_log_noise_and_reports_today_counts() {
+        let (store, _dir) = Store::open_temp().expect("store");
+        let now = Utc::now();
+        let tz = chrono_tz::Asia::Shanghai;
+        let (day_start, day_end) = local_day_bounds(tz, now).expect("bounds");
+
+        let noise_at = day_start + chrono::Duration::seconds(5);
+        for _ in 0..600 {
+            insert_log_row(&store, "live_medal", "skipped", "无新勋章", noise_at);
+        }
+        let coin_failed = day_start + chrono::Duration::minutes(5);
+        insert_log_row(&store, "coin", "failed", "投币失败：模拟失败", coin_failed);
+        let coin_success = day_start + chrono::Duration::minutes(10);
+        insert_log_row(&store, "coin", "success", "共投 5 枚硬币", coin_success);
+        let yesterday = day_start - chrono::Duration::minutes(1);
+        insert_log_row(&store, "watch", "success", "昨日观看", yesterday);
+
+        let rows = latest_by_task(&store, day_start, day_end).expect("aggregate");
+        let coin = rows
+            .iter()
+            .find(|r| r.task_type == "coin")
+            .expect("coin 不应被噪音日志挤出结果");
+        assert_eq!(coin.status, "success");
+        assert_eq!(coin.message, "共投 5 枚硬币");
+        assert_eq!(coin.created_at, coin_success);
+        assert_eq!(coin.success_today, 1);
+        let failed = coin.latest_failed.as_ref().expect("latest_failed");
+        assert_eq!(failed.message, "投币失败：模拟失败");
+        assert_eq!(failed.created_at, coin_failed);
+
+        let watch = rows.iter().find(|r| r.task_type == "watch").expect("watch");
+        assert_eq!(watch.success_today, 0, "昨天的成功不计入今日");
+        let live = rows
+            .iter()
+            .find(|r| r.task_type == "live_medal")
+            .expect("live_medal");
+        assert_eq!(live.success_today, 0);
+        assert_eq!(rows.len(), 3);
     }
 }

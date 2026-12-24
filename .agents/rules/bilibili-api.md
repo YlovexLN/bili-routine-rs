@@ -10,8 +10,10 @@
 ```
 1. GET  /x/web-interface/nav                 登录态 + 硬币余额（money）
 2. GET  /x/member/web/exp/reward             每日任务进度（watch / share / coins）
-3. GET  /x/click-interface/web/heartbeat     观看上报 × N（仅当 reward.watch == false）
-4. POST /x/web-interface/share/add           分享（仅当 reward.share == false）
+3. GET  /x/web-interface/ranking/v2           未配置固定视频时，排行榜随机取观看视频（最多 3 个）
+   GET  /x/web-interface/view                 按 BV 号取 aid / cid / 时长
+   GET  /x/click-interface/web/heartbeat      观看上报 × N（仅当 reward.watch == false）
+4. POST /x/web-interface/share/add             分享（仅当 reward.share == false；未配置固定视频时先 ranking 随机挑 1 个 BV）
 5. GET  /x/web-interface/coin/today/exp      今日投币经验
 6. GET  /x/web-interface/ranking/v2           排行榜取不同视频（投币前）
    POST /x/web-interface/coin/add            投币（每视频最多 2 枚，数量由第 5 步推算）
@@ -27,6 +29,10 @@
 16. GET  /xlive/revenue/v1/wallet                 直播钱包余额（银瓜子换硬币的前置校验）
 17. POST /xlive/revenue/v1/wallet/silver2coin     银瓜子换硬币（默认关闭）
 ```
+
+运行前检查：第 2 步之后、执行观看/分享/投币之前，若 `nav.level_info.current_level >= 6`（账号满级 Lv6）
+或 `reward.exp >= 65`（登录 5 + 观看 5 + 分享 5 + 投币 50 的每日上限已满），则三项均记 `Skipped`
+且不请求 view / heartbeat / share / coin 接口；`login_check` 仍作为认证前置执行。
 
 直播接口在 `api.live.bilibili.com`，由 `BiliClient::live_base_url` 单独配置；
 测试里通过 `with_live_base_url(mock_base)` 全部指向本地 mock，**绝不出网**。
@@ -70,7 +76,7 @@
 - 需要 `w_rid`/`wts` 的接口使用 `src/bilibili/sign.rs` 的 `sign()`（WBI 签名）。
 - `dm_*` 指纹参数每次请求重新随机（`fingerprint_params()`），只为让请求形态一致。
 - 浏览器设备指纹 `buvid3`/`buvid4` 必须来自 `GET /x/frontend/finger/spi`（`b_3`/`b_4`）；扫码登录通常不返回这两项，代码在登录/创建账号/任务运行时检测缺失或旧版伪造形态并自动刷新、加密写回。禁止再随机拼接伪造 `buvid3`，否则写接口会返回 `-403 账号异常,操作失败`。
-- 心跳接口在拿不到真实 `cid` 时不发送该字段（不伪造不存在的 cid）。
+- 心跳接口使用的 `aid` / `cid` 必须来自 `/x/web-interface/view`；解析不到 `cid` 时跳过该视频或让任务失败，不伪造 cid。
 
 ## 6. 错误码映射
 

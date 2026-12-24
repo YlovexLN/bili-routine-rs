@@ -590,7 +590,7 @@ pub fn run_config_from(settings: &Settings) -> RunConfig {
         watch_duration_secs: t.daily.watch_duration_secs,
         watch_step_secs: t.daily.watch_step_secs,
         watch_max_steps: t.daily.watch_max_steps,
-        share_aid: t.daily.share_aid,
+        video_bvid: t.daily.video_bvid.clone(),
         coin_max_count: t.daily.coin_max_count,
         unfollow_uids: t.unfollow.uids.clone(),
         danmaku_enabled: t.live_medal.danmaku,

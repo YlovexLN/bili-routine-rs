@@ -1,4 +1,5 @@
-/* bili-routine-rs 设计令牌（Tailwind v4）：改配色改 :root/.dark，新增颜色需在 @theme inline 映射。 */
+/* bili-routine-rs 的 Tailwind v4 入口：只放主题令牌与无法用类表达的全局基础样式，不写自定义 utility。
+   改配色改 :root/.dark，新增颜色需在 @theme inline 映射。 */
 
 @import 'tailwindcss';
 @import 'tw-animate-css';
@@ -172,40 +173,9 @@
     border-color: var(--border);
   }
 
-  html {
-    -webkit-text-size-adjust: 100%;
-    text-rendering: optimizeLegibility;
-  }
-
-  body {
-    background-color: var(--background);
-    color: var(--foreground);
-    font-family: var(--font-sans);
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-    /* 数字与英文混排时字宽更稳 */
-    font-variant-ligatures: none;
-  }
-
-  /* 标题与说明避免孤字（modern-web-guidance › typography） */
-  h1,
-  h2,
-  h3 {
-    text-wrap: pretty;
-  }
-
   ::selection {
     background-color: color-mix(in oklab, var(--brand) 28%, transparent);
     color: var(--foreground);
-  }
-
-  /* 等宽：mid、aid、cron 这类标识符 */
-  code,
-  pre,
-  kbd,
-  samp {
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
   }
 
   /* 滚动条：细、低对比，暗色下自动跟随 */
@@ -229,26 +199,6 @@
   :focus-visible {
     outline: 2px solid var(--brand);
     outline-offset: 2px;
-  }
-
-  /* 数字列不跳动 */
-  .tabular {
-    font-variant-numeric: tabular-nums;
-  }
-}
-
-@layer utilities {
-  /* 单行/多行截断 */
-  .line-clamp-2 {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-
-  /* 表格行用 height：浏览器把 table-row 的 height 当作最小高度，min-height 对 table-row 无效 */
-  .row-table {
-    height: 3.75rem;
   }
 }
 

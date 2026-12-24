@@ -720,7 +720,7 @@ export default function SchedulePage() {
               <CardHeader className="pb-3">
                 <CardTitle className="text-[0.9375rem]">执行计划</CardTitle>
                 <p className="text-[0.78125rem] text-muted-foreground">
-                  Cron 用 5 段写法：<code className="font-mono">分 时 日 月 星期</code>，按下面的时区解释。
+                  Cron 用 5 段写法：<code className="tabular-nums font-mono">分 时 日 月 星期</code>，按下面的时区解释。
                 </p>
               </CardHeader>
               <CardContent className="space-y-4">
@@ -1004,7 +1004,7 @@ export default function SchedulePage() {
                 <CardContent className="space-y-2.5 text-[0.78125rem] leading-relaxed text-muted-foreground">
                   <p className="flex gap-2">
                     <AlarmClock className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                    Cron 5 段依次是<code className="font-mono">分 时 日 月 星期</code>，
+                    Cron 5 段依次是<code className="tabular-nums font-mono">分 时 日 月 星期</code>，
                     星期 0 与 7 都表示周日。
                   </p>
                   <p className="flex gap-2">
@@ -1013,7 +1013,7 @@ export default function SchedulePage() {
                   </p>
                   <p className="flex gap-2">
                     <Waypoints className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                    保存会整份写入 <code className="font-mono">config.toml</code> 并热重载调度器，
+                    保存会整份写入 <code className="tabular-nums font-mono">config.toml</code> 并热重载调度器，
                     不需要重启进程；推送凭据以占位符原样保留，不会被改动。
                   </p>
                 </CardContent>
@@ -1148,7 +1148,7 @@ function PreviewLine({
       <span className="min-w-0 text-right">
         <span
           className={cn(
-            'block font-mono text-[0.78125rem] tabular',
+            'block font-mono text-[0.78125rem] tabular-nums',
             muted ? 'text-subtle-foreground' : 'text-foreground',
           )}
         >

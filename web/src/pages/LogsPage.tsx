@@ -204,7 +204,7 @@ const LogLine = React.memo(function LogLine({
       )}
     >
       <div className="flex flex-wrap items-center gap-1.5 sm:contents">
-      <span className="tabular shrink-0 select-none text-subtle-foreground" title={formatDateTime(row.at)}>
+      <span className="tabular-nums shrink-0 select-none text-subtle-foreground" title={formatDateTime(row.at)}>
         {formatClock(row.at)}
       </span>
 
@@ -221,7 +221,7 @@ const LogLine = React.memo(function LogLine({
         {accountLabel}
       </span>
       {row.durationMs !== null ? (
-        <span className="tabular ml-auto shrink-0 select-none text-muted-foreground sm:hidden">
+        <span className="tabular-nums ml-auto shrink-0 select-none text-muted-foreground sm:hidden">
           {formatDuration(row.durationMs)}
         </span>
       ) : null}
@@ -232,7 +232,7 @@ const LogLine = React.memo(function LogLine({
         <span className={cn('whitespace-pre-wrap break-words', meta.text)}>{row.message}</span>
       </span>
 
-      <span className="tabular hidden shrink-0 select-none text-muted-foreground sm:inline">
+      <span className="tabular-nums hidden shrink-0 select-none text-muted-foreground sm:inline">
         {row.durationMs === null ? '' : formatDuration(row.durationMs)}
       </span>
     </button>
@@ -463,7 +463,7 @@ export default function LogsPage() {
             <History aria-hidden />
             运行记录
             {runs.length > 0 ? (
-              <Badge variant="secondary" className="tabular ml-1">
+              <Badge variant="secondary" className="tabular-nums ml-1">
                 {runs.length}
               </Badge>
             ) : null}
@@ -551,14 +551,14 @@ export default function LogsPage() {
             <Button variant="ghost" size="sm" onClick={resetFilters} className="h-9">
               <X aria-hidden />
               清除筛选
-              <Badge variant="outline" className="tabular ml-0.5">
+              <Badge variant="outline" className="tabular-nums ml-0.5">
                 {activeFilters}
               </Badge>
             </Button>
           ) : null}
         </div>
 
-        <p className="tabular text-subtle-foreground">
+        <p className="tabular-nums text-subtle-foreground">
           共 {rows.length} 条，筛选后 {visible.length} 条
           {sseError ? <span className="ml-2 text-warning">· {sseError}</span> : null}
         </p>
@@ -808,7 +808,7 @@ export default function LogsPage() {
                           : (accountNameById.get(run.account_id) ?? `#${run.account_id}`);
                       return (
                         <tr key={run.id} className="min-h-13 transition-colors hover:bg-secondary/40">
-                          <td className="tabular whitespace-nowrap px-4 py-3 font-mono text-[0.75rem] text-muted-foreground">
+                          <td className="tabular-nums whitespace-nowrap px-4 py-3 font-mono text-[0.75rem] text-muted-foreground">
                             {formatDateTime(run.started_at)}
                           </td>
                           <td className="max-w-[10rem] truncate px-4 py-3 font-medium text-foreground" title={accountLabel}>
@@ -822,7 +822,7 @@ export default function LogsPage() {
                           <td className="whitespace-nowrap px-4 py-3">
                             <Badge variant={meta.variant}>{meta.label}</Badge>
                           </td>
-                          <td className="tabular whitespace-nowrap px-4 py-3 font-mono text-[0.75rem] text-foreground">
+                          <td className="tabular-nums whitespace-nowrap px-4 py-3 font-mono text-[0.75rem] text-foreground">
                             <span className="inline-flex items-center gap-1">
                               <Clock3 aria-hidden className="size-3 text-subtle-foreground" />
                               {run.duration_ms === null ? '运行中' : formatDuration(run.duration_ms)}
@@ -862,7 +862,7 @@ export default function LogsPage() {
                 : ''}
             </DialogDescription>
           </DialogHeader>
-          <pre className="max-h-[50vh] overflow-auto rounded-lg border border-border bg-secondary/60 p-3 font-mono text-foreground leading-relaxed whitespace-pre-wrap break-words">
+          <pre className="tabular-nums max-h-[50vh] overflow-auto rounded-lg border border-border bg-secondary/60 p-3 font-mono text-foreground leading-relaxed whitespace-pre-wrap break-words">
             {selected?.message ?? ''}
           </pre>
           <p className="text-subtle-foreground">

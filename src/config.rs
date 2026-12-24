@@ -71,7 +71,7 @@ pub struct TaskSettings {
 }
 
 /// 每日任务（看视频 / 分享 / 投币 / 登录检查）的专属参数。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DailyTaskSettings {
     pub enabled: bool,
@@ -82,7 +82,9 @@ pub struct DailyTaskSettings {
     pub watch_duration_secs: u32,
     pub watch_step_secs: u32,
     pub watch_max_steps: u32,
-    pub share_aid: u64,
+    /// 观看与分享任务共用的视频 BV 号（只接受 BV 号）。
+    /// 留空表示自动从全站排行榜随机挑视频，避免写死某个第三方视频；填写则固定使用。
+    pub video_bvid: String,
     /// 每日累计投币上限（0 = 跳过投币），不得超过 B 站硬上限 5 枚。
     pub coin_max_count: u32,
 }
@@ -98,7 +100,7 @@ impl Default for DailyTaskSettings {
             watch_duration_secs: 300,
             watch_step_secs: 15,
             watch_max_steps: 20,
-            share_aid: 1_705_676_063,
+            video_bvid: String::new(),
             coin_max_count: MAX_DAILY_COINS,
         }
     }
@@ -768,6 +770,12 @@ impl Settings {
                 "tasks.daily.coin_max_count 必须在 0..={MAX_DAILY_COINS} 之间"
             )));
         }
+        let video_bvid = self.tasks.daily.video_bvid.trim();
+        if !video_bvid.is_empty() && !crate::bilibili::bvid::is_valid_bvid(video_bvid) {
+            return Err(AppError::Config(
+                "tasks.daily.video_bvid 必须是 BV 号，如 BV1bT421e7zF".into(),
+            ));
+        }
         self.tasks.live_medal.validate()?;
         Ok(())
     }
@@ -1004,6 +1012,36 @@ watch_duration_secs = 600
         let legacy = "[tasks.daily]\ncoin_keep_count = 2\n";
         let parsed = parse_toml(legacy).expect("parse legacy");
         assert_eq!(parsed.tasks.daily.coin_max_count, 5);
+    }
+
+    #[test]
+    fn video_bvid_defaults_to_empty_and_old_keys_are_ignored() {
+        assert!(DailyTaskSettings::default().video_bvid.is_empty());
+        let parsed = parse_toml("[tasks.daily]\nvideo_bvid = \"BV1xx411c7mD\"\n").expect("parse");
+        assert_eq!(parsed.tasks.daily.video_bvid, "BV1xx411c7mD");
+        // 旧键 share_aid / 未发布的 share_bvid 都是未知字段，忽略后回落空值（未配置）
+        for legacy in [
+            "[tasks.daily]\nshare_aid = 1705676063\n",
+            "[tasks.daily]\nshare_bvid = \"BV1xx411c7mD\"\n",
+        ] {
+            let parsed = parse_toml(legacy).expect("parse legacy");
+            assert!(parsed.tasks.daily.video_bvid.is_empty());
+        }
+    }
+
+    #[test]
+    fn video_bvid_must_be_a_valid_bv_id() {
+        let mut s = valid();
+        s.tasks.daily.video_bvid = "BV1xx411c7mD".to_string();
+        assert!(s.validate().is_ok());
+        // 留空表示未配置，允许启动（观看/分享运行时会跳过）
+        s.tasks.daily.video_bvid = String::new();
+        assert!(s.validate().is_ok());
+        for bad in ["1705676063", "av1705676063", "BV1xx411c7m", "BV1xx411c7m!"] {
+            let mut s = valid();
+            s.tasks.daily.video_bvid = bad.to_string();
+            assert!(s.validate().is_err(), "{bad:?} 应被拒绝");
+        }
     }
 
     #[test]

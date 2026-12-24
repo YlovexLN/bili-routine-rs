@@ -358,7 +358,7 @@ function UidListCard({ title, description, uids, nameByUid, onRemove }: UidListC
   return (
     <section className="rounded-md border border-border bg-secondary/30">
       <header className="border-b border-border px-3 py-2">
-        <h3 className="text-[0.8125rem] font-medium text-foreground">
+        <h3 className="text-pretty text-[0.8125rem] font-medium text-foreground">
           {title} <span className="text-muted-foreground">({uids.length})</span>
         </h3>
         <p className="mt-0.5 text-[0.71875rem] leading-relaxed text-muted-foreground">

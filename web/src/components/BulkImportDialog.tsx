@@ -207,15 +207,15 @@ export function BulkImportDialog({ open, onOpenChange, onImported }: BulkImportD
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">
               <Label htmlFor="import-payload">账号数据</Label>
-              <span className="tabular text-[0.75rem] text-muted-foreground">
+              <span className="tabular-nums text-[0.75rem] text-muted-foreground">
                 已识别 {parsed.items.length} / {MAX_BATCH} 条
               </span>
             </div>
             <p className="text-[0.75rem] leading-relaxed text-muted-foreground">
-              每行一条，支持 <code className="font-mono">Cookie</code>、
-              <code className="font-mono">名称 | Cookie</code> 或{' '}
-              <code className="font-mono">名称 | 分组 | Cookie</code>（<code className="font-mono">#</code> 开头为注释）；
-              也支持直接粘贴 JSON 数组 <code className="font-mono">[{`{"cookie":"...","name":"...","group":"..."}`}]</code>。
+              每行一条，支持 <code className="tabular-nums font-mono">Cookie</code>、
+              <code className="tabular-nums font-mono">名称 | Cookie</code> 或{' '}
+              <code className="tabular-nums font-mono">名称 | 分组 | Cookie</code>（<code className="tabular-nums font-mono">#</code> 开头为注释）；
+              也支持直接粘贴 JSON 数组 <code className="tabular-nums font-mono">[{`{"cookie":"...","name":"...","group":"..."}`}]</code>。
             </p>
             <textarea
               id="import-payload"
@@ -260,7 +260,7 @@ export function BulkImportDialog({ open, onOpenChange, onImported }: BulkImportD
                   成功 {result.imported} 条（新建 {result.created} / 更新 {result.imported - result.created}）
                 </span>
                 {result.failed.length > 0 ? (
-                  <Badge variant="destructive" className="tabular">
+                  <Badge variant="destructive" className="tabular-nums">
                     失败 {result.failed.length} 条
                   </Badge>
                 ) : null}
@@ -269,7 +269,7 @@ export function BulkImportDialog({ open, onOpenChange, onImported }: BulkImportD
                 <ul className="max-h-40 divide-y divide-border overflow-y-auto rounded-md border border-border bg-card text-[0.75rem]">
                   {result.failed.map((item) => (
                     <li key={`${item.index}-${item.code}`} className="flex items-start gap-2 px-2.5 py-1.5">
-                      <span className="tabular shrink-0 font-mono text-subtle-foreground">
+                      <span className="tabular-nums shrink-0 font-mono text-subtle-foreground">
                         #{item.index + 1}
                       </span>
                       {item.name ? (

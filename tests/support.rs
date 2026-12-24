@@ -127,6 +127,10 @@ pub struct MockState {
     pub coin_exp: i64,
     /// 硬币余额
     pub money: f64,
+    /// nav 返回的账号等级
+    pub nav_level: i64,
+    /// reward 返回的今日已获得经验
+    pub reward_exp: i64,
     /// 每日任务：观看是否已完成
     pub reward_watch: bool,
     /// 每日任务：分享是否已完成
@@ -135,6 +139,16 @@ pub struct MockState {
     pub coin_add_calls: u32,
     /// 收到的 coin/add 请求 `(aid, multiply)`
     pub coin_adds: Vec<(u64, u8)>,
+    /// 收到的 share/add 请求里的 bvid
+    pub share_bvids: Vec<String>,
+    /// `/x/web-interface/view` 返回的 aid / cid / 视频时长
+    pub view_aid: u64,
+    pub view_cid: u64,
+    pub view_duration: u32,
+    /// 收到的 view 请求里的 bvid
+    pub view_bvids: Vec<String>,
+    /// 收到的心跳请求 `(aid, cid)`
+    pub heartbeats: Vec<(u64, u64)>,
     /// 是否让所有视频的 coin/add 都返回 34005（模拟连续命中视频上限）
     pub coin_limit_reached: bool,
     /// 这些视频的 coin/add 返回 34005（该视频已达投币上限）
@@ -199,10 +213,18 @@ impl Default for MockState {
             logged_in: true,
             coin_exp: 0,
             money: 10.0,
+            nav_level: 4,
+            reward_exp: 5,
             reward_watch: false,
             reward_share: false,
             coin_add_calls: 0,
             coin_adds: Vec::new(),
+            share_bvids: Vec::new(),
+            view_aid: 170_001,
+            view_cid: 31_611,
+            view_duration: 300,
+            view_bvids: Vec::new(),
+            heartbeats: Vec::new(),
             coin_limit_reached: false,
             coin_video_limit_aids: Vec::new(),
             coin_reject_code: None,
@@ -270,6 +292,7 @@ impl MockServer {
             .route("/x/frontend/finger/spi", get(finger_spi))
             .route("/x/web-interface/ranking/v2", get(ranking_v2))
             .route("/x/web-interface/share/add", post(share_add))
+            .route("/x/web-interface/view", get(video_view))
             .route("/x/click-interface/web/heartbeat", post(heartbeat))
             .route("/x/passport-login/web/qrcode/generate", get(qr_generate))
             .route("/x/passport-login/web/qrcode/poll", get(qr_poll))
@@ -377,7 +400,7 @@ async fn nav(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default()
         .to_string();
-    let (logged_in, money, forced_relogin) = {
+    let (logged_in, money, forced_relogin, nav_level) = {
         let s = shared.0.lock().expect("state");
         (
             s.logged_in,
@@ -385,6 +408,7 @@ async fn nav(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json
             s.nav_relogin_cookies
                 .iter()
                 .any(|marker| cookie.contains(marker.as_str())),
+            s.nav_level,
         )
     };
     if !logged_in || forced_relogin {
@@ -415,7 +439,7 @@ async fn nav(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json
             "face": card_face(&shared, mid),
             "vipStatus": 0,
             "money": money,
-            "level_info": {"current_level": 4}
+            "level_info": {"current_level": nav_level}
         }
     }))
 }
@@ -476,9 +500,9 @@ async fn card(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Jso
 
 async fn reward(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {
     record(&shared, "GET", &uri, &headers);
-    let (watch, share, coins) = {
+    let (watch, share, coins, exp) = {
         let s = shared.0.lock().expect("state");
-        (s.reward_watch, s.reward_share, s.coin_exp)
+        (s.reward_watch, s.reward_share, s.coin_exp, s.reward_exp)
     };
     Json(json!({
         "code": 0,
@@ -488,7 +512,7 @@ async fn reward(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> J
             "watch": watch,
             "coins": coins,
             "share": share,
-            "exp": 5,
+            "exp": exp,
             "h6_exp": 100
         }
     }))
@@ -563,18 +587,99 @@ async fn ranking_v2(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) 
         .expect("state")
         .ranking_aids
         .iter()
-        .map(|aid| json!({ "aid": aid, "bvid": format!("BV{aid}"), "title": format!("视频{aid}") }))
+        .map(|aid| {
+            json!({
+                "aid": aid,
+                "bvid": mock_bvid(*aid),
+                "title": format!("视频{aid}")
+            })
+        })
         .collect();
     Json(json!({ "code": 0, "message": "0", "data": { "list": list } }))
 }
 
-async fn share_add(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {
+/// 按 aid 生成合法格式的 mock BV 号，供排行榜与 view mock 在测试里互相对应。
+pub fn mock_bvid(aid: u64) -> String {
+    const ALPHABET: &[u8] = b"FcwAPNKTMug3GV5Lj7EJnHpWsx4tb8haYeviqBz6rkCy12mUSDQX9RdoZf";
+    let mut out = String::from("BV1");
+    let mut n = aid;
+    for _ in 0..9 {
+        out.push(ALPHABET[(n % ALPHABET.len() as u64) as usize] as char);
+        n /= ALPHABET.len() as u64;
+    }
+    out
+}
+
+async fn share_add(
+    State(shared): State<Shared>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: String,
+) -> Json<Value> {
     record(&shared, "POST", &uri, &headers);
+    let form: std::collections::HashMap<String, String> = body
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (percent_decode(k), percent_decode(v)))
+        .collect();
+    if let Some(bvid) = form.get("bvid") {
+        shared
+            .0
+            .lock()
+            .expect("state")
+            .share_bvids
+            .push(bvid.clone());
+    }
     Json(json!({ "code": 0, "message": "0", "data": { "share_id": 1 } }))
 }
 
-async fn heartbeat(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {
+async fn video_view(State(shared): State<Shared>, uri: Uri, headers: HeaderMap) -> Json<Value> {
+    record(&shared, "GET", &uri, &headers);
+    let bvid = uri
+        .query()
+        .unwrap_or_default()
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find(|(k, _)| *k == "bvid")
+        .map(|(_, v)| percent_decode(v))
+        .unwrap_or_default();
+    let (aid, cid, duration) = {
+        let mut s = shared.0.lock().expect("state");
+        s.view_bvids.push(bvid.clone());
+        // 请求的是排行榜里的视频时，返回该视频自己的 aid/cid；否则按配置的固定视频返回
+        if let Some(ranking_aid) = s
+            .ranking_aids
+            .iter()
+            .copied()
+            .find(|aid| mock_bvid(*aid) == bvid)
+        {
+            (ranking_aid, ranking_aid * 10 + 1, s.view_duration)
+        } else {
+            (s.view_aid, s.view_cid, s.view_duration)
+        }
+    };
+    Json(json!({
+        "code": 0,
+        "message": "0",
+        "data": { "aid": aid, "cid": cid, "duration": duration }
+    }))
+}
+
+async fn heartbeat(
+    State(shared): State<Shared>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: String,
+) -> Json<Value> {
     record(&shared, "POST", &uri, &headers);
+    let form: std::collections::HashMap<String, String> = body
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (percent_decode(k), percent_decode(v)))
+        .collect();
+    let aid = form.get("aid").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let cid = form.get("cid").and_then(|v| v.parse().ok()).unwrap_or(0);
+    shared.0.lock().expect("state").heartbeats.push((aid, cid));
     Json(json!({ "code": 0, "message": "0", "data": {} }))
 }
 

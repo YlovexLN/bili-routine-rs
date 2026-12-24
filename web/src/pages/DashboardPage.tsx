@@ -175,7 +175,7 @@ function RecentRow({
         </p>
       </div>
       <time
-        className="tabular shrink-0 text-[0.71875rem] text-subtle-foreground"
+        className="tabular-nums shrink-0 text-[0.71875rem] text-subtle-foreground"
         dateTime={entry.created_at}
         title={formatDateTime(entry.created_at)}
       >
@@ -486,7 +486,7 @@ export default function DashboardPage() {
           className="flex flex-col overflow-hidden rounded-lg border border-border bg-card xl:col-span-2"
         >
           <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-            <h2 id="recent-runs-heading" className="text-[0.875rem] font-semibold text-foreground">
+            <h2 id="recent-runs-heading" className="text-pretty text-[0.875rem] font-semibold text-foreground">
               最近执行
             </h2>
             <Button variant="ghost" size="sm" onClick={() => nav('/logs')}>
@@ -553,7 +553,7 @@ export default function DashboardPage() {
             aria-labelledby="quick-actions-heading"
             className="rounded-lg border border-border bg-card p-4"
           >
-            <h2 id="quick-actions-heading" className="text-[0.875rem] font-semibold text-foreground">
+            <h2 id="quick-actions-heading" className="text-pretty text-[0.875rem] font-semibold text-foreground">
               快捷操作
             </h2>
             <div className="mt-3 flex flex-col gap-2">
@@ -585,7 +585,7 @@ export default function DashboardPage() {
                 <TriangleAlert aria-hidden />
                 查看失败任务
                 {overview.failed > 0 ? (
-                  <Badge variant="destructive" className="ml-auto tabular">
+                  <Badge variant="destructive" className="ml-auto tabular-nums">
                     {overview.failed}
                   </Badge>
                 ) : null}
@@ -598,7 +598,7 @@ export default function DashboardPage() {
               >
                 <Users aria-hidden />
                 管理账号
-                <Badge variant="outline" className="ml-auto tabular">
+                <Badge variant="outline" className="ml-auto tabular-nums">
                   {overview.total}
                 </Badge>
               </Button>
@@ -621,7 +621,7 @@ export default function DashboardPage() {
             >
               <h2
                 id="problems-heading"
-                className="flex items-center gap-2 text-[0.875rem] font-semibold text-foreground"
+                className="text-pretty flex items-center gap-2 text-[0.875rem] font-semibold text-foreground"
               >
                 <TriangleAlert aria-hidden className="size-4 text-warning" />
                 需要处理

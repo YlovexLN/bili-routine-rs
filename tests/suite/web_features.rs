@@ -9,7 +9,7 @@ use bili_routine_rs::config::Settings;
 use bili_routine_rs::crypto::CryptoKey;
 use bili_routine_rs::scheduler::EventBus;
 use bili_routine_rs::scheduler::Scheduler;
-use bili_routine_rs::store::{account, logs, AccountPatch, RunTrigger, Store};
+use bili_routine_rs::store::{account, logs, AccountPatch, LogLevel, RunTrigger, Store};
 use bili_routine_rs::tasks::{RunScope, TaskRunner};
 use bili_routine_rs::web::{self, AppState};
 use http_body_util::BodyExt;
@@ -913,4 +913,28 @@ async fn run_endpoint_can_target_single_task() {
         json!(acc.id)
     );
     app.state.scheduler.running().end(acc.id);
+
+    // 服务端按 task_type 聚合：单任务跑完后结果直接可见，不依赖日志列表窗口
+    assert_eq!(body["data"]["tasks"]["manga_sign"]["status"], "success");
+    assert!(
+        body["data"]["tasks"]["manga_sign"]["success_today"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1
+    );
+    assert!(body["data"]["tasks"]["manga_sign"]["latest_failed"].is_null());
+    assert_eq!(body["data"]["tasks"]["manga_sign"]["needs_relogin"], false);
+
+    // 登录失效的失败日志要标成需要重新登录
+    logs::insert(
+        &app.state.store,
+        Some(acc.id),
+        "login_check",
+        LogLevel::Failed,
+        "登录检查失败：账号需要重新登录：cookie 已失效",
+    )
+    .expect("insert failed log");
+    let (_, body) = get(&app, "/api/tasks/status").await;
+    assert_eq!(body["data"]["tasks"]["login_check"]["status"], "failed");
+    assert_eq!(body["data"]["tasks"]["login_check"]["needs_relogin"], true);
 }

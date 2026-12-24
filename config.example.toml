@@ -45,7 +45,8 @@ coin = true
 watch_duration_secs = 300
 watch_step_secs = 15
 watch_max_steps = 20
-share_aid = 1705676063
+# 观看与分享共用的视频 BV 号（只接受 BV 号；留空则每次从全站排行榜随机挑视频；旧 share_aid 已废弃，会被忽略）
+video_bvid = ""
 # 每日最多投多少枚硬币（0 = 跳过投币；B 站硬上限每天 5 枚）
 coin_max_count = 5
 

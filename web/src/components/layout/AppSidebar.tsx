@@ -1,7 +1,7 @@
 /** 应用侧边栏（桌面展开 / 桌面折叠 / 移动端抽屉）。 */
 
 import * as React from 'react';
-import { ChevronLeft, ChevronRight, Github } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, Github } from 'lucide-react';
 
 import { findActiveNav, NAV_SECTIONS } from '@/components/layout/navigation';
 import { usePathname, useNavigate } from '@/components/layout/router';
@@ -134,54 +134,131 @@ function NavList({
   );
 }
 
-function RuntimeFooter({
-  collapsed,
-  runtime,
-}: {
-  collapsed: boolean;
-  runtime: RuntimeSummary;
-}) {
-  const { running, schedulerEnabled, version } = runtime;
-  const dotClass = running > 0 ? 'bg-info' : schedulerEnabled ? 'bg-success' : 'bg-subtle-foreground';
+function versionLabel(version: string | null): string {
+  return version ? `v${version.replace(/^v/, '')}` : '—';
+}
+
+function runtimeState(runtime: RuntimeSummary): { dotClass: string; statusText: string } {
+  const { running, schedulerEnabled } = runtime;
+  const dotClass =
+    running > 0 ? 'bg-info' : schedulerEnabled ? 'bg-success' : 'bg-subtle-foreground';
   const statusText =
     running > 0 ? `${running} 个账号运行中` : schedulerEnabled ? '调度已启用' : '调度已暂停';
+  return { dotClass, statusText };
+}
 
-  if (collapsed) {
-    return (
-      <div className="flex flex-col items-center gap-2 py-1">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span className="grid size-6 place-items-center" aria-label={statusText}>
-              <span
-                aria-hidden
-                className={cn('size-2 rounded-full', dotClass, running > 0 && 'animate-pulse')}
-              />
-            </span>
-          </TooltipTrigger>
-          <TooltipContent side="right">{statusText}</TooltipContent>
-        </Tooltip>
-        {version ? (
-          <span className="font-mono text-[0.625rem] text-subtle-foreground">{version}</span>
-        ) : null}
-      </div>
-    );
-  }
+function RepoLink() {
+  return (
+    <a
+      href="https://github.com/YlovexLN/bili-routine-rs"
+      target="_blank"
+      rel="noreferrer noopener"
+      className={cn(
+        'group flex h-8 items-center gap-2 rounded-md px-2 text-[0.75rem] text-muted-foreground',
+        'transition-colors duration-150 ease-[var(--ease-out-quint)] outline-none',
+        'hover:bg-foreground/[0.05] hover:text-foreground',
+        'focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar',
+      )}
+    >
+      <Github aria-hidden className="size-[0.9375rem] shrink-0" />
+      <span className="min-w-0 flex-1 truncate">源码与文档</span>
+      <ExternalLink
+        aria-hidden
+        className="size-3 shrink-0 opacity-0 transition-opacity duration-150 group-hover:opacity-70 group-focus-visible:opacity-70"
+      />
+    </a>
+  );
+}
+
+function RuntimeStatus({ runtime }: { runtime: RuntimeSummary }) {
+  const { running } = runtime;
+  const { dotClass, statusText } = runtimeState(runtime);
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex items-center gap-2 px-2 text-[0.75rem] text-muted-foreground">
+    <div className="px-2 pb-1 pt-1.5">
+      <div className="flex items-center gap-2 text-[0.75rem] text-muted-foreground">
         <span
           aria-hidden
           className={cn('size-1.5 shrink-0 rounded-full', dotClass, running > 0 && 'animate-pulse')}
         />
         <span className="truncate">{statusText}</span>
       </div>
-      <div className="flex items-center justify-between gap-2 px-2">
+      <div className="mt-1.5 flex items-center justify-between gap-2">
         <span className="font-mono text-[0.6875rem] text-subtle-foreground">
-          {version ? `v${version.replace(/^v/, '')}` : '—'}
+          {versionLabel(runtime.version)}
         </span>
         <span className="text-[0.6875rem] text-subtle-foreground">AGPL-3.0</span>
       </div>
+    </div>
+  );
+}
+
+function CollapsedRuntime({ runtime }: { runtime: RuntimeSummary }) {
+  const { running, version } = runtime;
+  const { dotClass, statusText } = runtimeState(runtime);
+
+  return (
+    <div className="flex flex-col items-center gap-2">
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <a
+            href="https://github.com/YlovexLN/bili-routine-rs"
+            target="_blank"
+            rel="noreferrer noopener"
+            aria-label="源码与文档"
+            className={cn(
+              'grid size-9 place-items-center rounded-md border border-border/70 bg-secondary/50 text-muted-foreground',
+              'transition-colors duration-150 ease-[var(--ease-out-quint)] outline-none',
+              'hover:bg-foreground/[0.05] hover:text-foreground',
+              'focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar',
+            )}
+          >
+            <Github aria-hidden className="size-4 shrink-0" />
+          </a>
+        </TooltipTrigger>
+        <TooltipContent side="right">源码与文档</TooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            className="grid size-9 place-items-center rounded-md border border-border/70 bg-secondary/50"
+            aria-label={statusText}
+          >
+            <span
+              aria-hidden
+              className={cn('size-2 rounded-full', dotClass, running > 0 && 'animate-pulse')}
+            />
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="right">{statusText}</TooltipContent>
+      </Tooltip>
+      {version ? (
+        <span className="font-mono text-[0.625rem] text-subtle-foreground">
+          {versionLabel(version)}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function SidebarFooter({
+  collapsed,
+  runtime,
+}: {
+  collapsed: boolean;
+  runtime: RuntimeSummary;
+}) {
+  return (
+    <div className="mt-auto border-t border-border/70 px-3 py-2.5">
+      {collapsed ? (
+        <CollapsedRuntime runtime={runtime} />
+      ) : (
+        <div className="rounded-lg border border-border/70 bg-secondary/50 p-1.5">
+          <RepoLink />
+          <div className="-mx-1.5 my-1 border-t border-border/60" />
+          <RuntimeStatus runtime={runtime} />
+        </div>
+      )}
     </div>
   );
 }
@@ -228,24 +305,7 @@ export function Sidebar({
       >
         <Brand collapsed={collapsed} />
         <NavList collapsed={collapsed} />
-
-        <div className="mt-auto border-t border-border/70 px-3 py-2.5">
-          {collapsed ? null : (
-            <a
-              href="https://github.com/YlovexLN/bili-routine-rs"
-              target="_blank"
-              rel="noreferrer noopener"
-              className="flex h-8 items-center gap-2 rounded-md px-2 text-[0.75rem] text-muted-foreground transition-colors duration-150 hover:bg-foreground/[0.05] hover:text-foreground"
-            >
-              <Github aria-hidden className="size-[0.9375rem] shrink-0" />
-              <span className="truncate">源码与文档</span>
-            </a>
-          )}
-
-          {collapsed ? null : <div className="mx-2 my-2 border-t border-border/50" />}
-
-          <RuntimeFooter collapsed={collapsed} runtime={runtime} />
-        </div>
+        <SidebarFooter collapsed={collapsed} runtime={runtime} />
 
         <div className="border-t border-border p-2">
           <Button
@@ -306,9 +366,7 @@ export function Sidebar({
             </Button>
           </div>
           <NavList collapsed={false} onNavigate={onCloseMobile} />
-          <div className="mt-auto border-t border-border/70 px-3 py-2.5">
-            <RuntimeFooter collapsed={false} runtime={runtime} />
-          </div>
+          <SidebarFooter collapsed={false} runtime={runtime} />
         </aside>
       </div>
     </>

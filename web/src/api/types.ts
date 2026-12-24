@@ -248,9 +248,19 @@ export interface AccountTaskStatus {
   last_run_at: string | null;
 }
 
+export interface TaskLatestStatus {
+  status: string;
+  message: string;
+  created_at: string;
+  success_today: number;
+  needs_relogin: boolean;
+  latest_failed: { message: string; created_at: string } | null;
+}
+
 export interface TasksStatusData {
   scheduler: SchedulerStatus;
   accounts: AccountTaskStatus[];
+  tasks: Record<string, TaskLatestStatus>;
 }
 
 export const TASK_IDS = [
@@ -275,7 +285,7 @@ export interface DailyTaskSettings {
   watch_duration_secs: number;
   watch_step_secs: number;
   watch_max_steps: number;
-  share_aid: number;
+  video_bvid: string;
   coin_max_count: number;
 }
 

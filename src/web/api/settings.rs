@@ -117,7 +117,7 @@ pub async fn save_task(
 pub fn task_value(settings: &Settings, id: &str) -> AppResult<serde_json::Value> {
     let t = &settings.tasks;
     let value = match id {
-        "daily" => serde_json::to_value(t.daily),
+        "daily" => serde_json::to_value(t.daily.clone()),
         "live_medal" => serde_json::to_value(t.live_medal.clone()),
         "vip_sign" => serde_json::to_value(t.vip_sign),
         "vip_privilege" => serde_json::to_value(t.vip_privilege),

@@ -58,7 +58,7 @@ export default function LoginPage() {
             height={128}
             className="mx-auto block size-32 object-contain"
           />
-          <h1 className="mt-4 text-[1.5rem] font-semibold tracking-tight text-foreground">
+          <h1 className="text-pretty mt-4 text-[1.5rem] font-semibold tracking-tight text-foreground">
             bili-routine-rs
           </h1>
           <p className="mt-1 text-[0.875rem] text-muted-foreground">每日任务自动化的 Web 控制台</p>

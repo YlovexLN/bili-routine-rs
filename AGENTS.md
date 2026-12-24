@@ -69,6 +69,7 @@
 
 **Tailwind v4 注意**：主题在 `web/src/index.css` 的 `@theme inline` 里用 CSS 变量定义，不是 JS 配置。
 新增颜色必须同时写 `:root` / `.dark` 两套值并在 `@theme inline` 里映射 `--color-*`，否则类名不会生成。
+`index.css` 只放 Tailwind 入口、主题令牌与无法用类表达的全局基础样式；不要手写自定义 utility（`.row-table`、`.tabular` 这类），用内置类（`tabular-nums`、`line-clamp-2`）或任意值类（`h-[4.5rem]`）。
 
 ## 配置优先级
 
@@ -200,7 +201,7 @@ cargo run --release   # 首次启动自动生成 config.toml 与 data/encryption
 - 行高：普通块用 `min-height`；表格行用 `height`（浏览器把 `table-row` 的 `height` 当作最小高度，`min-height` 对 `table-row` 不生效），字号放大时不裁切。
 - 层次靠「背景明度差 + 1px 柔和边框 + 极轻阴影」三层，阴影走 `shadow-2xs/ xs/ sm/ md` 令牌。
 - 按钮高 36px、图标 16-20px、动画 150-200ms；主按钮可用品牌色渐变与柔和投影。
-- 标题与说明加 `text-wrap: pretty`；正文行宽上限约 68 字符。
+- 标题与说明用 `text-pretty`（Tailwind 类，对应 `text-wrap: pretty`）；正文行宽上限约 68 字符。
 
 ### Windows 命令与编码
 

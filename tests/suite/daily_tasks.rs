@@ -19,7 +19,7 @@ fn run_config() -> RunConfig {
         watch_duration_secs: 30,
         watch_step_secs: 15,
         watch_max_steps: 2,
-        share_aid: 2,
+        video_bvid: "BV1xx411c7mD".to_string(),
         coin_max_count: 5,
         unfollow_uids: String::new(),
         danmaku_enabled: false,
@@ -113,11 +113,15 @@ async fn full_run_sends_heartbeats_shares_and_coins() {
     let paths = mock.paths();
     let pos = |p: &str| paths.iter().position(|x| x == p).expect("path missing");
     assert!(pos("/x/web-interface/nav") < pos("/x/click-interface/web/heartbeat"));
+    assert!(pos("/x/web-interface/view") < pos("/x/click-interface/web/heartbeat"));
     assert!(pos("/x/member/web/exp/reward") < pos("/x/web-interface/share/add"));
     assert!(pos("/x/web-interface/coin/today/exp") < pos("/x/web-interface/coin/add"));
 
     assert_eq!(mock.count("/x/click-interface/web/heartbeat"), 2);
     assert_eq!(mock.count("/x/web-interface/share/add"), 1);
+    assert_eq!(mock.snapshot().view_bvids, vec!["BV1xx411c7mD"]);
+    assert_eq!(mock.snapshot().heartbeats, vec![(170_001, 31_611); 2]);
+    assert_eq!(mock.snapshot().share_bvids, vec!["BV1xx411c7mD"]);
     assert_eq!(
         mock.count("/x/web-interface/coin/add"),
         3,
@@ -162,6 +166,247 @@ async fn full_run_sends_heartbeats_shares_and_coins() {
         .expect("get")
         .expect("account");
     assert!(stored.last_run_at.is_some());
+}
+
+#[tokio::test]
+async fn watch_and_share_use_configured_video() {
+    let mock = MockServer::start_with(MockState {
+        view_aid: 123_456,
+        view_cid: 789_012,
+        view_duration: 600,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(outcome_of(&summary, "watch"), Some(StepOutcome::Success));
+    assert_eq!(outcome_of(&summary, "share"), Some(StepOutcome::Success));
+    // view 按配置的 BV 号解析 aid/cid，心跳使用解析出的值
+    assert_eq!(mock.snapshot().view_bvids, vec!["BV1xx411c7mD"]);
+    assert_eq!(mock.snapshot().heartbeats, vec![(123_456, 789_012); 2]);
+    assert_eq!(mock.snapshot().share_bvids, vec!["BV1xx411c7mD"]);
+}
+
+#[tokio::test]
+async fn empty_video_bvid_watches_multiple_ranking_videos_and_shares_ranking_video() {
+    let mock = MockServer::start().await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.video_bvid = String::new();
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(outcome_of(&summary, "watch"), Some(StepOutcome::Success));
+    assert_eq!(outcome_of(&summary, "share"), Some(StepOutcome::Success));
+
+    let snapshot = mock.snapshot();
+    let ranking_bvids: Vec<String> = snapshot
+        .ranking_aids
+        .iter()
+        .map(|a| mock_bvid(*a))
+        .collect();
+
+    // 观看：2 步分给 2 个随机排行榜视频，心跳使用各自解析出的 aid/cid
+    let heartbeats = snapshot.heartbeats.clone();
+    assert_eq!(heartbeats.len(), 2);
+    assert_ne!(heartbeats[0].0, heartbeats[1].0, "应观看不同的视频");
+    for (aid, cid) in &heartbeats {
+        assert!(
+            snapshot.ranking_aids.contains(aid),
+            "aid {aid} 应来自排行榜"
+        );
+        assert_eq!(*cid, aid * 10 + 1, "cid 应与该视频对应");
+    }
+    assert_eq!(snapshot.view_bvids.len(), 2);
+    assert_ne!(snapshot.view_bvids[0], snapshot.view_bvids[1]);
+    assert!(snapshot
+        .view_bvids
+        .iter()
+        .all(|bvid| ranking_bvids.contains(bvid)));
+
+    // 分享：随机挑一个排行榜里的合法 BV 号
+    assert_eq!(snapshot.share_bvids.len(), 1);
+    assert!(
+        ranking_bvids.contains(&snapshot.share_bvids[0]),
+        "分享 BV 应来自排行榜：{:?}",
+        snapshot.share_bvids
+    );
+}
+
+#[tokio::test]
+async fn empty_ranking_fails_watch_and_share_by_default() {
+    let mock = MockServer::start_with(MockState {
+        ranking_aids: Vec::new(),
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.video_bvid = String::new();
+    cfg.tasks.coin = false;
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(outcome_of(&summary, "watch"), Some(StepOutcome::Failed));
+    assert_eq!(outcome_of(&summary, "share"), Some(StepOutcome::Failed));
+    assert_eq!(mock.count("/x/web-interface/view"), 0);
+    assert_eq!(mock.count("/x/click-interface/web/heartbeat"), 0);
+    assert_eq!(mock.count("/x/web-interface/share/add"), 0);
+}
+
+#[tokio::test]
+async fn invalid_video_bvid_fails_watch_without_heartbeat() {
+    let mock = MockServer::start().await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.video_bvid = "av170001".to_string();
+    cfg.tasks.share = false;
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(outcome_of(&summary, "watch"), Some(StepOutcome::Failed));
+    assert_eq!(mock.count("/x/web-interface/view"), 0);
+    assert_eq!(mock.count("/x/click-interface/web/heartbeat"), 0);
+}
+
+#[tokio::test]
+async fn view_without_cid_fails_watch() {
+    let mock = MockServer::start_with(MockState {
+        view_cid: 0,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.tasks.share = false;
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &cfg, RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(outcome_of(&summary, "watch"), Some(StepOutcome::Failed));
+    assert_eq!(mock.count("/x/click-interface/web/heartbeat"), 0);
+}
+
+#[tokio::test]
+async fn max_level_account_skips_daily_exp_tasks() {
+    let mock = MockServer::start_with(MockState {
+        nav_level: 6,
+        // 满级且今日经验已满时，日志优先报告满级
+        reward_exp: 65,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    assert_eq!(
+        outcome_of(&summary, "login_check"),
+        Some(StepOutcome::Success),
+        "登录检查仍作为认证前置执行"
+    );
+    for task in ["watch", "share", "coin"] {
+        assert_eq!(
+            outcome_of(&summary, task),
+            Some(StepOutcome::Skipped),
+            "{task} 应因满级跳过"
+        );
+    }
+    for path in [
+        "/x/web-interface/view",
+        "/x/click-interface/web/heartbeat",
+        "/x/web-interface/share/add",
+        "/x/web-interface/coin/today/exp",
+        "/x/web-interface/coin/add",
+    ] {
+        assert_eq!(mock.count(path), 0, "{path} 不应被调用");
+    }
+    let text = logs::recent(&h.store, 200)
+        .expect("logs")
+        .into_iter()
+        .map(|l| l.message)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("账号已满级（Lv6）"), "实际日志：{text}");
+    assert!(
+        !text.contains("今日每日任务经验已满"),
+        "满级应优先于经验已满，实际日志：{text}"
+    );
+}
+
+#[tokio::test]
+async fn full_daily_exp_skips_daily_exp_tasks() {
+    let mock = MockServer::start_with(MockState {
+        reward_exp: 65,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+
+    let summary = h
+        .runner
+        .run_account(h.account_id, &run_config(), RunTrigger::Manual, &cancelled)
+        .await
+        .expect("run");
+
+    for task in ["watch", "share", "coin"] {
+        assert_eq!(
+            outcome_of(&summary, task),
+            Some(StepOutcome::Skipped),
+            "{task} 应因经验已满跳过"
+        );
+    }
+    for path in [
+        "/x/web-interface/view",
+        "/x/click-interface/web/heartbeat",
+        "/x/web-interface/share/add",
+        "/x/web-interface/coin/today/exp",
+        "/x/web-interface/coin/add",
+    ] {
+        assert_eq!(mock.count(path), 0, "{path} 不应被调用");
+    }
+    let text = logs::recent(&h.store, 200)
+        .expect("logs")
+        .into_iter()
+        .map(|l| l.message)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains("今日每日任务经验已满（65/65）"),
+        "实际日志：{text}"
+    );
 }
 
 #[tokio::test]
@@ -369,7 +614,9 @@ async fn coin_34005_on_one_video_skips_to_next() {
         .map(|l| l.message)
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(text.contains("已达投币上限，换下一个"), "实际日志：{text}");
+    // 排行榜视频是随机打乱的：可能第一发就命中 3004，也可能先踩 34005 再换到 3004。
+    // 这里只断言最终成功投给了 3004；34005 的跳过路径由 coin_all_videos_34005_returns_upstream_error 稳定覆盖。
+    assert!(text.contains("已给「视频3004」"), "实际日志：{text}");
 }
 
 #[tokio::test]

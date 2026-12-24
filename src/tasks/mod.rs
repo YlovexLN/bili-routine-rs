@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rand::seq::SliceRandom;
 use rand::Rng;
@@ -25,8 +25,8 @@ use serde::Serialize;
 use tokio::sync::Semaphore;
 
 use crate::bilibili::live::danmaku_skip_reason;
-use crate::bilibili::model::LiveMedalItem;
-use crate::bilibili::tasks::{WatchStep, DEFAULT_WATCH_AID};
+use crate::bilibili::model::{LiveMedalItem, DAILY_TASK_EXP_CAP, MAX_ACCOUNT_LEVEL};
+use crate::bilibili::tasks::WatchStep;
 use crate::bilibili::{BiliClient, CookieJar};
 use crate::config::TaskSwitches;
 use crate::crypto::CryptoKey;
@@ -44,7 +44,8 @@ pub struct RunConfig {
     pub watch_duration_secs: u32,
     pub watch_step_secs: u32,
     pub watch_max_steps: u32,
-    pub share_aid: u64,
+    /// 观看与分享任务共用的视频 BV 号；留空时自动从全站排行榜随机挑选。
+    pub video_bvid: String,
     /// 每日累计投币上限（0 = 跳过投币）
     pub coin_max_count: u32,
     /// 批量取关的目标 mid 列表（逗号分隔，仅 ENABLE_UNFOLLOW 打开且手动运行时生效）
@@ -88,6 +89,16 @@ impl RunConfig {
             rand::thread_rng().gen_range(self.delay_min_ms..=self.delay_max_ms)
         }
     }
+}
+
+/// 未配置固定视频时，每次观看最多从排行榜挑选的不同视频数。
+const MAX_WATCH_VIDEOS: usize = 3;
+
+/// 观看心跳需要的已解析视频目标。
+struct WatchTarget {
+    aid: u64,
+    cid: u64,
+    duration: u32,
 }
 
 /// 任务类型，同时作为 `task_logs.task_type`。
@@ -368,9 +379,11 @@ impl TaskRunner {
 
         // 1) 登录检查，同时拿到硬币余额
         let mut balance = 0.0_f64;
+        let mut account_level = 0_i64;
         match self.client.require_login(&cookie).await {
             Ok(nav) => {
                 balance = nav.money;
+                account_level = nav.level_info.current_level;
                 // 顺带刷新头像：回填失败或用户换过头像时，下次运行登录检查会补齐
                 if !nav.face.trim().is_empty() {
                     if let Err(err) = account::set_face(&self.store, id, &nav.face) {
@@ -410,6 +423,8 @@ impl TaskRunner {
         let mut reward_watch = false;
         let mut reward_share = false;
         let mut reward_coins = 0_i64;
+        let mut reward_exp = 0_i64;
+        let mut reward_exp_full = false;
         let need_reward =
             (scope.includes(TaskKind::Watch) && cfg.tasks.watch && !done(TaskKind::Watch))
                 || (scope.includes(TaskKind::Share) && cfg.tasks.share && !done(TaskKind::Share))
@@ -420,15 +435,19 @@ impl TaskRunner {
                     reward_watch = status.watch;
                     reward_share = status.share;
                     reward_coins = status.coins;
+                    reward_exp = status.exp;
+                    reward_exp_full = status.exp_done();
                     self.log(
                         id,
                         "reward",
                         LogLevel::Info,
                         format!(
-                            "每日任务状态：观看 {}，分享 {}，投币经验 {}",
+                            "每日任务状态：观看 {}，分享 {}，投币经验 {}，今日经验 {}/{}",
                             done_label(status.watch),
                             done_label(status.share),
-                            status.coins
+                            status.coins,
+                            status.exp,
+                            DAILY_TASK_EXP_CAP
                         ),
                     );
                 }
@@ -445,6 +464,17 @@ impl TaskRunner {
                 }
             }
         }
+
+        // 运行前检查：账号已满级（Lv6）或今日每日任务经验已满（65）时，不再执行观看/分享/投币
+        let daily_skip_reason = if account_level >= MAX_ACCOUNT_LEVEL {
+            Some(format!("账号已满级（Lv{account_level}）"))
+        } else if reward_exp_full {
+            Some(format!(
+                "今日每日任务经验已满（{reward_exp}/{DAILY_TASK_EXP_CAP}）"
+            ))
+        } else {
+            None
+        };
 
         // 3) 观看
         if fatal.is_none() && scope.includes(TaskKind::Watch) && cfg.tasks.watch {
@@ -464,15 +494,23 @@ impl TaskRunner {
                     "今日观看任务已完成，跳过",
                 );
                 results.push((TaskKind::Watch, StepOutcome::Skipped));
+            } else if let Some(reason) = &daily_skip_reason {
+                self.log(
+                    id,
+                    TaskKind::Watch.as_str(),
+                    LogLevel::Skipped,
+                    format!("{reason}，跳过观看"),
+                );
+                results.push((TaskKind::Watch, StepOutcome::Skipped));
             } else {
                 self.sleep_step(cfg, cancelled).await;
                 match self.watch(&cookie, cfg).await {
-                    Ok(steps) => {
+                    Ok((steps, videos)) => {
                         self.log(
                             id,
                             TaskKind::Watch.as_str(),
                             LogLevel::Success,
-                            format!("已上报观看 {steps} 次"),
+                            format!("已上报观看 {steps} 次（{videos} 个视频）"),
                         );
                         results.push((TaskKind::Watch, StepOutcome::Success));
                     }
@@ -507,15 +545,23 @@ impl TaskRunner {
                     "今日分享任务已完成，跳过",
                 );
                 results.push((TaskKind::Share, StepOutcome::Skipped));
+            } else if let Some(reason) = &daily_skip_reason {
+                self.log(
+                    id,
+                    TaskKind::Share.as_str(),
+                    LogLevel::Skipped,
+                    format!("{reason}，跳过分享"),
+                );
+                results.push((TaskKind::Share, StepOutcome::Skipped));
             } else {
                 self.sleep_step(cfg, cancelled).await;
-                match self.client.share_video(&cookie, cfg.share_aid).await {
-                    Ok(_) => {
+                match self.share_video_task(&cookie, cfg).await {
+                    Ok(bvid) => {
                         self.log(
                             id,
                             TaskKind::Share.as_str(),
                             LogLevel::Success,
-                            format!("已分享 av{}", cfg.share_aid),
+                            format!("已分享 {bvid}"),
                         );
                         results.push((TaskKind::Share, StepOutcome::Success));
                     }
@@ -540,6 +586,14 @@ impl TaskRunner {
                     TaskKind::Coin.as_str(),
                     LogLevel::Skipped,
                     "今日已完成（本地记录），跳过",
+                );
+                results.push((TaskKind::Coin, StepOutcome::Skipped));
+            } else if let Some(reason) = &daily_skip_reason {
+                self.log(
+                    id,
+                    TaskKind::Coin.as_str(),
+                    LogLevel::Skipped,
+                    format!("{reason}，跳过投币"),
                 );
                 results.push((TaskKind::Coin, StepOutcome::Skipped));
             } else {
@@ -818,16 +872,89 @@ impl TaskRunner {
         }
     }
 
-    async fn watch(&self, cookie: &CookieJar, cfg: &RunConfig) -> AppResult<u32> {
+    /// 用 view 接口把 BV 号解析成心跳需要的 aid / cid / 时长。
+    async fn watch_target(
+        &self,
+        cookie: &CookieJar,
+        bvid: &str,
+        fallback_duration: u32,
+    ) -> AppResult<WatchTarget> {
+        // 心跳接口必须带 aid 与 cid，只有 view 接口能按 BV 号解析出来
+        let view = self.client.video_view(cookie, bvid).await?;
+        if view.aid == 0 || view.cid == 0 {
+            return Err(AppError::Upstream(format!(
+                "视频 {bvid} 缺少 aid 或 cid，无法上报观看"
+            )));
+        }
+        // 上报的总时长取视频真实时长；缺失时退回配置的观看时长
+        Ok(WatchTarget {
+            aid: view.aid,
+            cid: view.cid,
+            duration: if view.duration > 0 {
+                view.duration
+            } else {
+                fallback_duration
+            },
+        })
+    }
+
+    /// 解析观看目标：配置了固定 BV 号就只观看该视频；留空则从全站排行榜随机挑最多 3 个不同视频。
+    async fn watch_targets(
+        &self,
+        cookie: &CookieJar,
+        cfg: &RunConfig,
+        steps: u32,
+    ) -> AppResult<Vec<WatchTarget>> {
+        let configured = cfg.video_bvid.trim();
+        if !configured.is_empty() {
+            if !crate::bilibili::bvid::is_valid_bvid(configured) {
+                return Err(AppError::Config(format!(
+                    "观看视频 BV 号无效：{configured}"
+                )));
+            }
+            let target = self
+                .watch_target(cookie, configured, cfg.watch_duration_secs)
+                .await?;
+            return Ok(vec![target]);
+        }
+        let want = MAX_WATCH_VIDEOS.min(steps as usize).max(1);
+        let mut videos = self.client.ranking_videos(cookie).await?;
+        videos.retain(|v| v.aid > 0 && crate::bilibili::bvid::is_valid_bvid(v.bvid.trim()));
+        let mut seen = HashSet::new();
+        videos.retain(|v| seen.insert(v.bvid.trim().to_string()));
+        videos.shuffle(&mut rand::thread_rng());
+        let mut targets = Vec::with_capacity(want);
+        for video in videos.iter().take(want) {
+            match self
+                .watch_target(cookie, video.bvid.trim(), cfg.watch_duration_secs)
+                .await
+            {
+                Ok(target) => targets.push(target),
+                Err(err) => tracing::warn!(error = %err, "排行榜视频解析失败，跳过"),
+            }
+        }
+        if targets.is_empty() {
+            return Err(AppError::Upstream(
+                "/x/web-interface/ranking/v2 没有可用于观看的视频".into(),
+            ));
+        }
+        Ok(targets)
+    }
+
+    async fn watch(&self, cookie: &CookieJar, cfg: &RunConfig) -> AppResult<(u32, usize)> {
         let step_secs = cfg.watch_step_secs.max(1);
         let steps = cfg
             .watch_max_steps
             .min(cfg.watch_duration_secs.div_ceil(step_secs))
             .max(1);
+        let targets = self.watch_targets(cookie, cfg, steps).await?;
+        let video_count = targets.len();
         for idx in 0..steps {
-            let step = WatchStep::new(idx, step_secs, cfg.watch_duration_secs);
+            let target = &targets[idx as usize % video_count];
+            let local_idx = idx / video_count as u32;
+            let step = WatchStep::new(local_idx, step_secs, target.duration);
             self.client
-                .send_heartbeat(cookie, DEFAULT_WATCH_AID, step)
+                .send_heartbeat(cookie, target.aid, target.cid, step)
                 .await?;
             if idx + 1 < steps {
                 let base = u64::from(step_secs) * 1_000;
@@ -835,7 +962,37 @@ impl TaskRunner {
                 tokio::time::sleep(Duration::from_millis(jitter)).await;
             }
         }
-        Ok(steps)
+        Ok((steps, video_count))
+    }
+
+    /// 解析分享用的 BV 号：配置了固定值就校验后使用，留空则从排行榜随机挑一个合法视频。
+    async fn share_bvid(&self, cookie: &CookieJar, cfg: &RunConfig) -> AppResult<String> {
+        let configured = cfg.video_bvid.trim();
+        if !configured.is_empty() {
+            if !crate::bilibili::bvid::is_valid_bvid(configured) {
+                return Err(AppError::Config(format!(
+                    "分享视频 BV 号无效：{configured}"
+                )));
+            }
+            return Ok(configured.to_string());
+        }
+        let mut videos = self.client.ranking_videos(cookie).await?;
+        videos.retain(|v| v.aid > 0 && crate::bilibili::bvid::is_valid_bvid(v.bvid.trim()));
+        let mut seen = HashSet::new();
+        videos.retain(|v| seen.insert(v.bvid.trim().to_string()));
+        videos.shuffle(&mut rand::thread_rng());
+        videos
+            .first()
+            .map(|v| v.bvid.trim().to_string())
+            .ok_or_else(|| {
+                AppError::Upstream("/x/web-interface/ranking/v2 没有可分享的视频".into())
+            })
+    }
+
+    async fn share_video_task(&self, cookie: &CookieJar, cfg: &RunConfig) -> AppResult<String> {
+        let bvid = self.share_bvid(cookie, cfg).await?;
+        self.client.share_video(cookie, &bvid).await?;
+        Ok(bvid)
     }
 
     async fn coin(
@@ -1903,7 +2060,7 @@ mod tests {
             watch_duration_secs: 60,
             watch_step_secs: 15,
             watch_max_steps: 10,
-            share_aid: 1,
+            video_bvid: "BV1xx411c7mD".to_string(),
             coin_max_count: 5,
             unfollow_uids: String::new(),
             danmaku_enabled: false,

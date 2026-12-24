@@ -41,7 +41,7 @@ function NotFoundPage() {
       title="页面不存在"
       description={
         <>
-          没有与 <code className="font-mono text-foreground">{pathname}</code> 对应的页面，
+          没有与 <code className="tabular-nums font-mono text-foreground">{pathname}</code> 对应的页面，
           可能是链接写错或页面已移除。
         </>
       }
