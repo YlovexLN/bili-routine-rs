@@ -398,92 +398,6 @@ pub fn parse_login_cookie(url: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_nav_logged_in() {
-        let raw = r#"{"code":0,"message":"0","data":{"isLogin":true,"mid":123456,"uname":"测试","vipStatus":0,"money":12.5,"level_info":{"current_level":5}}}"#;
-        let nav: NavResponse = serde_json::from_str(raw).expect("nav");
-        assert_eq!(nav.code, 0);
-        assert!(nav.data.is_login);
-        assert_eq!(nav.data.uid_string(), "123456");
-        assert_eq!(nav.data.level_info.current_level, 5);
-    }
-
-    #[test]
-    fn parses_nav_logged_out() {
-        let raw = r#"{"code":-101,"message":"账号未登录","data":{"isLogin":false}}"#;
-        let nav: NavResponse = serde_json::from_str(raw).expect("nav");
-        assert_eq!(nav.code, -101);
-        assert!(!nav.data.is_login);
-        assert!(nav.data.uname.is_empty());
-    }
-
-    #[test]
-    fn parses_reward_status() {
-        let raw = r#"{"code":0,"message":"0","data":{"login":true,"watch":false,"coins":10,"share":true,"exp":25,"h6_exp":100}}"#;
-        let env: ApiEnvelope<RewardStatus> = serde_json::from_str(raw).expect("reward");
-        assert_eq!(env.code, 0);
-        let reward = env.data;
-        assert!(reward.login);
-        assert!(!reward.watch);
-        assert!(!reward.coin_done());
-        assert_eq!(reward.exp, 25);
-    }
-
-    #[test]
-    fn coin_exp_remaining_calculation() {
-        assert_eq!(CoinTodayExp { exp: 0 }.remaining_coins(), 5);
-        assert_eq!(CoinTodayExp { exp: 10 }.remaining_coins(), 4);
-        assert_eq!(CoinTodayExp { exp: 45 }.remaining_coins(), 1);
-        assert_eq!(CoinTodayExp { exp: 50 }.remaining_coins(), 0);
-        assert_eq!(CoinTodayExp { exp: 99 }.remaining_coins(), 0);
-        assert_eq!(CoinTodayExp { exp: -5 }.remaining_coins(), 5);
-    }
-
-    #[test]
-    fn parses_coin_exp_number_object_and_null() {
-        let number: ApiEnvelope<CoinTodayExp> =
-            serde_json::from_str(r#"{"code":0,"message":"OK","data":0}"#).expect("number");
-        assert_eq!(number.data.exp, 0);
-        let object: ApiEnvelope<CoinTodayExp> =
-            serde_json::from_str(r#"{"code":0,"data":{"exp":30}}"#).expect("object");
-        assert_eq!(object.data.exp, 30);
-        let null: ApiEnvelope<CoinTodayExp> =
-            serde_json::from_str(r#"{"code":0,"data":null}"#).expect("null");
-        assert_eq!(null.data.exp, 0);
-    }
-
-    #[test]
-    fn parses_qr_poll() {
-        let ok = r#"{"code":0,"message":"0","data":{"url":"https://passport.bilibili.com/x/passport-login/web/crossDomain?DedeUserID=42&SESSDATA=test-ph&bili_jct=abc","refresh_token":"test-refresh","timestamp":1700000000,"code":0,"message":""}}"#;
-        let env: ApiEnvelope<QrPollData> = serde_json::from_str(ok).expect("poll");
-        assert_eq!(env.data.code, 0);
-        let pairs = parse_login_cookie(&env.data.url);
-        let map: std::collections::HashMap<_, _> = pairs.into_iter().collect();
-        assert_eq!(map.get("DedeUserID").map(String::as_str), Some("42"));
-        assert_eq!(map.get("SESSDATA").map(String::as_str), Some("test-ph"));
-        assert_eq!(map.get("bili_jct").map(String::as_str), Some("abc"));
-
-        let waiting = r#"{"code":0,"message":"0","data":{"url":"","refresh_token":"","timestamp":0,"code":86101,"message":"未扫码"}}"#;
-        let env: ApiEnvelope<QrPollData> = serde_json::from_str(waiting).expect("poll");
-        assert_eq!(env.data.code, 86101);
-        assert!(env.data.url.is_empty());
-    }
-
-    #[test]
-    fn tolerates_missing_fields() {
-        let reward: RewardStatus = serde_json::from_str("{}").expect("empty reward");
-        assert!(!reward.login);
-        assert_eq!(reward.coins, 0);
-        let coin: CoinTodayExp = serde_json::from_str("{}").expect("empty coin exp");
-        assert_eq!(coin.exp, 0);
-        assert_eq!(coin.remaining_coins(), 5);
-    }
-}
-
 // ---------------------------------------------------------------- 大会员权益
 
 /// `GET /x/vip/privilege/my` 的 `data`
@@ -585,4 +499,90 @@ pub struct SilverToCoinResult {
     pub coin: i64,
     #[serde(default)]
     pub silver: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_nav_logged_in() {
+        let raw = r#"{"code":0,"message":"0","data":{"isLogin":true,"mid":123456,"uname":"测试","vipStatus":0,"money":12.5,"level_info":{"current_level":5}}}"#;
+        let nav: NavResponse = serde_json::from_str(raw).expect("nav");
+        assert_eq!(nav.code, 0);
+        assert!(nav.data.is_login);
+        assert_eq!(nav.data.uid_string(), "123456");
+        assert_eq!(nav.data.level_info.current_level, 5);
+    }
+
+    #[test]
+    fn parses_nav_logged_out() {
+        let raw = r#"{"code":-101,"message":"账号未登录","data":{"isLogin":false}}"#;
+        let nav: NavResponse = serde_json::from_str(raw).expect("nav");
+        assert_eq!(nav.code, -101);
+        assert!(!nav.data.is_login);
+        assert!(nav.data.uname.is_empty());
+    }
+
+    #[test]
+    fn parses_reward_status() {
+        let raw = r#"{"code":0,"message":"0","data":{"login":true,"watch":false,"coins":10,"share":true,"exp":25,"h6_exp":100}}"#;
+        let env: ApiEnvelope<RewardStatus> = serde_json::from_str(raw).expect("reward");
+        assert_eq!(env.code, 0);
+        let reward = env.data;
+        assert!(reward.login);
+        assert!(!reward.watch);
+        assert!(!reward.coin_done());
+        assert_eq!(reward.exp, 25);
+    }
+
+    #[test]
+    fn coin_exp_remaining_calculation() {
+        assert_eq!(CoinTodayExp { exp: 0 }.remaining_coins(), 5);
+        assert_eq!(CoinTodayExp { exp: 10 }.remaining_coins(), 4);
+        assert_eq!(CoinTodayExp { exp: 45 }.remaining_coins(), 1);
+        assert_eq!(CoinTodayExp { exp: 50 }.remaining_coins(), 0);
+        assert_eq!(CoinTodayExp { exp: 99 }.remaining_coins(), 0);
+        assert_eq!(CoinTodayExp { exp: -5 }.remaining_coins(), 5);
+    }
+
+    #[test]
+    fn parses_coin_exp_number_object_and_null() {
+        let number: ApiEnvelope<CoinTodayExp> =
+            serde_json::from_str(r#"{"code":0,"message":"OK","data":0}"#).expect("number");
+        assert_eq!(number.data.exp, 0);
+        let object: ApiEnvelope<CoinTodayExp> =
+            serde_json::from_str(r#"{"code":0,"data":{"exp":30}}"#).expect("object");
+        assert_eq!(object.data.exp, 30);
+        let null: ApiEnvelope<CoinTodayExp> =
+            serde_json::from_str(r#"{"code":0,"data":null}"#).expect("null");
+        assert_eq!(null.data.exp, 0);
+    }
+
+    #[test]
+    fn parses_qr_poll() {
+        let ok = r#"{"code":0,"message":"0","data":{"url":"https://passport.bilibili.com/x/passport-login/web/crossDomain?DedeUserID=42&SESSDATA=test-ph&bili_jct=abc","refresh_token":"test-refresh","timestamp":1700000000,"code":0,"message":""}}"#;
+        let env: ApiEnvelope<QrPollData> = serde_json::from_str(ok).expect("poll");
+        assert_eq!(env.data.code, 0);
+        let pairs = parse_login_cookie(&env.data.url);
+        let map: std::collections::HashMap<_, _> = pairs.into_iter().collect();
+        assert_eq!(map.get("DedeUserID").map(String::as_str), Some("42"));
+        assert_eq!(map.get("SESSDATA").map(String::as_str), Some("test-ph"));
+        assert_eq!(map.get("bili_jct").map(String::as_str), Some("abc"));
+
+        let waiting = r#"{"code":0,"message":"0","data":{"url":"","refresh_token":"","timestamp":0,"code":86101,"message":"未扫码"}}"#;
+        let env: ApiEnvelope<QrPollData> = serde_json::from_str(waiting).expect("poll");
+        assert_eq!(env.data.code, 86101);
+        assert!(env.data.url.is_empty());
+    }
+
+    #[test]
+    fn tolerates_missing_fields() {
+        let reward: RewardStatus = serde_json::from_str("{}").expect("empty reward");
+        assert!(!reward.login);
+        assert_eq!(reward.coins, 0);
+        let coin: CoinTodayExp = serde_json::from_str("{}").expect("empty coin exp");
+        assert_eq!(coin.exp, 0);
+        assert_eq!(coin.remaining_coins(), 5);
+    }
 }
