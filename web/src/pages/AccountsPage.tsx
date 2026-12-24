@@ -73,6 +73,13 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/hooks/useToast';
@@ -946,21 +953,49 @@ export default function AccountsPage() {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-[10rem]">
               <DropdownMenuLabel>按分组筛选</DropdownMenuLabel>
-              <DropdownMenuItem onSelect={() => setGroupFilter(GROUP_ALL)}>
-                全部分组
+              <DropdownMenuItem
+                onSelect={() => setGroupFilter(GROUP_ALL)}
+                className={cn(
+                  groupFilter === GROUP_ALL &&
+                    'bg-brand-muted text-brand focus:bg-brand-muted focus:text-brand',
+                )}
+              >
+                <span className="flex-1">全部分组</span>
+                {groupFilter === GROUP_ALL ? (
+                  <span className="size-1.5 shrink-0 rounded-full bg-brand" aria-hidden />
+                ) : null}
               </DropdownMenuItem>
               {groupOptions.names.map((name) => (
-                <DropdownMenuItem key={name} onSelect={() => setGroupFilter(name)}>
+                <DropdownMenuItem
+                  key={name}
+                  onSelect={() => setGroupFilter(name)}
+                  className={cn(
+                    groupFilter === name &&
+                      'bg-brand-muted text-brand focus:bg-brand-muted focus:text-brand',
+                  )}
+                >
                   <Layers aria-hidden />
-                  {name}
+                  <span className="min-w-0 flex-1 truncate">{name}</span>
+                  {groupFilter === name ? (
+                    <span className="size-1.5 shrink-0 rounded-full bg-brand" aria-hidden />
+                  ) : null}
                 </DropdownMenuItem>
               ))}
               {groupOptions.hasUngrouped ? (
                 <>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={() => setGroupFilter(GROUP_NONE)}>
+                  <DropdownMenuItem
+                    onSelect={() => setGroupFilter(GROUP_NONE)}
+                    className={cn(
+                      groupFilter === GROUP_NONE &&
+                        'bg-brand-muted text-brand focus:bg-brand-muted focus:text-brand',
+                    )}
+                  >
                     <FolderPlus aria-hidden />
-                    {UNGROUPED_LABEL}
+                    <span className="min-w-0 flex-1 truncate">{UNGROUPED_LABEL}</span>
+                    {groupFilter === GROUP_NONE ? (
+                      <span className="size-1.5 shrink-0 rounded-full bg-brand" aria-hidden />
+                    ) : null}
                   </DropdownMenuItem>
                 </>
               ) : null}
@@ -1236,23 +1271,29 @@ export default function AccountsPage() {
               {selectedCount > 0 ? ` · 已选 ${selectedCount}` : ''}
             </p>
             <div className="flex items-center gap-2">
-              <label className="flex items-center gap-1.5 text-[0.75rem] text-muted-foreground">
-                每页
-                <select
-                  value={pagination.pageSize}
-                  onChange={(event) =>
-                    setPagination({ pageIndex: 0, pageSize: Number(event.target.value) })
+              <div className="flex items-center gap-1.5 text-[0.75rem] text-muted-foreground">
+                <span>每页</span>
+                <Select
+                  value={String(pagination.pageSize)}
+                  onValueChange={(value) =>
+                    setPagination({ pageIndex: 0, pageSize: Number(value) })
                   }
-                  className="h-7 rounded-md border border-input bg-card px-1.5 text-[0.75rem] text-foreground"
-                  aria-label="每页条数"
                 >
-                  {PAGE_SIZE_OPTIONS.map((size) => (
-                    <option key={size} value={size}>
-                      {size}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  <SelectTrigger
+                    aria-label="每页条数"
+                    className="h-7 w-auto min-w-[4rem] rounded-md px-1.5 text-[0.75rem]"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PAGE_SIZE_OPTIONS.map((size) => (
+                      <SelectItem key={size} value={String(size)}>
+                        {size}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
               <div className="flex items-center gap-1">
                 <Button
                   size="icon-sm"

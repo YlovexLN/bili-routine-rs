@@ -11,6 +11,16 @@ export {
 } from '@/components/ui/card';
 export { Input } from '@/components/ui/input';
 export { Label } from '@/components/ui/label';
+export {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 export { Separator } from '@/components/ui/separator';
 export { Skeleton } from '@/components/ui/skeleton';
 export { Switch } from '@/components/ui/switch';

@@ -11,6 +11,13 @@ import { useNavigate } from '@/components/layout/router';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/hooks/useToast';
 import { joinUidList, parseUidList } from '@/lib/uidList';
@@ -171,22 +178,25 @@ export function MedalListEditor({ whitelist, blacklist, onChange }: MedalListEdi
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end gap-3">
         {accounts.length > 1 ? (
-          <label className="flex flex-col gap-1.5 text-[0.75rem] text-muted-foreground">
+          <div className="flex flex-col gap-1.5 text-[0.75rem] text-muted-foreground">
             <span>从哪个账号读取粉丝牌</span>
-            <select
-              value={activeAccountId === null ? '' : String(activeAccountId)}
-              onChange={(event) => handleAccountChange(Number(event.target.value))}
-              className="h-9 rounded-lg border border-input bg-card px-2 text-[0.8125rem] text-foreground"
-              aria-label="选择账号"
+            <Select
+              value={activeAccountId === null ? undefined : String(activeAccountId)}
+              onValueChange={(value) => handleAccountChange(Number(value))}
             >
-              {accounts.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.name}
-                  {account.enabled ? '' : '（已停用）'}
-                </option>
-              ))}
-            </select>
-          </label>
+              <SelectTrigger aria-label="选择账号" className="w-full sm:w-56">
+                <SelectValue placeholder="请选择账号" />
+              </SelectTrigger>
+              <SelectContent>
+                {accounts.map((account) => (
+                  <SelectItem key={account.id} value={String(account.id)}>
+                    {account.name}
+                    {account.enabled ? '' : '（已停用）'}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         ) : (
           <p className="text-[0.75rem] text-muted-foreground">
             当前账号：<span className="text-foreground">{activeAccount?.name ?? '—'}</span>

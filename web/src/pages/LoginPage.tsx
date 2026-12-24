@@ -18,6 +18,10 @@ export default function LoginPage() {
   const [token, setToken] = useState('');
   const [tokenPending, setTokenPending] = useState(false);
   const [tokenError, setTokenError] = useState<string | null>(null);
+  // 触屏不自动聚焦：避免键盘弹出压缩视口后登录页还能被滚动/顶出屏幕
+  const [autoFocusInput] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches,
+  );
 
   const handleTokenLogin = useCallback(
     async (event: React.FormEvent<HTMLFormElement>) => {
@@ -47,24 +51,26 @@ export default function LoginPage() {
   );
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
+    <div className="fixed inset-0 flex h-dvh items-center justify-center overflow-hidden overscroll-none bg-background px-4 py-4 sm:py-10">
       <div className="w-full max-w-md">
         {/* 品牌区 */}
-        <div className="mb-6 text-center">
+        <div className="mb-4 text-center sm:mb-6">
           <img
             src={`${import.meta.env.BASE_URL}icon-256.png`}
             alt="bili-routine-rs"
             width={128}
             height={128}
-            className="mx-auto block size-32 object-contain"
+            className="mx-auto block size-20 object-contain sm:size-32"
           />
-          <h1 className="text-pretty mt-4 text-[1.5rem] font-semibold tracking-tight text-foreground">
+          <h1 className="text-pretty mt-3 text-[1.375rem] font-semibold tracking-tight text-foreground sm:mt-4 sm:text-[1.5rem]">
             bili-routine-rs
           </h1>
-          <p className="mt-1 text-[0.875rem] text-muted-foreground">每日任务自动化的 Web 控制台</p>
+          <p className="mt-1 text-[0.8125rem] text-muted-foreground sm:text-[0.875rem]">
+            每日任务自动化的 Web 控制台
+          </p>
         </div>
 
-        <Card className="p-6">
+        <Card className="p-5 sm:p-6">
           <form onSubmit={handleTokenLogin} className="flex flex-col gap-4">
             <Label htmlFor="login-token" className="text-[0.875rem] font-medium">
               WebUI 访问令牌
@@ -73,7 +79,7 @@ export default function LoginPage() {
               id="login-token"
               type="password"
               autoComplete="current-password"
-              autoFocus
+              autoFocus={autoFocusInput}
               value={token}
               disabled={tokenPending}
               onChange={(event) => {
@@ -106,7 +112,7 @@ export default function LoginPage() {
             </Button>
           </form>
 
-          <CardFooter className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border px-0 pb-0 pt-4">
+          <CardFooter className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-border px-0 pb-0 pt-4 sm:mt-6">
             <Badge variant="secondary">AGPL-3.0</Badge>
             <a
               href="https://github.com/YlovexLN/bili-routine-rs"
@@ -120,7 +126,7 @@ export default function LoginPage() {
           </CardFooter>
         </Card>
 
-        <p className="mt-4 text-center text-[0.75rem] text-subtle-foreground">
+        <p className="mt-3 text-center text-[0.75rem] text-subtle-foreground sm:mt-4">
           本项目为非官方工具，使用风险自负。请遵守 B 站用户协议。
         </p>
       </div>

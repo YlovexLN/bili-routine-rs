@@ -37,6 +37,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useSse } from '@/hooks/useSse';
 import type { SseLine } from '@/hooks/useSse';
@@ -488,64 +495,76 @@ export default function LogsPage() {
             />
           </div>
 
-          <label className="flex items-center gap-1.5 text-muted-foreground">
-            <Filter aria-hidden className="size-3.5" />
-            <select
+          <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+            <Filter aria-hidden className="size-3.5 shrink-0" />
+            <Select
               value={levelFilter}
-              onChange={(event) => setLevelFilter(event.target.value as 'all' | LogLevel)}
-              className="h-9 rounded-lg border border-input bg-card px-2 text-[0.8125rem] text-foreground"
-              aria-label="按级别筛选"
+              onValueChange={(value) => setLevelFilter(value as 'all' | LogLevel)}
             >
-              <option value="all">全部级别</option>
-              <option value="success">执行成功</option>
-              <option value="failed">执行失败</option>
-              <option value="skipped">已跳过</option>
-              <option value="info">信息</option>
-            </select>
-          </label>
+              <SelectTrigger aria-label="按级别筛选" className="w-auto min-w-[7.5rem]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">全部级别</SelectItem>
+                <SelectItem value="success">执行成功</SelectItem>
+                <SelectItem value="failed">执行失败</SelectItem>
+                <SelectItem value="skipped">已跳过</SelectItem>
+                <SelectItem value="info">信息</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
 
-          <select
+          <Select
             value={String(accountFilter)}
-            onChange={(event) =>
-              setAccountFilter(event.target.value === 'all' ? 'all' : Number(event.target.value))
+            onValueChange={(value) =>
+              setAccountFilter(value === 'all' ? 'all' : Number(value))
             }
-            className="h-9 max-w-full rounded-lg border border-input bg-card px-2 text-[0.8125rem] text-foreground"
-            aria-label="按账号筛选"
           >
-            <option value="all">全部账号</option>
-            {(accountsQuery.data ?? []).map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.name}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              aria-label="按账号筛选"
+              className="w-auto min-w-[7.5rem] max-w-full sm:max-w-[14rem]"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">全部账号</SelectItem>
+              {(accountsQuery.data ?? []).map((account) => (
+                <SelectItem key={account.id} value={String(account.id)}>
+                  {account.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
-          <select
-            value={taskFilter}
-            onChange={(event) => setTaskFilter(event.target.value)}
-            className="h-9 max-w-full rounded-lg border border-input bg-card px-2 text-[0.8125rem] text-foreground"
-            aria-label="按任务筛选"
-          >
-            <option value="all">全部任务</option>
-            {taskOptions.map((task) => (
-              <option key={task} value={task}>
-                {task}
-              </option>
-            ))}
-          </select>
+          <Select value={taskFilter} onValueChange={setTaskFilter}>
+            <SelectTrigger
+              aria-label="按任务筛选"
+              className="w-auto min-w-[7.5rem] max-w-full sm:max-w-[14rem]"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">全部任务</SelectItem>
+              {taskOptions.map((task) => (
+                <SelectItem key={task} value={task}>
+                  {task}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
-          <select
-            value={range}
-            onChange={(event) => setRange(event.target.value as RangeKey)}
-            className="h-9 rounded-lg border border-input bg-card px-2 text-[0.8125rem] text-foreground"
-            aria-label="按时间范围筛选"
-          >
-            {RANGE_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+          <Select value={range} onValueChange={(value) => setRange(value as RangeKey)}>
+            <SelectTrigger aria-label="按时间范围筛选" className="w-auto min-w-[7.5rem]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {RANGE_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
           {activeFilters > 0 ? (
             <Button variant="ghost" size="sm" onClick={resetFilters} className="h-9">
@@ -718,33 +737,39 @@ export default function LogsPage() {
                 className="h-9 pl-8"
               />
             </div>
-            <select
+            <Select
               value={String(accountFilter)}
-              onChange={(event) =>
-                setAccountFilter(event.target.value === 'all' ? 'all' : Number(event.target.value))
+              onValueChange={(value) =>
+                setAccountFilter(value === 'all' ? 'all' : Number(value))
               }
-              className="h-9 max-w-full rounded-lg border border-input bg-card px-2 text-[0.8125rem] text-foreground"
-              aria-label="按账号筛选运行记录"
             >
-              <option value="all">全部账号</option>
-              {(accountsQuery.data ?? []).map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.name}
-                </option>
-              ))}
-            </select>
-            <select
-              value={range}
-              onChange={(event) => setRange(event.target.value as RangeKey)}
-              className="h-9 rounded-lg border border-input bg-card px-2 text-[0.8125rem] text-foreground"
-              aria-label="按时间筛选运行记录"
-            >
-              {RANGE_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger
+                aria-label="按账号筛选运行记录"
+                className="w-auto min-w-[7.5rem] max-w-full sm:max-w-[14rem]"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">全部账号</SelectItem>
+                {(accountsQuery.data ?? []).map((account) => (
+                  <SelectItem key={account.id} value={String(account.id)}>
+                    {account.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={range} onValueChange={(value) => setRange(value as RangeKey)}>
+              <SelectTrigger aria-label="按时间筛选运行记录" className="w-auto min-w-[7.5rem]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {RANGE_OPTIONS.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
           <div className="overflow-hidden rounded-lg border border-border bg-card">

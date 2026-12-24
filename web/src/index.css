@@ -19,6 +19,8 @@
 
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
   --color-muted: var(--muted);
   --color-subtle-foreground: var(--subtle-foreground);
   --color-muted-foreground: var(--muted-foreground);
@@ -83,6 +85,8 @@
   --card: #ffffff;
   --popover: #ffffff;
   --secondary: #f2f4f7;
+  --accent: #f2f4f7;
+  --accent-foreground: #16181d;
   --muted: #f2f4f7;
   --border: #e6e8ee;
   --border-hover: #cfd4de;
@@ -121,6 +125,8 @@
   --card: #15171d;
   --popover: #1c1f27;
   --secondary: #22262f;
+  --accent: #22262f;
+  --accent-foreground: #f2f3f6;
   --muted: #22262f;
   --border: #262a33;
   --border-hover: #3a4050;
