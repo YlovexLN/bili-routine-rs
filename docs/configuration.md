@@ -113,7 +113,7 @@ milky_group_id = ""      # 群号（与 milky_user_id 二选一）
 milky_user_id = ""       # 好友 QQ 号（与 milky_group_id 二选一）
 ```
 
-推送内容只包含「账号名 + 每步结果 + 错误摘要」，发送前统一做脱敏；渠道地址必须是 `http(s)`，避免配置里出现 `file://` 之类的协议。
+推送首行是项目名 `bili-routine-rs`，其后是运行类型、账号名、每步结果与错误摘要，发送前统一做脱敏；渠道地址必须是 `http(s)`，避免配置里出现 `file://` 之类的协议。
 
 ### 自定义 Webhook 与 Milky 的 token 校验
 

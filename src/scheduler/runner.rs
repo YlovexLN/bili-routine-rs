@@ -158,24 +158,7 @@ impl Scheduler {
         let Some(notifier) = configured.or(fallback) else {
             return;
         };
-        let mut body = String::new();
-        for summary in summaries {
-            body.push_str(&format!(
-                "· {}：{}（{}）\n",
-                summary.account_name,
-                status_label(summary.status),
-                summary.message
-            ));
-        }
-        let title = format!(
-            "哔哩日常 · {} · {} 个账号",
-            match trigger {
-                RunTrigger::Manual => "手动运行",
-                RunTrigger::Schedule => "定时运行",
-            },
-            summaries.len()
-        );
-        let notice = crate::notify::Notice::new(title, body.trim_end().to_string());
+        let notice = summary_notice(trigger, summaries);
         for result in notifier.send(&notice).await {
             if result.ok {
                 tracing::info!(channel = result.channel, "推送成功");
@@ -580,6 +563,25 @@ fn status_label(status: AccountStatus) -> &'static str {
     }
 }
 
+/// 运行汇总推送：项目英文名作为标题，正文按运行类型与账号分块排版。
+fn summary_notice(trigger: RunTrigger, summaries: &[RunSummary]) -> crate::notify::Notice {
+    let trigger_label = match trigger {
+        RunTrigger::Manual => "手动运行",
+        RunTrigger::Schedule => "定时运行",
+    };
+    let mut body = format!("{trigger_label} · {} 个账号", summaries.len());
+    for (index, summary) in summaries.iter().enumerate() {
+        body.push_str(&format!(
+            "\n\n{}. {}\n   结果：{}\n   详情：{}",
+            index + 1,
+            summary.account_name,
+            status_label(summary.status),
+            summary.message,
+        ));
+    }
+    crate::notify::Notice::new("bili-routine-rs", body)
+}
+
 /// 把 `config.toml` 里的任务分组展开成执行器需要的扁平参数。
 pub fn run_config_from(settings: &Settings) -> RunConfig {
     let t = &settings.tasks;
@@ -678,5 +680,36 @@ mod tests {
         settings.tasks.live_medal.extra_runs_enabled = true;
         settings.tasks.live_medal.enabled = false;
         assert!(extra_run_crons(&settings).expect("crons").is_empty());
+    }
+
+    #[test]
+    fn summary_notice_uses_project_name_and_account_blocks() {
+        let summaries = vec![
+            RunSummary {
+                account_id: 1,
+                account_name: "账号A".into(),
+                status: AccountStatus::Partial,
+                results: Vec::new(),
+                message: "完成 2 项，失败 1 项".into(),
+                live_medal_pending: false,
+            },
+            RunSummary {
+                account_id: 2,
+                account_name: "账号B".into(),
+                status: AccountStatus::Success,
+                results: Vec::new(),
+                message: "3 项任务完成".into(),
+                live_medal_pending: false,
+            },
+        ];
+        let notice = summary_notice(RunTrigger::Schedule, &summaries);
+        assert_eq!(notice.title, "bili-routine-rs");
+        assert_eq!(
+            notice.body,
+            "定时运行 · 2 个账号\n\n1. 账号A\n   结果：部分完成\n   详情：完成 2 项，失败 1 项\n\n2. 账号B\n   结果：全部完成\n   详情：3 项任务完成"
+        );
+
+        let manual = summary_notice(RunTrigger::Manual, &summaries[..1]);
+        assert!(manual.body.starts_with("手动运行 · 1 个账号"));
     }
 }

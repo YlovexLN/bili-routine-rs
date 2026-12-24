@@ -45,7 +45,7 @@
 
 ## 5. 文档与许可
 
-- [ ] README 第一行为 `# bili-routine-rs（哔哩日常）`
+- [ ] README 第一行为 `# bili-routine-rs`
 - [ ] README 含免责声明（非官方、仅个人学习、遵守 B 站服务条款、风险自负）
 - [ ] README 含 AGPL-3.0 合规说明与第 13 条义务
 - [ ] README 含“AI 代理开发说明”小节并链接 `AGENTS.md`

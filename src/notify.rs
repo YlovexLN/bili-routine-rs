@@ -111,7 +111,7 @@ impl Notice {
 
     /// 纯文本形式（部分渠道只接受一个文本字段）。
     fn plain(&self) -> String {
-        format!("{}\n{}", self.title, self.body)
+        format!("{}\n\n{}", self.title, self.body)
     }
 }
 
@@ -664,6 +664,12 @@ mod tests {
         );
         assert!(!n.title.contains("canary-sessdata-value"));
         assert!(!n.body.contains("canary-jct"));
+    }
+
+    #[test]
+    fn plain_puts_project_name_on_its_own_line() {
+        let n = Notice::new("bili-routine-rs", "定时运行 · 1 个账号");
+        assert_eq!(n.plain(), "bili-routine-rs\n\n定时运行 · 1 个账号");
     }
 
     #[test]
