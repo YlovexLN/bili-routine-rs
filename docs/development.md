@@ -25,7 +25,7 @@ cargo run   # 首次启动自动生成 config.toml 与 data/encryption.key，默
 
 ## 前端开发
 
-WebUI 是 **React 18 + TypeScript** 单页应用，用 Vite 6 构建；产物输出到 `static/`，由 `rust-embed` 编进二进制，因此**构建 Rust 时不需要 Node**。
+WebUI 是 **React 18 + TypeScript** 单页应用，用 Vite 6 构建；产物输出到 `static/`，由 `rust-embed` 编进二进制，因此**本地构建 Rust 时不需要 Node**。Docker 镜像构建会额外经过一个 Node 阶段现场构建前端并覆盖 `static/`。
 
 | 用途 | 选型 | 说明 |
 | --- | --- | --- |
@@ -40,9 +40,9 @@ WebUI 是 **React 18 + TypeScript** 单页应用，用 Vite 6 构建；产物输
 
 ### 为什么产物要提交
 
-`static/` 是构建产物，但**必须提交进 git**：项目主打「单二进制、`cargo build` 不依赖 Node」，`rust-embed` 直接把 `static/` 编进二进制，Docker 镜像因此只有 distroless + 一个二进制。
+`static/` 作为仓库内的前端产物继续跟踪，用于本地 `cargo build/test` 与 CI 的 Rust 检查；Docker 镜像构建会在 `frontend` 阶段从 `web/` 重新构建并替换它，最终镜像只有 distroless + 一个二进制。
 
-代价是：**改了前端源码必须手动重建产物**，否则嵌入的还是旧资产。
+本地开发改了前端源码后仍需重建 `static/` 才会反映到本地二进制；Docker 构建无需手动同步。
 
 ### 改了前端之后
 
@@ -53,7 +53,7 @@ pnpm exec tsc --noEmit  # 类型检查
 pnpm exec vite build    # 产物输出到 ../static/
 ```
 
-然后把 `static/` 里的新产物与源码**一起提交**，再 `cargo build` 让新资产嵌入二进制。仅跑 `vite build` 不重新 `cargo build` 的话，页面不会变化。
+然后本地 `cargo build` 让新资产嵌入二进制；仅跑 `vite build` 不重新 `cargo build` 的话，页面不会变化。Docker 构建会自动执行前端构建，不需要手动更新 `static/`。
 
 ## 新增一个可配置项时
 

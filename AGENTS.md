@@ -121,7 +121,9 @@
 
 ## 前端构建链路
 
-前端产物**提交进仓库**（`static/`），这样 Rust 构建不需要 Node，镜像也不会因为 Node 膨胀。
+仓库里的 `static/` 仍作为本地 `cargo build/test` 的输入提交（本地 Rust 构建不需要 Node）；
+Docker 构建会通过多阶段里的 `frontend`（Node）阶段从 `web/` 现场构建前端并覆盖 `static/`，
+最终镜像仍是 distroless + 单二进制，不包含 Node。
 
 ```powershell
 cd web
@@ -130,7 +132,7 @@ pnpm exec tsc --noEmit # 类型检查
 pnpm exec vite build   # 产物输出到 ../static/
 ```
 
-改完前端必须重新 `cargo build` 才会被 `rust-embed` 嵌入新资产。
+本地直接 `cargo build` 前需先 `cd web && pnpm exec vite build` 更新 `static/`；Docker 镜像构建会自动完成这一步。
 
 ## 常用命令
 
@@ -302,13 +304,13 @@ cargo run --release   # 首次启动自动生成 config.toml 与 data/encryption
 ## 完成定义（DoD）
 
 > **验收默认在 GitHub Actions 跑，不在本机跑。**
-> 推送后由 `CI` workflow 执行 fmt / clippy / test / release build / 前端产物同步 / Docker 构建，
+> 推送后由 `CI` workflow 执行 fmt / clippy / test / release build / 前端检查 / Docker 构建，
 > 以 CI 结果为准。本机只在两种情况下执行命令：用户明确要求（例如要看前端效果），
 > 或需要复现一个只有本机才能观察的问题。未经要求不要在本机跑整套验收。
 
 - CI 的 `test` 任务通过：`cargo fmt --check`、`cargo clippy -D warnings`、
   `cargo test --workspace`、`cargo build --release`。
-- CI 的 `frontend` 任务通过：`pnpm exec tsc --noEmit`、`vite build`，且产物与源码同步（无 diff）。
+- CI 的 `frontend` 任务通过：`pnpm exec tsc --noEmit`、`vite build`（不再校验 `static/` diff；Docker 镜像会现场构建前端）。
 - Docker 镜像可构建；`docker compose up -d` 后 <http://localhost:23386> 可打开 WebUI。
 - 扫码登录后重启容器，账号仍在（数据在默认命名卷 `bili-routine-rs-data` 的 `/data/bili.db`）。
 - 配置改动能通过 WebUI 保存并热生效（写 `config.toml`，Cron 与任务开关立即生效）。

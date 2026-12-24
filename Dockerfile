@@ -1,7 +1,16 @@
-# 镜像构建：cargo-chef 预编译依赖 → distroless nonroot 运行。
-# static/ 已预构建并提交，构建不需要 Node（不要加 Node 阶段）。
+# 镜像构建：Node 阶段从 web/ 现场构建前端 → cargo-chef 预编译依赖 → distroless nonroot 运行。
+# 仓库里的 static/ 只供本地 cargo 构建使用；builder 会清空并替换为 frontend 阶段的新产物。
 # /data 在镜像里就归 nonroot：默认命名卷首次创建继承属主，宿主机无需 chown。
 # 根文件系统只读，健康检查用二进制自身的 --healthcheck。
+
+FROM node:22-bookworm AS frontend
+
+RUN npm install -g pnpm@11.9.0
+WORKDIR /build/web
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web/ ./
+RUN pnpm exec vite build
 
 FROM rust:slim-bookworm AS chef
 
@@ -24,6 +33,9 @@ COPY --from=planner /build/recipe.json recipe.json
 RUN cargo chef cook --release --recipe-path recipe.json
 
 COPY . .
+# 用 frontend 阶段的新产物替换仓库里的静态文件，保证镜像内前端与 web 源码一致
+RUN rm -rf /build/static
+COPY --from=frontend /build/static /build/static
 # 空目录只用来给运行阶段的 /data 定属主，不携带任何内容
 RUN mkdir -p /build/data
 RUN cargo build --release --locked --bin bili-routine-rs

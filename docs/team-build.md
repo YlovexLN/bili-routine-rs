@@ -104,7 +104,7 @@ cargo check -p bili-routine-rs --message-format=short 2>&1 | Select-String 'erro
 
 ## 前端构建（React + Vite + Tailwind v4）
 
-前端产物**提交进仓库**（`static/`），Rust 构建不依赖 Node。
+前端产物仍保留在仓库 `static/` 供本地 Rust 构建使用；Docker 镜像构建通过 Node 阶段从 `web/` 现场构建并覆盖，最终镜像不包含 Node。
 
 ```powershell
 cd web

@@ -6,7 +6,7 @@
 #   3. 仓库内不存在真实密钥/凭据（只允许占位符）
 #   4. config.example.toml 存在、是合法 TOML，且不含密钥明文
 #   5. cargo fmt --check / clippy -D warnings / test
-#   6. 前端产物与源码同步（重新跑 pnpm build，产物必须无 diff）
+#   6. 前端类型检查与构建
 #   7. Docker 镜像可构建 + 容器健康检查通过
 
 name: CI
@@ -156,7 +156,7 @@ jobs:
         run: cargo build --release --locked --bin bili-routine-rs
 
   frontend:
-    name: frontend assets in sync
+    name: frontend typecheck & build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -198,20 +198,6 @@ jobs:
       - name: build frontend
         working-directory: web
         run: pnpm exec vite build
-
-      # 前端产物提交进仓库（static/），由 rust-embed 编译期嵌入二进制。
-      # 改了 web/src 却忘了重新构建并提交产物，线上就会用旧前端 —— 这里拦住。
-      - name: assets are in sync with sources
-        run: |
-          if ! git diff --exit-code -- static/; then
-            echo "::error::前端产物与源码不同步。请在本地执行 cd web && pnpm exec vite build 后一并提交 static/ 下的产物。"
-            exit 1
-          fi
-          untracked=$(git ls-files --others --exclude-standard -- static/)
-          if [ -n "$untracked" ]; then
-            echo "::error::构建产生了未被跟踪的文件，请一并提交：$untracked"
-            exit 1
-          fi
 
   docker:
     name: docker build
