@@ -154,13 +154,13 @@ function RepoLink() {
       target="_blank"
       rel="noreferrer noopener"
       className={cn(
-        'group flex h-8 items-center gap-2 rounded-md px-2 text-[0.75rem] text-muted-foreground',
+        'group flex h-9 items-center gap-2.5 rounded-md px-2.5 text-[0.8125rem] font-medium text-muted-foreground',
         'transition-colors duration-150 ease-[var(--ease-out-quint)] outline-none',
-        'hover:bg-foreground/[0.05] hover:text-foreground',
+        'hover:bg-secondary hover:text-foreground',
         'focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar',
       )}
     >
-      <Github aria-hidden className="size-[0.9375rem] shrink-0" />
+      <Github aria-hidden className="size-[1.0625rem] shrink-0" />
       <span className="min-w-0 flex-1 truncate">源码与文档</span>
       <ExternalLink
         aria-hidden
@@ -175,19 +175,17 @@ function RuntimeStatus({ runtime }: { runtime: RuntimeSummary }) {
   const { dotClass, statusText } = runtimeState(runtime);
 
   return (
-    <div className="px-2 pb-1 pt-1.5">
-      <div className="flex items-center gap-2 text-[0.75rem] text-muted-foreground">
+    <div className="flex flex-col gap-1">
+      <div className="flex h-9 items-center gap-2.5 px-2.5 text-[0.8125rem] text-muted-foreground">
         <span
           aria-hidden
           className={cn('size-1.5 shrink-0 rounded-full', dotClass, running > 0 && 'animate-pulse')}
         />
         <span className="truncate">{statusText}</span>
       </div>
-      <div className="mt-1.5 flex items-center justify-between gap-2">
-        <span className="font-mono text-[0.6875rem] text-subtle-foreground">
-          {versionLabel(runtime.version)}
-        </span>
-        <span className="text-[0.6875rem] text-subtle-foreground">AGPL-3.0</span>
+      <div className="flex items-center justify-between gap-2 px-2.5 text-[0.6875rem] text-subtle-foreground">
+        <span className="font-mono">{versionLabel(runtime.version)}</span>
+        <span>AGPL-3.0</span>
       </div>
     </div>
   );
@@ -207,23 +205,20 @@ function CollapsedRuntime({ runtime }: { runtime: RuntimeSummary }) {
             rel="noreferrer noopener"
             aria-label="源码与文档"
             className={cn(
-              'grid size-9 place-items-center rounded-md border border-border/70 bg-secondary/50 text-muted-foreground',
+              'grid size-9 place-items-center rounded-md text-muted-foreground',
               'transition-colors duration-150 ease-[var(--ease-out-quint)] outline-none',
-              'hover:bg-foreground/[0.05] hover:text-foreground',
+              'hover:bg-secondary hover:text-foreground',
               'focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar',
             )}
           >
-            <Github aria-hidden className="size-4 shrink-0" />
+            <Github aria-hidden className="size-[1.0625rem] shrink-0" />
           </a>
         </TooltipTrigger>
         <TooltipContent side="right">源码与文档</TooltipContent>
       </Tooltip>
       <Tooltip>
         <TooltipTrigger asChild>
-          <span
-            className="grid size-9 place-items-center rounded-md border border-border/70 bg-secondary/50"
-            aria-label={statusText}
-          >
+          <span className="grid size-9 place-items-center" aria-label={statusText}>
             <span
               aria-hidden
               className={cn('size-2 rounded-full', dotClass, running > 0 && 'animate-pulse')}
@@ -249,13 +244,12 @@ function SidebarFooter({
   runtime: RuntimeSummary;
 }) {
   return (
-    <div className="mt-auto border-t border-border/70 px-3 py-2.5">
+    <div className="mt-auto px-2 py-3">
       {collapsed ? (
         <CollapsedRuntime runtime={runtime} />
       ) : (
-        <div className="rounded-lg border border-border/70 bg-secondary/50 p-1.5">
+        <div className="flex flex-col gap-1">
           <RepoLink />
-          <div className="-mx-1.5 my-1 border-t border-border/60" />
           <RuntimeStatus runtime={runtime} />
         </div>
       )}
@@ -307,7 +301,7 @@ export function Sidebar({
         <NavList collapsed={collapsed} />
         <SidebarFooter collapsed={collapsed} runtime={runtime} />
 
-        <div className="border-t border-border p-2">
+        <div className="p-2">
           <Button
             ref={desktopToggleRef}
             type="button"
