@@ -21,7 +21,8 @@
 8. POST /xlive/web-room/v1/fansMedal/wear        点亮未点亮的勋章
 9. GET  /xlive/web-ucenter/v1/sign/WebGetSignInfo 直播签到状态
 10. GET /xlive/web-ucenter/v1/sign/DoSign         直播签到（已下线则视为跳过）
-11. POST /pgc/activity/score/task/sign            大会员大积分签到（非大会员跳过）
+11. GET  /x/vip/vip_center/sign_in/three_days_sign 大会员大积分签到状态（先查）
+    POST /pgc/activity/score/task/sign2           未签到才签到（非大会员/已签到跳过）
 12. POST manga/…/GetClockInInfo                   漫画签到状态（漫画域）
 13. POST manga/…/ClockIn                          漫画签到
 14. GET  /x/vip/privilege/my                      大会员权益状态（先查）
@@ -116,7 +117,7 @@
 
 ## 9. 大会员与漫画
 
-- 大会员大积分：`POST /pgc/activity/score/task/sign`（form `csrf`）。非大会员 / 已签到 → 记 skipped，
+- 大会员大积分：先 `GET /x/vip/vip_center/sign_in/three_days_sign` 查今日状态；未签到才 `POST /pgc/activity/score/task/sign2`（form `csrf`）。非大会员 / 已签到 → 记 skipped，
   不要当成失败重试。**不做**「浏览任务」——它要求在站内真实浏览并上报。
 - 漫画：先 `POST .../GetClockInInfo` 查 `status`，为 0 才 `POST .../ClockIn`（form `platform=android`）。
   漫画返回的 `code` 可能是数字也可能是字符串（`"invalid_argument"` 表示已签到），必须按
@@ -145,8 +146,8 @@
 
 ## 10. 推送
 
-- 推送走 `src/notify.rs`，渠道：telegram / wecom / dingtalk / bark / pushplus / serverchan / webhook。
-- 推送文本只含「账号名 + 结果 + 错误摘要」，发送前过 `redact::scrub()`。
+- 推送走 `src/notify.rs`，渠道：telegram / wecom / dingtalk / bark / pushplus / serverchan / webhook / milky。
+- 推送标题为项目英文名 `bili-routine-rs`（单独一行）；正文按运行类型与账号分块（账号名、结果、错误摘要），发送前过 `redact::scrub()`。
 - 渠道 URL 必须是 http(s)；未配置凭据的渠道记「未配置（已跳过）」，不算失败。
 - 推送失败**不得**影响任务结果，只记 warn。
 

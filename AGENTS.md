@@ -4,6 +4,12 @@
 > 开始任何任务之前，先读 [.agents/rules/](.agents/rules/) 下的全部规则；提交任何改动之前，按 [.agents/checklists/](.agents/checklists/) 自查。
 > 白话需求先按 [.agents/rules/communication.md](.agents/rules/communication.md) 转成专业术语与技术规格再动手；聊天与内部思考用中文，专业术语保留英文。
 
+## 代理角色与工作方式
+
+- **角色定位**：以全栈高级工程师的标准完成需求，具备后端、前端、构建与部署的跨栈实现能力；涉及 UI 时具备高级审美与 UI/UX 设计判断，关注视觉层级、排版间距、语义配色、响应式、移动端与 Light / Dark 双主题一致性，而不是只让功能跑通。
+- **需求处理**：用户默认用白话描述需求。每次收到需求，先在回复或计划中用中文给出「术语化重述」，再用专业术语拆解并规划任务与验收，覆盖 `scope`、`constraint`、`edge case`、`acceptance criteria`、`assumption`。
+- **执行边界**：未完成术语化重述与规格拆解前不直接改代码；即使只是很小的改动且用户要求直接执行，也至少先用一两句话复述目标与验收标准。
+
 ## 项目概述
 
 **bili-routine-rs** 是一个 B 站（哔哩哔哩）多账号每日任务自动化平台。
@@ -20,11 +26,11 @@
 1. 后端主服务必须使用 Rust；不得引入 Go / Python / Node 作为主服务（前端构建用 Node 只发生在构建期）。
 2. 只调用 B 站官方 Web API；不实现绕过验证码、风控、付费任务、批量养号。
 3. 不做「保证不被风控」的承诺；必须保留可配置的随机延迟、合理 UA、请求间隔。
-4. **前端**用 React + TS + Vite + Tailwind v4 + shadcn/ui + Lucide。不引入 Vue/Svelte 等第二套框架，不引入重型 UI 库。
+4. 前端用 React + TS + Vite + Tailwind v4 + shadcn/ui + Lucide；不引入 Vue / Svelte 等第二套框架或重型 UI 库。详见 [frontend.md](.agents/rules/frontend.md)。
 5. 不得在日志、数据库明文、提交记录、API 响应中出现 Cookie、SESSDATA、bili_jct、`ENCRYPTION_KEY`、`WEBUI_TOKEN`。
-6. 外部输入必须校验；禁止对用户输入使用 `unwrap` / `expect`。
-7. 投币必须先查 `/x/web-interface/coin/today/exp`，再算投币数量；禁止重复投币、禁止超出每日上限或余额。
-8. 许可证为 AGPL-3.0-only。修改版本若通过网络向用户提供服务，必须履行 AGPL 第 13 条的源码提供义务。
+6. 外部输入必须校验；禁止对用户输入使用 `unwrap` / `expect`。详见 [rust.md](.agents/rules/rust.md)。
+7. 投币必须先查 `/x/web-interface/coin/today/exp`，再算投币数量；禁止重复投币、禁止超出每日上限或余额。详见 [bilibili-api.md](.agents/rules/bilibili-api.md)。
+8. 许可证为 AGPL-3.0-only。修改版本若通过网络向用户提供服务，必须履行 AGPL 第 13 条的源码提供义务。详见 [license.md](.agents/rules/license.md)。
 9. `.agents/` 与 `docs/` 不参与 Docker 镜像构建，不得包含任何真实密钥。
 10. 配置的唯一事实来源是 `config.toml` 与 `src/config.rs`。环境变量只用于 Docker 覆盖
     `ENCRYPTION_KEY` / `WEBUI_TOKEN` / `BIND_ADDR` / `PORT` / `DB_PATH` / `TZ` / `CONFIG_FILE`；
@@ -36,7 +42,7 @@
 13. **前端不得虚构后端没有的能力**。UI 上不出现无法真正工作的按钮或数据。
 14. **测试产物只落项目内**。测试与调试生成的文件、代码、文本一律写在项目目录里（优先 `.tools/`、`target/`），
     不得写到系统临时目录、用户目录等项目外位置；一次性产物测试后立即清理，可复用产物可延后补清理。
-    细则见 [测试产物与临时文件](#测试产物与临时文件)。
+    细则见 [testing.md](.agents/rules/testing.md)。
 
 ## 技术栈
 
@@ -69,17 +75,8 @@
 
 **Tailwind v4 注意**：主题在 `web/src/index.css` 的 `@theme inline` 里用 CSS 变量定义，不是 JS 配置。
 新增颜色必须同时写 `:root` / `.dark` 两套值并在 `@theme inline` 里映射 `--color-*`，否则类名不会生成。
-`index.css` 只放 Tailwind 入口、主题令牌与无法用类表达的全局基础样式；不要手写自定义 utility（`.row-table`、`.tabular` 这类），用内置类（`tabular-nums`、`line-clamp-2`）或任意值类（`h-[4.5rem]`）。
-
-## 配置优先级
-
-从低到高（实现见 `src/config.rs` 的 `Settings::load` / `apply_env_overrides`）：
-
-1. **内置默认值** —— 各结构体的 `Default` 实现（端口 `23386`、`db_path = data/bili.db`、时区 `Asia/Shanghai`）。
-2. **`config.toml`** —— 路径由 `CONFIG_FILE` 决定，默认工作目录下的 `config.toml`；文件不存在则自动写入默认配置并继续使用默认值。
-   所有结构体都是 `#[serde(default)]`，字段可省略。WebUI 保存时**整份覆盖**该文件。
-3. **环境变量覆盖** —— 仅 `ENCRYPTION_KEY`、`WEBUI_TOKEN`、`BIND_ADDR`、`PORT`、`DB_PATH`、`TZ`、`CONFIG_FILE`。
-   `PORT` 只替换 `web.bind` 的端口部分。
+`index.css` 只放 Tailwind 入口、主题令牌与无法用类表达的全局基础样式；不要手写自定义 utility
+（`.row-table`、`.tabular` 这类），用内置类（`tabular-nums`、`line-clamp-2`）或任意值类（`h-[4.5rem]`）。
 
 ## 目录结构
 
@@ -119,7 +116,19 @@
 └── .github/workflows/ci.yml  # CI
 ```
 
-## 前端构建链路
+## 配置与构建
+
+### 配置优先级
+
+从低到高（实现见 `src/config.rs` 的 `Settings::load` / `apply_env_overrides`）：
+
+1. **内置默认值** —— 各结构体的 `Default` 实现（端口 `23386`、`db_path = data/bili.db`、时区 `Asia/Shanghai`）。
+2. **`config.toml`** —— 路径由 `CONFIG_FILE` 决定，默认工作目录下的 `config.toml`；文件不存在则自动写入默认配置并继续使用默认值。
+   所有结构体都是 `#[serde(default)]`，字段可省略。WebUI 保存时**整份覆盖**该文件。
+3. **环境变量覆盖** —— 仅 `ENCRYPTION_KEY`、`WEBUI_TOKEN`、`BIND_ADDR`、`PORT`、`DB_PATH`、`TZ`、`CONFIG_FILE`。
+   `PORT` 只替换 `web.bind` 的端口部分。
+
+### 前端构建链路
 
 仓库里的 `static/` 仍作为本地 `cargo build/test` 的输入提交（本地 Rust 构建不需要 Node）；
 Docker 构建会通过多阶段里的 `frontend`（Node）阶段从 `web/` 现场构建前端并覆盖 `static/`，
@@ -144,22 +153,10 @@ cargo build --release
 docker compose up -d --build
 ```
 
-> **Windows 本机构建前先判断环境**，详见 [docs/team-build.md](docs/team-build.md)：
->
-> | `cargo --version` | 情况 | 做法 |
-> | --- | --- | --- |
-> | 正常输出版本 | 有全局工具链 | **直接 `cargo ...`**，不需要设任何变量 |
-> | 命令不存在 | 无全局工具链 | 注入项目内 `.tools/`（见下），命令加 `rustup run stable-gnu` 前缀 |
->
-> 判断依据是 **`cargo --version` 真能跑通**，不是文件是否存在——「有 rustup 但没工具链」会让所有命令失败。
->
-> 只有 `.tools/` 时每个新进程需设：
-> ```powershell
-> $env:CARGO_HOME = "$PWD\.tools\cargo"; $env:RUSTUP_HOME = "$PWD\.tools\rustup"
-> $env:PATH = "$PWD\.tools\cargo\bin;$env:PATH"
-> $env:TMP = "$PWD\.tools\tmp"; $env:TEMP = "$PWD\.tools\tmp"   # 不设会报 unable to make temporary file
-> ```
-> 链接器用系统 MSYS2 GCC（`C:\msys64\mingw64\bin`，已在 PATH），**不要设 `CC`/`AR`**。
+> 验收默认由 GitHub Actions 执行，本机按需执行；完整 Windows 环境分支与离线构建步骤见
+> [docs/team-build.md](docs/team-build.md)。只有项目内 `.tools/` 时，每个新进程需设置
+> `CARGO_HOME`、`RUSTUP_HOME`、`PATH`、`TMP`、`TEMP`（临时目录指向 `.tools/tmp`），
+> 命令加 `rustup run stable-gnu` 前缀；不要设 `CC` / `AR`。
 
 本地自检 Agent 资产（等价于 CI 的 `agent-assets` 任务）：
 
@@ -173,124 +170,33 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-agent-assets.p
 cargo run --release   # 首次启动自动生成 config.toml 与 data/encryption.key，默认 0.0.0.0:23386
 ```
 
-## 编码规范
+## 规则索引
 
-### Rust
-
-- 领域错误用 `thiserror` 定义在 `src/error.rs`；`anyhow` 只用于 `main.rs` 与测试。
-- 敏感数据一律用 `Secret` / `CookieJar` 包装，其 `Debug` / `Display` / `Serialize` 输出占位符。
-- 日志用 `tracing`，自由文本先过 `redact::scrub()`。
-- SQL 只允许「常量 SQL + 参数绑定」，禁止拼接用户输入。
-- SQLite 变更必须有 `migrations/` 下新文件并更新 `store/migrations.rs` 的 `MIGRATIONS`。
-- 新增 B 站接口必须在 `tests/support.rs` 的 mock 里补路由，并在 `tests/suite/` 加断言。
-
-### 注释与说明文字
-
-- 只写「为什么」与坑，不复述键名；文件头 ≤ 5 行、单键 ≤ 1 行，详见 [.agents/rules/comments.md](.agents/rules/comments.md)。
-
-### 前端
-
-- 组件职责单一；业务逻辑与 UI 分离。
-- **不在业务组件里硬编码颜色**，一律用语义化 token（`bg-card`、`text-muted-foreground`、`border-border`）。
-- 品牌粉只用于主操作、选中态、重要数据、品牌标识。
-- 所有组件必须同时适配 Light / Dark。
-- API 请求统一走 `web/src/api/client.ts`，不要在组件里直接 `fetch`。
-- 严格 TypeScript，不用 `any`（用 `unknown` + 类型守卫）。
-- 避免不必要的 `useEffect`，不滥用 Context。
-- 间距节奏：卡片网格 20px、区块 20px、页面内边距 24-28px。
-- 圆角阶梯：控件 10px、卡片 14px、浮层 18px（都走 `--radius-*`，不要写死）。
-- 字号一律用 **rem**（如 `text-[0.8125rem]` = 13px），不写 `text-[13px]`——尊重用户浏览器字号设置。
-- 行高：普通块用 `min-height`；表格行用 `height`（浏览器把 `table-row` 的 `height` 当作最小高度，`min-height` 对 `table-row` 不生效），字号放大时不裁切。
-- 层次靠「背景明度差 + 1px 柔和边框 + 极轻阴影」三层，阴影走 `shadow-2xs/ xs/ sm/ md` 令牌。
-- 按钮高 36px、图标 16-20px、动画 150-200ms；主按钮可用品牌色渐变与柔和投影。
-- 标题与说明用 `text-pretty`（Tailwind 类，对应 `text-wrap: pretty`）；正文行宽上限约 68 字符。
-
-### Windows 命令与编码
-
-本机是 Windows，默认编码不一定是 UTF-8，中文容易变乱码。执行命令时遵守：
-
-- 会话里有 `fl_bash` 时**优先用它**执行命令（按 UTF-8 处理，读中文文件更稳）；
-  没有 `fl_bash` 才用 PowerShell。
-- 必须用 `Get-Content` 时，**强制带上 `-Encoding UTF8`**。
-- 需要 Node 提取文件内容时：
-
-  ```bash
-  node -e "process.stdout.write(require('fs').readFileSync(process.argv[1], 'utf8'))" "文件名"
-  ```
-
-- **永远不要假设系统默认编码是 UTF-8**。
-- PowerShell 里读写含中文的文件，优先用原生方法 `[System.IO.File]::ReadAllText('文件名')`
-  或 `[System.IO.File]::ReadAllText('文件名', [System.Text.Encoding]::UTF8)`。
-
-## 测试产物与临时文件
-
-测试和临时验证会留下大量垃圾文件。规则是：**只能生成在项目目录内**，并按生命周期分类处理。
-
-### 生成位置
-
-- 一律写在项目目录内，优先 `.tools/`（已在 `.gitignore`）与 `target/`。
-- **禁止**写到系统临时目录（`%TEMP%`、`/tmp`）、用户主目录等项目外位置。
-- Rust / Node 的临时目录统一指向项目内：
-
-  ```powershell
-  $env:TMP  = "$PWD\.tools\tmp"
-  $env:TEMP = "$PWD\.tools\tmp"
-  ```
-
-- 测试代码用 `tests/support.rs` 的 `project_temp_dir()`，不要直接用 `tempfile::tempdir()`
-  —— 后者会落到系统临时目录。
-
-### 生命周期
-
-| 类型 | 例子 | 处理 |
+| 路径 | 作用 | 何时读 |
 | --- | --- | --- |
-| 一次性 | 冒烟数据库、单次验证脚本、临时提交信息、构建日志 | 测试结束**立即删除** |
-| 可复用 | 基线数据、版本对比截图、工具链 | 可保留，但放项目内固定位置并登记用途 |
+| [rules/communication.md](.agents/rules/communication.md) | 白话需求转专业术语、可验收规格与语言规则 | 收到任何需求时 |
+| [rules/rust.md](.agents/rules/rust.md) | Rust 编码规范、模块边界、配置与依赖约束 | 写任何 `.rs` 之前 |
+| [rules/frontend.md](.agents/rules/frontend.md) | 前端技术栈、设计系统、UI/UX 与响应式标准 | 改 `web/` 之前 |
+| [rules/testing.md](.agents/rules/testing.md) | 测试分层、临时产物生命周期与数据隔离 | 写测试或调试脚本前 |
+| [rules/security.md](.agents/rules/security.md) | 凭据处理、认证、脱敏、输入校验、容器安全 | 碰 Cookie / 配置 / API / 认证时 |
+| [rules/bilibili-api.md](.agents/rules/bilibili-api.md) | B 站接口使用规则、先查后做、错误码与禁止事项 | 新增或修改任务逻辑时 |
+| [rules/license.md](.agents/rules/license.md) | AGPL-3.0 合规要求与网络服务源码义务 | 分发或部署前 |
+| [rules/comments.md](.agents/rules/comments.md) | 注释与说明文字密度上限 | 写配置模板、Dockerfile、脚本或大段注释前 |
+| [prompts/implement-task.md](.agents/prompts/implement-task.md) | 实现单个任务的提示词模板 | 开始一个具体功能时 |
+| [checklists/security.md](.agents/checklists/security.md) | 提交前安全检查清单 | 提交前 |
+| [checklists/release.md](.agents/checklists/release.md) | 发布前检查清单 | 发版前 |
 
-- 一次性产物不得留在工作区过夜；收尾时统一清理。
-- 可复用产物要能说出「谁还会用、放在哪」，说不清就按一次性删掉。
+## 安全与许可证规则
 
-### 配置与数据隔离
-
-- 冒烟测试**不得**指向真实 `config.toml` 与 `data/bili.db`，必须用独立的配置路径与数据库文件，
-  避免测试值覆盖用户配置（曾发生过：测试把 `db_path` 改成冒烟库、弹幕内容写成测试文本）。
-- 测试产生的数据库、Cookie、截图同样受「安全规则」约束，不得提交。
-
-## B 站 API 规则
-
-详见 [.agents/rules/bilibili-api.md](.agents/rules/bilibili-api.md)。
-
-- 先查后做：`/x/web-interface/nav` 与 `/x/member/web/exp/reward` 查进度；
-  `/x/web-interface/coin/today/exp` 用于投币前精确计算。
-- 任务间加入可配置随机延迟（`network.delay_min_secs` / `delay_max_secs`）。
-- 单账号任务串行；多账号由信号量限制并发（`schedule.max_concurrency`，1–8）。
-- CSRF 只从 Cookie 的 `bili_jct` 取，禁止打印。
-- **付费/破坏性任务默认关闭**：B 币券充电、批量取关、直播间弹幕。
-
-## 安全规则
-
-详见 [.agents/rules/security.md](.agents/rules/security.md)。
-
-- Cookie 必须 AEAD 加密后入库；数据库不允许出现明文 Cookie。
-- Cookie 加密密钥默认自动生成在数据库同目录 `encryption.key`（Unix 0600），也可用环境变量 `ENCRYPTION_KEY` 覆盖；密钥文件内容非法、写入失败或环境变量格式错误时拒绝启动，并给出明确提示。
-- `WEBUI_TOKEN` 配置了就强制校验：`Authorization: Bearer` / `X-Webui-Token` 或会话 Cookie；
-  写操作还需 CSRF 双提交。
-- **API 返回的凭据一律脱敏**：`notify.*` 的 token 类凭据与 `web.token` 都返回 `__KEEP__` 占位符；
-  提交 `__KEEP__` 表示不修改，空串表示清空。
-- 静态资源路径必须经过 `sanitize_asset_path()`。
-
-## 许可证规则
-
-详见 [.agents/rules/license.md](.agents/rules/license.md)。
-
-- 仓库根目录 `LICENSE` 必须是 AGPL-3.0 全文。
-- 修改版本若通过网络提供服务，必须按第 13 条提供完整对应源码。
-- 不得移除源码或页面页脚的许可证声明。
-- README 必须保留「非官方项目、风险自负」免责声明与 AGPL 合规说明。
+- 安全规则详见 [security.md](.agents/rules/security.md)：Cookie 必须 AEAD 加密入库；日志、错误、API 响应与 SSE 不得出现凭据；
+  写操作在会话认证下需 CSRF 双提交；静态资源路径必须经过 `sanitize_asset_path()`；具体凭据与输入校验规则以该文件为准。
+- 许可证规则详见 [license.md](.agents/rules/license.md)：仓库根目录 `LICENSE` 必须为 AGPL-3.0 全文；
+  修改版本通过网络提供服务时，必须按第 13 条提供完整对应源码；不得移除源码或页面页脚的许可证声明。
+- README 必须保留「非官方项目、风险自负」免责声明、AGPL 合规说明与 AI 代理开发说明入口。
 
 ## Agent 工作流
 
-1. 开始前阅读 [.agents/rules/](.agents/rules/) 下全部规则文件（含 [communication.md](.agents/rules/communication.md)），并先把用户的白话需求转成专业术语 + 技术规格（`scope`、`constraint`、`edge case`、`acceptance criteria`）；聊天与内部思考用中文，专业术语保留英文。
+1. 开始前阅读 [.agents/rules/](.agents/rules/) 下全部规则文件（含 [communication.md](.agents/rules/communication.md)）；以全栈高级工程师 + UI/UX 设计能力视角评估方案，并先把用户的白话需求转成专业术语 + 技术规格（`scope`、`constraint`、`edge case`、`acceptance criteria`、`assumption`）；聊天与内部思考用中文，专业术语保留英文。
 2. 先给出实施计划与里程碑，不要一次性生成无法审查的大段代码。
 3. 优先完成最小闭环：扫码登录 → 保存账号 → 手动运行 → 任务执行 → SSE 日志。
 4. 每个阶段列出变更文件清单与验证命令。

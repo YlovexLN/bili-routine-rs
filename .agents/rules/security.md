@@ -33,8 +33,9 @@
 - 一旦配置，最少 8 个字符（`Settings::validate()` 用 `MIN_WEBUI_TOKEN_LEN` 校验），
   且只允许是明显的随机串；不得在文档、日志、CI 输出里回显真实值。
 - 管理接口（`/api/*` 除 `/api/health`、`/api/version`）与所有页面路由都必须认证。
-- 三种凭据：
-  - `Authorization: Bearer <WEBUI_TOKEN>` 或 `X-Webui-Token`（脚本/CLI 用）
+- 三类凭据：
+  - `Authorization: Bearer <WEBUI_TOKEN>`（脚本/CLI 用）
+  - `X-Webui-Token: <WEBUI_TOKEN>`（脚本/CLI 用）
   - 浏览器会话 Cookie `bili_session`（`HttpOnly`、`SameSite=Lax`，7 天过期）
 - 写操作（非 GET/HEAD）若使用会话认证，必须带 `X-CSRF-Token`，且与 `bili_csrf` Cookie 一致（双提交）。
   用 Bearer 令牌认证的请求豁免 CSRF（本就不依赖浏览器自动携带的凭据）。
@@ -65,7 +66,7 @@
 
 ## 6. 容器与网络
 
-- 容器以非 root 运行（Dockerfile 中 `USER app:app`，uid 10001）。
+- 容器以非 root 运行（distroless 的 `nonroot:nonroot`，uid 65532；根文件系统只读，丢弃全部 capabilities）。
 - `docker-compose.yml` 开启 `read_only`、`cap_drop: ALL`、`no-new-privileges`。
 - 默认监听 `0.0.0.0:23386`（`web.bind`，可用 `PORT` 覆盖端口）。
 - README 必须提示：不要把端口直接暴露到公网，建议反代 + HTTPS；

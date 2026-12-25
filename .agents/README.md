@@ -10,6 +10,8 @@
 | 路径 | 作用 | 何时读 |
 | --- | --- | --- |
 | [rules/rust.md](rules/rust.md) | Rust 编码规范、模块边界、依赖约束 | 写任何 `.rs` 之前 |
+| [rules/frontend.md](rules/frontend.md) | 前端技术栈、设计系统、UI/UX 与响应式标准 | 改 `web/` 之前 |
+| [rules/testing.md](rules/testing.md) | 测试分层、临时产物生命周期与数据隔离 | 写测试或调试脚本前 |
 | [rules/security.md](rules/security.md) | 凭据处理、认证、脱敏、危险操作 | 碰 Cookie / 配置 / API 响应 / 认证时 |
 | [rules/bilibili-api.md](rules/bilibili-api.md) | B 站接口使用规则、先查后做、禁止事项 | 新增或修改任务逻辑时 |
 | [rules/license.md](rules/license.md) | AGPL-3.0 合规要求 | 分发或部署前 |
@@ -23,14 +25,14 @@
 
 **技术栈**
 - 后端 Rust + Axum + rusqlite，单二进制
-- 前端 React 18 + TS + Vite + Tailwind **v4** + shadcn/ui，产物提交在 `static/`
+- 前端 React 18 + TS + Vite + Tailwind **v4** + shadcn/ui；`static/` 保留给本地 Rust 构建，Docker 镜像构建会从 `web/` 现场构建并覆盖
 - 端口 `23386`，配置 `config.toml`（首次启动自动生成），密钥默认自动生成在 `data/encryption.key`，可用环境变量 `ENCRYPTION_KEY` 覆盖
 
 **三个最容易踩的坑**
 
 1. **Tailwind v4 没有 `tailwind.config.js`** —— 颜色在 `web/src/index.css` 的 `@theme inline` 里，
    新增颜色要同时写 `:root` / `.dark` 并映射 `--color-*`，否则类名静默不生成。
-2. **改了前端必须重新 `cargo build`** —— 产物靠 `rust-embed` 编译期嵌入，只跑 `vite build` 不会生效。
+2. **本地改前端后必须重新 `cargo build`** —— 产物靠 `rust-embed` 编译期嵌入，只跑 `vite build` 不会生效；Docker 镜像构建会自动现场构建前端。
 3. **本机构建要设 `TMP` / `TEMP`** —— 否则链接器报 `unable to make temporary file: Permission denied`。
    详见 [docs/team-build.md](../docs/team-build.md)。
 

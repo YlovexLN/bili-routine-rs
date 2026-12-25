@@ -13,8 +13,8 @@
 ## 步骤
 
 1. **读规则**
-   先读 `.agents/rules/communication.md`、`.agents/rules/rust.md`、`.agents/rules/security.md`、`.agents/rules/bilibili-api.md`、`.agents/rules/license.md`。
-   如涉及界面或部署，再读 `AGENTS.md` 对应章节。
+   先读 `.agents/rules/` 下全部规则，至少包含 `communication.md`、`rust.md`、`frontend.md`、`testing.md`、`security.md`、`bilibili-api.md`、`license.md`。
+   如涉及界面、构建或部署，再读 `AGENTS.md` 对应章节。
 
 2. **术语化需求**
    用中文把用户的白话需求转成专业术语 + 技术规格：`scope`、`constraint`、`edge case`、`acceptance criteria`、`assumption`；术语保留英文并配白话解释。
@@ -37,7 +37,7 @@
    - 网络：在 `tests/support.rs` 增加 mock 路由，在 `tests/suite/` 增加断言（绝不访问真实 B 站）。
    - 安全：若涉及凭据，在 `src/selftests/security.rs` 增加 canary 断言。
 
-6. **验证命令**（全部必须通过）
+6. **验证**（CI 默认必过；本机仅在用户要求或需要复现问题时执行）
 
    ```bash
    cargo fmt --all
