@@ -12,6 +12,6 @@
 | [security.md](security.md) | Cookie 加密、密钥与令牌、公网访问建议、风控说明 |
 | [development.md](development.md) | 本地开发、前端构建、新增配置项、VS Code、AI 代理约定 |
 | [team-build.md](team-build.md) | Windows 本机构建/测试工具链说明 |
-| [handoff.md](handoff.md)、[handoff-2026-12-21.md](handoff-2026-12-21.md) | 历史交接记录（归档） |
-
 AI 编码代理请先读 [AGENTS.md](../AGENTS.md) 与 [`.agents/`](../.agents/README.md)。
+
+本地维护说明：`handoff.md` 与 `PROJECT-CARDS.md` 仅保存在本地工作区，不随仓库发布。
