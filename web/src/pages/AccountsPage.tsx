@@ -6,26 +6,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AddAccountDialog } from '@/components/AddAccountDialog';
 import { BulkImportDialog } from '@/components/BulkImportDialog';
 import {
-  columnFilteringFeature,
   createColumnHelper,
-  createFilteredRowModel,
   createPaginatedRowModel,
-  createSortedRowModel,
-  filterFn_includesString,
   rowPaginationFeature,
   rowSelectionFeature,
-  rowSortingFeature,
-  sortFn_alphanumeric,
-  sortFn_basic,
   tableFeatures,
   useTable,
   type RowSelectionState,
-  type SortingState,
 } from '@tanstack/react-table';
 import {
-  ArrowDown,
-  ArrowUp,
-  ArrowUpDown,
   Ban,
   CheckCircle2,
   ChevronLeft,
@@ -43,7 +32,6 @@ import {
   TriangleAlert,
   Upload,
   UserRoundX,
-  Users,
 } from 'lucide-react';
 
 import { errorMessage } from '@/api/client';
@@ -52,7 +40,7 @@ import type { Account, AccountStatus } from '@/api/types';
 import { AccountAvatar } from '@/components/AccountAvatar';
 import { EmptyState } from '@/components/EmptyState';
 import { PageHeader } from '@/components/PageHeader';
-import { StatCard, StatGrid } from '@/components/StatCard';
+import { StatusPill, type StatusTone } from '@/components/StatusPill';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -95,17 +83,23 @@ const UNGROUPED_LABEL = '未分组';
 
 type AccountRunState = 'disabled' | 'running' | 'never' | AccountStatus;
 
-const RUN_STATE_META: Record<
-  AccountRunState,
-  { label: string; variant: 'secondary' | 'outline' | 'success' | 'warning' | 'destructive' | 'default'; dot: string }
-> = {
-  disabled: { label: '已禁用', variant: 'secondary', dot: 'bg-subtle-foreground' },
-  running: { label: '执行中', variant: 'default', dot: 'bg-brand' },
-  never: { label: '等待中', variant: 'outline', dot: 'bg-subtle-foreground' },
-  success: { label: '执行成功', variant: 'success', dot: 'bg-success' },
-  partial: { label: '部分完成', variant: 'warning', dot: 'bg-warning' },
-  failed: { label: '执行失败', variant: 'destructive', dot: 'bg-destructive' },
-  relogin: { label: '需重新登录', variant: 'warning', dot: 'bg-warning' },
+const RUN_STATE_META: Record<AccountRunState, { label: string; tone: StatusTone; pulse?: boolean }> = {
+  disabled: { label: '已禁用', tone: 'neutral' },
+  running: { label: '执行中', tone: 'brand', pulse: true },
+  never: { label: '等待中', tone: 'neutral' },
+  success: { label: '执行成功', tone: 'success' },
+  partial: { label: '部分完成', tone: 'warning' },
+  failed: { label: '执行失败', tone: 'danger' },
+  relogin: { label: '需重新登录', tone: 'warning' },
+};
+
+const RUN_STATE_TEXT: Record<StatusTone, string> = {
+  success: 'text-success',
+  warning: 'text-warning',
+  danger: 'text-destructive',
+  info: 'text-info',
+  neutral: 'text-muted-foreground',
+  brand: 'text-brand',
 };
 
 function runStateOf(account: AccountRow, runningIds: readonly number[]): AccountRunState {
@@ -118,10 +112,9 @@ function runStateOf(account: AccountRow, runningIds: readonly number[]): Account
 function RunStateBadge({ state }: { state: AccountRunState }) {
   const meta = RUN_STATE_META[state];
   return (
-    <Badge variant={meta.variant} className="gap-1.5">
-      <span aria-hidden className={cn('size-1.5 rounded-full', meta.dot)} />
+    <StatusPill tone={meta.tone} pulse={meta.pulse}>
       {meta.label}
-    </Badge>
+    </StatusPill>
   );
 }
 
@@ -136,258 +129,14 @@ function groupOf(account: AccountRow): string {
 // 列数组必须过 `helper.columns([...])`：直接写数组会因为 ColumnDefTemplate 逆变报 TS2322。
 
 const features = tableFeatures({
-  rowSortingFeature,
-  columnFilteringFeature,
   rowPaginationFeature,
   rowSelectionFeature,
-  sortedRowModel: createSortedRowModel(),
-  filteredRowModel: createFilteredRowModel(),
   paginatedRowModel: createPaginatedRowModel(),
-  sortFns: { alphanumeric: sortFn_alphanumeric, basic: sortFn_basic },
-  filterFns: { includesString: filterFn_includesString },
 });
 
 const helper = createColumnHelper<typeof features, AccountRow>();
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
-
-function SortHeader({
-  label,
-  column,
-  className,
-}: {
-  label: string;
-  column: {
-    getIsSorted: () => false | 'asc' | 'desc';
-    getToggleSortingHandler: () => undefined | ((event: unknown) => void);
-  };
-  className?: string;
-}) {
-  const sorted = column.getIsSorted();
-  const Icon = sorted === 'asc' ? ArrowUp : sorted === 'desc' ? ArrowDown : ArrowUpDown;
-  return (
-    <button
-      type="button"
-      onClick={column.getToggleSortingHandler()}
-      className={cn(
-        'inline-flex items-center gap-1 rounded-sm text-[0.75rem] font-medium',
-        'transition-colors hover:text-foreground focus-visible:outline-none',
-        sorted ? 'text-foreground' : 'text-muted-foreground',
-        className,
-      )}
-      aria-label={`按${label}排序`}
-    >
-      {label}
-      <Icon aria-hidden className={cn('size-3', sorted ? 'opacity-100' : 'opacity-40')} />
-    </button>
-  );
-}
-
-interface ColumnCallbacks {
-  runningIds: readonly number[];
-  onToggleEnabled: (account: AccountRow, enabled: boolean) => void;
-  onRun: (account: AccountRow) => void;
-  onEdit: (account: AccountRow) => void;
-  onDelete: (account: AccountRow) => void;
-  busyId: number | null;
-}
-
-function buildColumns(callbacks: ColumnCallbacks) {
-  const { runningIds, onToggleEnabled, onRun, onEdit, onDelete, busyId } = callbacks;
-
-  return helper.columns([
-    helper.display({
-      id: 'select',
-      header: ({ table }) => (
-        <input
-          type="checkbox"
-          aria-label="全选当前页"
-          className="size-3.5 cursor-pointer accent-brand"
-          checked={table.getIsAllPageRowsSelected()}
-          ref={(node) => {
-            if (node) node.indeterminate = table.getIsSomePageRowsSelected();
-          }}
-          onChange={table.getToggleAllPageRowsSelectedHandler()}
-        />
-      ),
-      cell: ({ row }) => (
-        <input
-          type="checkbox"
-          aria-label={`选择 ${row.original.name}`}
-          className="size-3.5 cursor-pointer accent-brand"
-          checked={row.getIsSelected()}
-          onChange={row.getToggleSelectedHandler()}
-        />
-      ),
-    }),
-
-    helper.accessor((row) => row.name, {
-      id: 'name',
-      header: () => <span className="text-[0.75rem] font-medium text-muted-foreground">账号</span>,
-      filterFn: 'includesString',
-      sortFn: 'alphanumeric',
-      cell: ({ row }) => {
-        const account = row.original;
-        const group = groupOf(account);
-        return (
-          <div className="flex min-w-0 items-center gap-2.5">
-            <AccountAvatar
-              name={account.name}
-              face={account.face}
-              seed={account.id}
-              size="sm"
-              status={account.enabled ? 'success' : 'muted'}
-            />
-            <div className="min-w-0">
-              <p className="truncate text-[0.8125rem] font-medium text-foreground" title={account.name}>
-                {account.name}
-              </p>
-              <p className="mt-0.5 flex items-center gap-1.5 truncate text-[0.71875rem] text-subtle-foreground">
-                <span className="font-mono">UID {account.uid || '—'}</span>
-                {group !== UNGROUPED_LABEL ? (
-                  <span className="inline-flex items-center gap-0.5">
-                    <span aria-hidden>·</span>
-                    <Layers aria-hidden className="size-2.5" />
-                    {group}
-                  </span>
-                ) : null}
-              </p>
-            </div>
-          </div>
-        );
-      },
-    }),
-
-    helper.accessor((row) => groupOf(row), {
-      id: 'group',
-      header: () => <span className="text-[0.75rem] font-medium text-muted-foreground">分组</span>,
-      filterFn: 'includesString',
-      cell: ({ getValue }) => {
-        const group = getValue();
-        return group === UNGROUPED_LABEL ? (
-          <span className="text-[0.78125rem] text-subtle-foreground">{UNGROUPED_LABEL}</span>
-        ) : (
-          <Badge variant="outline" className="gap-1 text-muted-foreground">
-            <Layers aria-hidden className="size-3" />
-            {group}
-          </Badge>
-        );
-      },
-    }),
-
-    helper.accessor((row) => runStateOf(row, runningIds), {
-      id: 'state',
-      header: () => <span className="text-[0.75rem] font-medium text-muted-foreground">状态</span>,
-      enableColumnFilter: false,
-      cell: ({ getValue }) => <RunStateBadge state={getValue()} />,
-    }),
-
-    helper.accessor((row) => (row.last_run_at ? Date.parse(row.last_run_at) : 0), {
-      id: 'lastRun',
-      header: () => <span className="text-[0.75rem] font-medium text-muted-foreground">最后执行</span>,
-      enableColumnFilter: false,
-      sortFn: 'basic',
-      cell: ({ row }) => {
-        const account = row.original;
-        if (!account.last_run_at) {
-          return <span className="text-[0.78125rem] text-subtle-foreground">从未执行</span>;
-        }
-        return (
-          <div className="min-w-0">
-            <p className="text-[0.78125rem] text-foreground">{formatRelative(account.last_run_at)}</p>
-            <p
-              className="tabular-nums mt-0.5 truncate text-[0.6875rem] text-subtle-foreground"
-              title={formatDateTime(account.last_run_at)}
-            >
-              {formatDateTime(account.last_run_at)}
-            </p>
-          </div>
-        );
-      },
-    }),
-
-    helper.accessor((row) => row.note, {
-      id: 'note',
-      header: () => <span className="text-[0.75rem] font-medium text-muted-foreground">备注 / 最近结果</span>,
-      enableColumnFilter: false,
-      enableSorting: false,
-      cell: ({ row }) => {
-        const account = row.original;
-        const text = account.last_message || account.note;
-        if (!text) return <span className="text-[0.78125rem] text-subtle-foreground">—</span>;
-        return (
-          <p
-            className={cn(
-              'line-clamp-2 max-w-[18rem] text-[0.75rem] leading-relaxed',
-              account.last_status === 'failed' || account.last_status === 'relogin'
-                ? 'text-warning'
-                : 'text-muted-foreground',
-            )}
-            title={text}
-          >
-            {text}
-          </p>
-        );
-      },
-    }),
-
-    helper.display({
-      id: 'enabled',
-      header: () => <span className="text-[0.75rem] font-medium text-muted-foreground">启用</span>,
-      cell: ({ row }) => {
-        const account = row.original;
-        return (
-          <Switch
-            checked={account.enabled}
-            disabled={busyId === account.id}
-            onCheckedChange={(value) => onToggleEnabled(account, value)}
-            aria-label={account.enabled ? `禁用 ${account.name}` : `启用 ${account.name}`}
-          />
-        );
-      },
-    }),
-
-    helper.display({
-      id: 'actions',
-      header: () => <span className="sr-only">操作</span>,
-      cell: ({ row }) => {
-        const account = row.original;
-        const running = runningIds.includes(account.id);
-        return (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={`${account.name} 的操作菜单`}>
-                <Ellipsis aria-hidden />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-[11rem]">
-              <DropdownMenuLabel>{account.name}</DropdownMenuLabel>
-              <DropdownMenuItem
-                disabled={!account.enabled || running}
-                onSelect={() => onRun(account)}
-              >
-                <Play aria-hidden />
-                {running ? '正在执行' : '立即执行'}
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => onEdit(account)}>
-                <Pencil aria-hidden />
-                编辑备注
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                className="text-destructive focus:text-destructive"
-                onSelect={() => onDelete(account)}
-              >
-                <Trash2 aria-hidden />
-                删除账号
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        );
-      },
-    }),
-  ]);
-}
 
 // ------------------------------------------------------------------ 编辑对话框
 
@@ -547,7 +296,6 @@ export default function AccountsPage() {
   const [deleting, setDeleting] = React.useState<AccountRow | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = React.useState('');
   const [pagination, setPagination] = React.useState({ pageIndex: 0, pageSize: 20 });
-  const [sorting, setSorting] = React.useState<SortingState>([]);
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({});
   const [addOpen, setAddOpen] = React.useState(false);
   const [importOpen, setImportOpen] = React.useState(false);
@@ -777,18 +525,14 @@ export default function AccountsPage() {
 
   const columns = React.useMemo(
     () =>
-      buildColumns({
-        runningIds,
-        busyId,
-        onToggleEnabled: (account, enabled) => void handleToggleEnabled(account, enabled),
-        onRun: (account) => void handleRun(account),
-        onEdit: setEditing,
-        onDelete: (account) => {
-          setDeleteConfirmText('');
-          setDeleting(account);
-        },
-      }),
-    [busyId, handleRun, handleToggleEnabled, runningIds],
+      helper.columns([
+        helper.display({
+          id: 'select',
+          header: () => null,
+          cell: () => null,
+        }),
+      ]),
+    [],
   );
 
   React.useEffect(() => {
@@ -805,9 +549,8 @@ export default function AccountsPage() {
     columns,
     data: filteredAccounts,
     getRowId: (row) => String(row.id),
-    state: { pagination: { ...pagination, pageIndex }, sorting, rowSelection },
+    state: { pagination: { ...pagination, pageIndex }, rowSelection },
     onPaginationChange: setPagination,
-    onSortingChange: setSorting,
     onRowSelectionChange: setRowSelection,
     enableRowSelection: true,
   });
@@ -832,76 +575,364 @@ export default function AccountsPage() {
     };
   }, [accounts]);
 
+  const renderStateFilterTabs = (compact = false) => (
+    <div
+      className={cn(
+        'flex items-center gap-1 rounded-lg border border-border p-0.5',
+        compact && 'flex-1',
+      )}
+    >
+      {(
+        [
+          { value: 'all', label: '全部' },
+          { value: 'enabled', label: '已启用' },
+          { value: 'disabled', label: '已禁用' },
+        ] as const
+      ).map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          onClick={() => setStateFilter(option.value)}
+          aria-pressed={stateFilter === option.value}
+          className={cn(
+            'rounded-md px-2.5 py-1 text-[0.78125rem] font-medium transition-colors duration-150',
+            compact && 'flex-1 text-center',
+            stateFilter === option.value
+              ? 'bg-brand-muted text-brand'
+              : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
+          )}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+
+  const renderGroupFilterMenu = (compact = false) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          className={cn('h-9', compact && 'max-w-[9.5rem] shrink-0')}
+        >
+          <Layers aria-hidden />
+          <span className="min-w-0 truncate">
+            {groupFilter === GROUP_ALL
+              ? '全部分组'
+              : groupFilter === GROUP_NONE
+                ? UNGROUPED_LABEL
+                : groupFilter}
+          </span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-[10rem]">
+        <DropdownMenuLabel>按分组筛选</DropdownMenuLabel>
+        <DropdownMenuItem
+          onSelect={() => setGroupFilter(GROUP_ALL)}
+          className={cn(
+            groupFilter === GROUP_ALL &&
+              'bg-brand-muted text-brand focus:bg-brand-muted focus:text-brand',
+          )}
+        >
+          <span className="flex-1">全部分组</span>
+          {groupFilter === GROUP_ALL ? (
+            <span className="size-1.5 shrink-0 rounded-full bg-brand" aria-hidden />
+          ) : null}
+        </DropdownMenuItem>
+        {groupOptions.names.map((name) => (
+          <DropdownMenuItem
+            key={name}
+            onSelect={() => setGroupFilter(name)}
+            className={cn(
+              groupFilter === name &&
+                'bg-brand-muted text-brand focus:bg-brand-muted focus:text-brand',
+            )}
+          >
+            <Layers aria-hidden />
+            <span className="min-w-0 flex-1 truncate">{name}</span>
+            {groupFilter === name ? (
+              <span className="size-1.5 shrink-0 rounded-full bg-brand" aria-hidden />
+            ) : null}
+          </DropdownMenuItem>
+        ))}
+        {groupOptions.hasUngrouped ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={() => setGroupFilter(GROUP_NONE)}
+              className={cn(
+                groupFilter === GROUP_NONE &&
+                  'bg-brand-muted text-brand focus:bg-brand-muted focus:text-brand',
+              )}
+            >
+              <FolderPlus aria-hidden />
+              <span className="min-w-0 flex-1 truncate">{UNGROUPED_LABEL}</span>
+              {groupFilter === GROUP_NONE ? (
+                <span className="size-1.5 shrink-0 rounded-full bg-brand" aria-hidden />
+              ) : null}
+            </DropdownMenuItem>
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  const renderPagination = (compact = false) => (
+    <div
+      className={cn(
+        'flex items-center justify-between gap-2',
+        compact ? 'px-3 py-2' : 'flex-wrap gap-3 px-4 py-2.5',
+      )}
+    >
+      <p
+        className={cn(
+          'tabular-nums text-[0.75rem] text-muted-foreground',
+          compact && 'min-w-0 truncate',
+        )}
+      >
+        {total === 0
+          ? '无结果'
+          : compact
+            ? `${rangeStart}–${rangeEnd} / 共 ${total}`
+            : `显示 ${rangeStart}–${rangeEnd}，共 ${total} 个账号`}
+        {selectedCount > 0 ? ` · 已选 ${selectedCount}` : ''}
+      </p>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {compact ? null : (
+          <div className="flex items-center gap-1.5 text-[0.75rem] text-muted-foreground">
+            <span>每页</span>
+            <Select
+              value={String(pagination.pageSize)}
+              onValueChange={(value) =>
+                setPagination({ pageIndex: 0, pageSize: Number(value) })
+              }
+            >
+              <SelectTrigger
+                aria-label="每页条数"
+                className="h-7 w-auto min-w-[4rem] rounded-md px-1.5 text-[0.75rem]"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {PAGE_SIZE_OPTIONS.map((size) => (
+                  <SelectItem key={size} value={String(size)}>
+                    {size}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+        <div className="flex items-center gap-1">
+          <Button
+            size={compact ? 'icon' : 'icon-sm'}
+            variant="outline"
+            aria-label="上一页"
+            disabled={pageIndex <= 0}
+            onClick={() => table.setPageIndex(pageIndex - 1)}
+          >
+            <ChevronLeft aria-hidden />
+          </Button>
+          <span className="tabular-nums min-w-14 text-center text-[0.75rem] text-muted-foreground">
+            {pageIndex + 1} / {pageCount}
+          </span>
+          <Button
+            size={compact ? 'icon' : 'icon-sm'}
+            variant="outline"
+            aria-label="下一页"
+            disabled={pageIndex >= pageCount - 1}
+            onClick={() => table.setPageIndex(pageIndex + 1)}
+          >
+            <ChevronRight aria-hidden />
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderBulkBar = (compact = false) => {
+    if (selectedCount === 0) return null;
+    return (
+      <div
+        className={cn(
+          'flex flex-wrap items-center gap-2 rounded-md border border-brand/30 bg-brand-muted',
+          compact ? 'rounded-lg px-2.5 py-2' : 'px-3 py-2',
+        )}
+      >
+        <span className="text-[0.75rem] font-medium text-foreground">
+          已选 <span className="tabular-nums text-brand">{selectedCount}</span>
+          {compact ? '' : ' 个账号'}
+        </span>
+        <div className={cn('ml-auto flex flex-wrap items-center', compact ? 'gap-1' : 'gap-1.5')}>
+          <Button
+            size="sm"
+            variant="outline"
+            className={compact ? 'h-8 px-2' : undefined}
+            onClick={() => void handleBulkRun()}
+          >
+            <Play aria-hidden />
+            {compact ? '执行' : '批量执行'}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className={compact ? 'h-8 px-2' : undefined}
+            onClick={() => void handleBulkEnabled(true)}
+          >
+            <CheckCircle2 aria-hidden />
+            启用
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className={compact ? 'h-8 px-2' : undefined}
+            onClick={() => void handleBulkEnabled(false)}
+          >
+            <Ban aria-hidden />
+            禁用
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className={compact ? 'h-8 px-2' : undefined}
+            onClick={() => setRowSelection({})}
+          >
+            {compact ? '取消' : '取消选择'}
+          </Button>
+        </div>
+      </div>
+    );
+  };
+
   // ---------------------------------------------------------------- 渲染
 
   const loading = accountsQuery.isPending && accounts.length === 0;
 
   return (
-    <div className="flex flex-col gap-5">
-      <PageHeader
-        title="账号管理"
-        actions={
-          <>
-            <Button
-              variant="outline"
-              onClick={() => void accountsQuery.refetch()}
-              loading={accountsQuery.isFetching}
-            >
-              <RefreshCw aria-hidden />
-              刷新
-            </Button>
-            <Button variant="outline" onClick={() => setImportOpen(true)}>
-              <Upload aria-hidden />
-              批量导入
-            </Button>
-            <Button onClick={() => setAddOpen(true)}>
-              <Plus aria-hidden />
-              添加账号
-            </Button>
-          </>
-        }
-      />
+    <div className="flex flex-col gap-3 md:gap-5">
+      {/* 移动端：单行标题与主操作 */}
+      <div className="flex items-center justify-between gap-3 md:hidden">
+        <h1 className="text-pretty truncate text-[1.125rem] font-semibold tracking-tight text-foreground">
+          账号管理
+        </h1>
+        <div className="flex items-center gap-1.5">
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label="刷新账号"
+            loading={accountsQuery.isFetching}
+            onClick={() => void accountsQuery.refetch()}
+          >
+            <RefreshCw aria-hidden />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label="批量导入账号"
+            onClick={() => setImportOpen(true)}
+          >
+            <Upload aria-hidden />
+          </Button>
+          <Button size="sm" className="h-9" onClick={() => setAddOpen(true)}>
+            <Plus aria-hidden />
+            添加
+          </Button>
+        </div>
+      </div>
+
+      <div className="hidden md:block">
+        <PageHeader
+          title="账号管理"
+          description="管理已登录账号、分组与每日任务执行状态"
+          actions={
+            <>
+              <Button
+                variant="outline"
+                onClick={() => void accountsQuery.refetch()}
+                loading={accountsQuery.isFetching}
+              >
+                <RefreshCw aria-hidden />
+                刷新
+              </Button>
+              <Button variant="outline" onClick={() => setImportOpen(true)}>
+                <Upload aria-hidden />
+                批量导入
+              </Button>
+              <Button onClick={() => setAddOpen(true)}>
+                <Plus aria-hidden />
+                添加账号
+              </Button>
+            </>
+          }
+        />
+      </div>
 
       {loading ? (
-        <StatGrid columns={4}>
+        <div className="grid grid-cols-4 divide-x divide-border rounded-md border border-border bg-card py-[9px] md:hidden">
           {Array.from({ length: 4 }, (_, index) => (
-            <div key={index} className="rounded-lg border border-border bg-card p-4">
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="mt-3 h-7 w-14" />
+            <div key={index} className="flex flex-col items-center gap-1 px-1">
+              <Skeleton className="h-3 w-8" />
+              <Skeleton className="h-5 w-6" />
             </div>
           ))}
-        </StatGrid>
+        </div>
       ) : (
-        <StatGrid columns={4}>
-          <StatCard label="账号总数" value={stats.total} icon={Users} hint="已保存的全部账号" />
-          <StatCard
-            label="正常账号"
-            value={stats.enabled}
-            icon={CheckCircle2}
-            tone={stats.enabled > 0 ? 'success' : 'neutral'}
-            hint={`${stats.disabled} 个已禁用，不参与定时任务`}
-          />
-          <StatCard
-            label="需要处理"
-            value={stats.problems}
-            icon={TriangleAlert}
-            tone={stats.problems > 0 ? 'warning' : 'neutral'}
-            hint={stats.problems > 0 ? '登录失效或上次执行失败' : '全部账号状态正常'}
-          />
-          <StatCard
-            label="正在执行"
-            value={runningIds.length}
-            icon={Play}
-            tone={runningIds.length > 0 ? 'brand' : 'neutral'}
-            hint={runningIds.length > 0 ? '任务运行中，结果以后端返回为准' : '当前空闲'}
-          />
-        </StatGrid>
+        <div className="grid grid-cols-4 divide-x divide-border rounded-md border border-border bg-card py-[9px] md:hidden">
+          {[
+            { label: '总数', value: stats.total, tone: 'text-foreground' },
+            {
+              label: '正常',
+              value: stats.enabled,
+              tone: stats.enabled > 0 ? 'text-success' : 'text-foreground',
+            },
+            {
+              label: '异常',
+              value: stats.problems,
+              tone: stats.problems > 0 ? 'text-warning' : 'text-foreground',
+            },
+            {
+              label: '运行中',
+              value: runningIds.length,
+              tone: runningIds.length > 0 ? 'text-brand' : 'text-foreground',
+            },
+          ].map((item) => (
+            <div key={item.label} className="flex min-w-0 flex-col items-center gap-0.5 px-1">
+              <span className="text-[0.6875rem] text-muted-foreground">{item.label}</span>
+              <span className={cn('tabular-nums text-[1.125rem] font-semibold leading-tight', item.tone)}>
+                {item.value}
+              </span>
+            </div>
+          ))}
+        </div>
       )}
 
-      {/* 工具条 */}
-      <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3">
+      {/* 移动端：搜索、状态、分组与批量操作 */}
+      <div className="flex flex-col gap-2.5 md:hidden">
+        <div className="relative">
+          <Search
+            aria-hidden
+            className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground"
+          />
+          <Input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="搜索昵称、UID、备注或分组"
+            aria-label="搜索账号"
+            className="h-9 pl-8"
+          />
+        </div>
+        <div className="flex items-center gap-2">
+          {renderStateFilterTabs(true)}
+          {renderGroupFilterMenu(true)}
+        </div>
+        {renderBulkBar(true)}
+      </div>
+
+      {/* 桌面端工具条 */}
+      <div className="hidden flex-col gap-3 rounded-lg border border-border bg-card px-4 py-3 md:flex">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative w-full sm:min-w-[12rem] sm:flex-1">
+          <div className="relative w-full sm:min-w-[12rem] sm:flex-1 sm:max-w-[21.25rem]">
             <Search
               aria-hidden
               className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground"
@@ -914,120 +945,10 @@ export default function AccountsPage() {
               className="h-9 pl-8"
             />
           </div>
-
-          <div className="flex items-center gap-1 rounded-lg border border-border p-0.5">
-            {(
-              [
-                { value: 'all', label: '全部' },
-                { value: 'enabled', label: '已启用' },
-                { value: 'disabled', label: '已禁用' },
-              ] as const
-            ).map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                onClick={() => setStateFilter(option.value)}
-                aria-pressed={stateFilter === option.value}
-                className={cn(
-                  'rounded-md px-2.5 py-1 text-[0.78125rem] font-medium transition-colors duration-150',
-                  stateFilter === option.value
-                    ? 'bg-brand-muted text-brand'
-                    : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
-                )}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className="h-9">
-                <Layers aria-hidden />
-                {groupFilter === GROUP_ALL
-                  ? '全部分组'
-                  : groupFilter === GROUP_NONE
-                    ? UNGROUPED_LABEL
-                    : groupFilter}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-[10rem]">
-              <DropdownMenuLabel>按分组筛选</DropdownMenuLabel>
-              <DropdownMenuItem
-                onSelect={() => setGroupFilter(GROUP_ALL)}
-                className={cn(
-                  groupFilter === GROUP_ALL &&
-                    'bg-brand-muted text-brand focus:bg-brand-muted focus:text-brand',
-                )}
-              >
-                <span className="flex-1">全部分组</span>
-                {groupFilter === GROUP_ALL ? (
-                  <span className="size-1.5 shrink-0 rounded-full bg-brand" aria-hidden />
-                ) : null}
-              </DropdownMenuItem>
-              {groupOptions.names.map((name) => (
-                <DropdownMenuItem
-                  key={name}
-                  onSelect={() => setGroupFilter(name)}
-                  className={cn(
-                    groupFilter === name &&
-                      'bg-brand-muted text-brand focus:bg-brand-muted focus:text-brand',
-                  )}
-                >
-                  <Layers aria-hidden />
-                  <span className="min-w-0 flex-1 truncate">{name}</span>
-                  {groupFilter === name ? (
-                    <span className="size-1.5 shrink-0 rounded-full bg-brand" aria-hidden />
-                  ) : null}
-                </DropdownMenuItem>
-              ))}
-              {groupOptions.hasUngrouped ? (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onSelect={() => setGroupFilter(GROUP_NONE)}
-                    className={cn(
-                      groupFilter === GROUP_NONE &&
-                        'bg-brand-muted text-brand focus:bg-brand-muted focus:text-brand',
-                    )}
-                  >
-                    <FolderPlus aria-hidden />
-                    <span className="min-w-0 flex-1 truncate">{UNGROUPED_LABEL}</span>
-                    {groupFilter === GROUP_NONE ? (
-                      <span className="size-1.5 shrink-0 rounded-full bg-brand" aria-hidden />
-                    ) : null}
-                  </DropdownMenuItem>
-                </>
-              ) : null}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          {renderStateFilterTabs()}
+          {renderGroupFilterMenu()}
         </div>
-
-        {/* 批量操作条：有选中才出现 */}
-        {selectedCount > 0 ? (
-          <div className="flex flex-wrap items-center gap-2 rounded-md border border-brand/30 bg-brand-muted px-3 py-2">
-            <span className="text-[0.78125rem] font-medium text-foreground">
-              已选 <span className="tabular-nums text-brand">{selectedCount}</span> 个账号
-            </span>
-            <div className="ml-auto flex flex-wrap items-center gap-1.5">
-              <Button size="sm" variant="outline" onClick={() => void handleBulkRun()}>
-                <Play aria-hidden />
-                批量执行
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => void handleBulkEnabled(true)}>
-                <CheckCircle2 aria-hidden />
-                启用
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => void handleBulkEnabled(false)}>
-                <Ban aria-hidden />
-                禁用
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setRowSelection({})}>
-                取消选择
-              </Button>
-            </div>
-          </div>
-        ) : null}
+        {renderBulkBar()}
       </div>
 
       {/* 表格 / 状态 */}
@@ -1089,9 +1010,127 @@ export default function AccountsPage() {
           }
         />
       ) : (
-        <div className="overflow-hidden rounded-lg border border-border bg-card">
-          {/* 移动端卡片列表 */}
-          <div className="divide-y divide-border md:hidden">
+        <>
+        <div className="flex flex-col gap-2.5 md:hidden">
+          {pageRows.map((row) => {
+            const account = row.original;
+            const state = runStateOf(account, runningIds);
+            const group = groupOf(account);
+            const isBusy = busyId === account.id;
+            const isRunning = runningIds.includes(account.id);
+            const selected = row.getIsSelected();
+            return (
+              <div
+                key={row.id}
+                className={cn(
+                  'rounded-md border border-border bg-card p-3 transition-colors',
+                  selected && 'border-brand/40 bg-brand-muted',
+                  !account.enabled && !selected && 'opacity-75',
+                )}
+              >
+                <div className="flex items-center gap-2.5">
+                  <input
+                    type="checkbox"
+                    checked={selected}
+                    onChange={row.getToggleSelectedHandler()}
+                    aria-label={`选择 ${account.name}`}
+                    className="size-3.5 shrink-0 cursor-pointer rounded border-border accent-brand"
+                  />
+                  <AccountAvatar
+                    name={account.name}
+                    face={account.face}
+                    seed={account.id}
+                    size="sm"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate text-[0.84375rem] font-semibold text-foreground">
+                        {account.name}
+                      </span>
+                      <Badge
+                        variant="secondary"
+                        className="max-w-[92px] shrink-0 truncate text-[0.65625rem]"
+                      >
+                        {group}
+                      </Badge>
+                    </div>
+                    <p
+                      className="mt-0.5 truncate text-[0.6875rem] text-muted-foreground"
+                      title={account.last_run_at ? formatDateTime(account.last_run_at) : undefined}
+                    >
+                      UID {account.uid || '—'}
+                      {account.last_run_at ? ` · ${formatRelative(account.last_run_at)}` : ''}
+                    </p>
+                    {account.note ? (
+                      <p className="mt-0.5 truncate text-[0.6875rem] text-muted-foreground">
+                        {account.note}
+                      </p>
+                    ) : null}
+                  </div>
+                  <Switch
+                    className="shrink-0"
+                    checked={account.enabled}
+                    disabled={isBusy}
+                    onCheckedChange={(value) => void handleToggleEnabled(account, value)}
+                    aria-label={account.enabled ? `禁用 ${account.name}` : `启用 ${account.name}`}
+                  />
+                </div>
+
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1.5 text-[0.71875rem] font-medium',
+                      RUN_STATE_TEXT[RUN_STATE_META[state].tone],
+                    )}
+                  >
+                    <span aria-hidden className="size-1.5 rounded-full bg-current" />
+                    {RUN_STATE_META[state].label}
+                  </span>
+                  <div className="flex items-center gap-0.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8"
+                      disabled={!account.enabled || isRunning || isBusy}
+                      loading={isBusy}
+                      onClick={() => void handleRun(account)}
+                    >
+                      <Play className="size-3.5" aria-hidden />
+                      执行
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="size-8"
+                      onClick={() => setEditing(account)}
+                      aria-label={`编辑 ${account.name}`}
+                    >
+                      <Pencil className="size-4" aria-hidden />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="size-8 text-destructive hover:text-destructive"
+                      onClick={() => {
+                        setDeleteConfirmText('');
+                        setDeleting(account);
+                      }}
+                      aria-label={`删除 ${account.name}`}
+                    >
+                      <Trash2 className="size-4" aria-hidden />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+          <div className="rounded-md border border-border bg-card">
+            {renderPagination(true)}
+          </div>
+        </div>
+
+        <div className="hidden flex-col gap-3 md:flex">
+          <div className="flex flex-col gap-3">
             {pageRows.map((row) => {
               const account = row.original;
               const state = runStateOf(account, runningIds);
@@ -1100,226 +1139,116 @@ export default function AccountsPage() {
               const isRunning = runningIds.includes(account.id);
               const selected = row.getIsSelected();
               return (
-                <div
+                <article
                   key={row.id}
                   className={cn(
-                    'flex flex-col gap-3 p-4 transition-colors',
-                    selected && 'bg-brand-muted',
+                    'flex items-center gap-3.5 rounded-lg border border-border bg-card px-[18px] py-3 transition-colors',
+                    selected && 'border-brand/40 bg-brand-muted',
                     !account.enabled && !selected && 'opacity-75',
                   )}
                 >
-                  <div className="flex items-start gap-3">
-                    <input
-                      type="checkbox"
-                      checked={selected}
-                      onChange={row.getToggleSelectedHandler()}
-                      aria-label={`选择 ${account.name}`}
-                      className="mt-1 size-4 shrink-0 cursor-pointer rounded border-border accent-brand"
-                    />
-                    <AccountAvatar name={account.name} face={account.face} seed={account.id} size="sm" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="truncate text-[0.875rem] font-medium text-foreground">
-                          {account.name}
-                        </span>
-                        {group !== UNGROUPED_LABEL ? (
-                          <Badge variant="secondary" className="text-[0.6875rem]">
-                            {group}
-                          </Badge>
-                        ) : null}
-                      </div>
-                      <p className="mt-0.5 font-mono text-[0.71875rem] text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={selected}
+                    onChange={row.getToggleSelectedHandler()}
+                    aria-label={`选择 ${account.name}`}
+                    className="size-[15px] shrink-0 cursor-pointer rounded border-border accent-brand"
+                  />
+                  <AccountAvatar
+                    name={account.name}
+                    face={account.face}
+                    seed={account.id}
+                    size="md"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="truncate text-[0.84375rem] font-semibold text-foreground">
+                        {account.name}
+                      </span>
+                      <Badge
+                        variant="secondary"
+                        className="max-w-[7rem] shrink-0 truncate text-[0.6875rem]"
+                      >
+                        {group}
+                      </Badge>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-2.5">
+                      <span className="tabular-nums text-[0.71875rem] text-muted-foreground">
                         UID {account.uid || '—'}
-                      </p>
-                      {account.note ? (
-                        <p className="mt-1 line-clamp-2 text-[0.75rem] text-muted-foreground">
-                          {account.note}
-                        </p>
+                      </span>
+                      <RunStateBadge state={state} />
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      <span className="text-[0.75rem] text-foreground">
+                        {account.last_run_at ? formatRelative(account.last_run_at) : '尚未执行'}
+                      </span>
+                      {account.last_run_at ? (
+                        <span
+                          className="tabular-nums font-mono text-[0.6875rem] text-muted-foreground"
+                          title={formatDateTime(account.last_run_at)}
+                        >
+                          {formatDateTime(account.last_run_at)}
+                        </span>
+                      ) : null}
+                      {account.last_message || account.note ? (
+                        <span className="min-w-0 truncate text-[0.71875rem] text-muted-foreground">
+                          {account.last_message || account.note}
+                        </span>
                       ) : null}
                     </div>
+                  </div>
+                  <div className="ml-auto flex shrink-0 items-center gap-3">
                     <Switch
+                      className="shrink-0"
                       checked={account.enabled}
                       disabled={isBusy}
                       onCheckedChange={(value) => void handleToggleEnabled(account, value)}
                       aria-label={account.enabled ? `禁用 ${account.name}` : `启用 ${account.name}`}
                     />
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
-                    <div className="flex flex-wrap items-center gap-2 text-[0.75rem]">
-                      <RunStateBadge state={state} />
-                      {account.last_run_at ? (
-                        <span className="text-muted-foreground" title={formatDateTime(account.last_run_at)}>
-                          {formatRelative(account.last_run_at)}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="flex items-center gap-1.5">
+                    <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
                       <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={!account.enabled || isRunning || isBusy}
-                        loading={isBusy}
-                        onClick={() => void handleRun(account)}
-                      >
-                        <Play className="size-3.5" aria-hidden />
-                        执行
-                      </Button>
-                      <Button
-                        size="sm"
                         variant="ghost"
-                        onClick={() => setEditing(account)}
-                        aria-label={`编辑 ${account.name}`}
+                        size="icon-sm"
+                        aria-label={`${account.name} 的操作菜单`}
                       >
-                        <Pencil className="size-3.5" aria-hidden />
+                        <Ellipsis aria-hidden />
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="text-destructive hover:text-destructive"
-                        onClick={() => {
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="min-w-[11rem]">
+                      <DropdownMenuLabel>{account.name}</DropdownMenuLabel>
+                      <DropdownMenuItem
+                        disabled={!account.enabled || isRunning}
+                        onSelect={() => void handleRun(account)}
+                      >
+                        <Play aria-hidden />
+                        {isRunning ? '正在执行' : '立即执行'}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => setEditing(account)}>
+                        <Pencil aria-hidden />
+                        编辑备注
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        className="text-destructive focus:text-destructive"
+                        onSelect={() => {
                           setDeleteConfirmText('');
                           setDeleting(account);
                         }}
-                        aria-label={`删除 ${account.name}`}
                       >
-                        <Trash2 className="size-3.5" aria-hidden />
-                      </Button>
-                    </div>
+                        <Trash2 aria-hidden />
+                        删除账号
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>
-
-          {/* 桌面端表格 */}
-          <div className="hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[68rem] border-collapse text-left">
-              <thead className="border-b border-border bg-secondary/50">
-                {table.getHeaderGroups().map((group) => (
-                  <tr key={group.id}>
-                    {group.headers.map((header) => (
-                      <th
-                        key={header.id}
-                        scope="col"
-                        className={cn(
-                          'h-10 whitespace-nowrap px-3 text-[0.75rem] font-medium text-muted-foreground',
-                          header.column.id === 'select' && 'w-10 pl-4',
-                          header.column.id === 'enabled' && 'w-16 text-center',
-                          header.column.id === 'actions' && 'w-12 text-right',
-                        )}
-                      >
-                        {header.isPlaceholder ? null : header.column.id === 'name' ||
-                          header.column.id === 'group' ||
-                          header.column.id === 'lastRun' ? (
-                          <SortHeader
-                            label={
-                              header.column.id === 'name'
-                                ? '账号'
-                                : header.column.id === 'group'
-                                  ? '分组'
-                                  : '最后执行'
-                            }
-                            column={header.column}
-                          />
-                        ) : (
-                          <table.FlexRender header={header} />
-                        )}
-                      </th>
-                    ))}
-                  </tr>
-                ))}
-              </thead>
-              <tbody className="divide-y divide-border">
-                {pageRows.map((row) => {
-                  const account = row.original;
-                  const selected = row.getIsSelected();
-                  return (
-                    <tr
-                      key={row.id}
-                      data-state={selected ? 'selected' : undefined}
-                      className={cn(
-                        'h-[4.5rem] transition-colors duration-150',
-                        selected ? 'bg-brand-muted' : 'hover:bg-secondary/40',
-                        !account.enabled && selected === false && 'opacity-75',
-                      )}
-                    >
-                      {row.getAllCells().map((cell) => (
-                        <td
-                          key={cell.id}
-                          className={cn(
-                            'px-3 py-3 align-middle',
-                            cell.column.id === 'select' && 'pl-4',
-                            cell.column.id === 'enabled' && 'text-center',
-                            cell.column.id === 'actions' && 'pr-4 text-right',
-                          )}
-                        >
-                          <table.FlexRender cell={cell} />
-                        </td>
-                      ))}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {/* 分页 */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-2.5">
-            <p className="tabular-nums text-[0.75rem] text-muted-foreground">
-              {total === 0 ? '无结果' : `显示 ${rangeStart}–${rangeEnd}，共 ${total} 个账号`}
-              {selectedCount > 0 ? ` · 已选 ${selectedCount}` : ''}
-            </p>
-            <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1.5 text-[0.75rem] text-muted-foreground">
-                <span>每页</span>
-                <Select
-                  value={String(pagination.pageSize)}
-                  onValueChange={(value) =>
-                    setPagination({ pageIndex: 0, pageSize: Number(value) })
-                  }
-                >
-                  <SelectTrigger
-                    aria-label="每页条数"
-                    className="h-7 w-auto min-w-[4rem] rounded-md px-1.5 text-[0.75rem]"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PAGE_SIZE_OPTIONS.map((size) => (
-                      <SelectItem key={size} value={String(size)}>
-                        {size}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex items-center gap-1">
-                <Button
-                  size="icon-sm"
-                  variant="outline"
-                  aria-label="上一页"
-                  disabled={pageIndex <= 0}
-                  onClick={() => table.setPageIndex(pageIndex - 1)}
-                >
-                  <ChevronLeft aria-hidden />
-                </Button>
-                <span className="tabular-nums min-w-14 text-center text-[0.75rem] text-muted-foreground">
-                  {pageIndex + 1} / {pageCount}
-                </span>
-                <Button
-                  size="icon-sm"
-                  variant="outline"
-                  aria-label="下一页"
-                  disabled={pageIndex >= pageCount - 1}
-                  onClick={() => table.setPageIndex(pageIndex + 1)}
-                >
-                  <ChevronRight aria-hidden />
-                </Button>
-              </div>
-            </div>
-          </div>
+          <div className="rounded-lg border border-border bg-card">{renderPagination()}</div>
         </div>
+        </>
       )}
 
       <p className="flex items-center gap-1.5 text-[0.75rem] text-subtle-foreground">

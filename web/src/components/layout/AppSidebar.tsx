@@ -78,7 +78,7 @@ function Brand({ collapsed }: { collapsed: boolean }) {
   return (
     <div
       className={cn(
-        'flex h-14 shrink-0 items-center gap-2.5 border-b border-border',
+        'flex h-14 shrink-0 items-center gap-2.5',
         collapsed ? 'justify-center px-0' : 'px-4',
       )}
     >

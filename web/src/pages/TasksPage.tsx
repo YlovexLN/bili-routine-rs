@@ -6,7 +6,6 @@ import {
   BatteryCharging,
   BookOpen,
   ChevronDown,
-  CircleHelp,
   Coins,
   Crown,
   Gift,
@@ -35,11 +34,10 @@ import type {
 } from '@/api/types';
 import { TASK_IDS } from '@/api/types';
 import { PageHeader } from '@/components/PageHeader';
+import { StatusPill, type StatusTone } from '@/components/StatusPill';
 import { useNavigate } from '@/components/layout/router';
 import { Badge } from '@/components/ui/badge';
-import type { BadgeProps } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -419,11 +417,11 @@ function buildRunIndex(
   return index;
 }
 
-const LOG_STATUS_META: Record<LogLevel, { label: string; variant: BadgeProps['variant'] }> = {
-  success: { label: '成功', variant: 'success' },
-  failed: { label: '失败', variant: 'destructive' },
-  skipped: { label: '跳过', variant: 'secondary' },
-  info: { label: '信息', variant: 'outline' },
+const LOG_STATUS_META: Record<LogLevel, { label: string; tone: StatusTone }> = {
+  success: { label: '成功', tone: 'success' },
+  failed: { label: '失败', tone: 'danger' },
+  skipped: { label: '跳过', tone: 'neutral' },
+  info: { label: '信息', tone: 'info' },
 };
 
 function asLogLevel(status: string): LogLevel {
@@ -672,6 +670,7 @@ export default function DailyTasksPage() {
     <div className="flex flex-col gap-5">
       <PageHeader
         title="每日任务"
+        description="配置每个任务的开关与参数，所有任务遵循「先查后做」"
         icon={PlayCircle}
         actions={
           <>
@@ -759,17 +758,15 @@ export default function DailyTasksPage() {
         </div>
       ) : null}
 
-      <Card className="overflow-hidden p-0" aria-busy={configLoading}>
-        <TaskTableHeader />
+      <div className="flex flex-col gap-3" aria-busy={configLoading}>
         {configLoading
           ? visibleIds.map((id) => <TaskRowSkeleton key={id} />)
-          : visibleIds.map((id, index) => {
+          : visibleIds.map((id) => {
               const query = configQueries[TASK_ORDER.indexOf(id)];
               return (
                 <TaskRow
                   key={id}
                   meta={TASK_META[id]}
-                  order={index + 1}
                   config={configById[id]}
                   loadError={
                     query?.isError ? errorMessage(query.error) : null
@@ -790,7 +787,7 @@ export default function DailyTasksPage() {
                 />
               );
             })}
-      </Card>
+      </div>
 
       <p className="flex items-start gap-2 text-[0.75rem] leading-relaxed text-muted-foreground">
         <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
@@ -830,47 +827,25 @@ function SchedulerHint({
   );
 }
 
-// ------------------------------------------------------------------ 表头
-
-const GRID = 'flex flex-col gap-3 lg:grid lg:grid-cols-[34px_minmax(0,2.1fr)_72px_104px_minmax(0,1.15fr)_104px_128px] lg:items-center lg:gap-x-3 lg:gap-y-0';
-
-function TaskTableHeader() {
-  return (
-    <div
-      className={cn(
-        GRID,
-        'hidden items-center border-b border-border bg-secondary/60 px-4 py-2 text-[0.71875rem] font-medium text-muted-foreground lg:grid',
-      )}
-    >
-      <span className="text-right tabular-nums">#</span>
-      <span>任务</span>
-      <span className="text-center">启用</span>
-      <span>适用账号</span>
-      <span>最近执行</span>
-      <span>最近一次结果</span>
-      <span className="text-right">操作</span>
-    </div>
-  );
-}
-
 function TaskRowSkeleton() {
   return (
-    <div
-      className={cn(
-        GRID,
-        'border-b border-border px-4 py-3 last:border-b-0',
-      )}
-    >
-      <Skeleton className="ml-auto hidden h-4 w-3 lg:block" />
-      <div className="space-y-1.5 py-1">
-        <Skeleton className="h-4 w-32" />
-        <Skeleton className="h-3 w-3/4" />
+    <div className="rounded-lg border border-border bg-card p-4 shadow-2xs lg:px-[18px] lg:py-4">
+      <div className="flex items-start gap-3.5">
+        <Skeleton className="size-[38px] shrink-0 rounded-[10px]" />
+        <div className="min-w-0 flex-1 space-y-2">
+          <Skeleton className="h-4 w-36" />
+          <Skeleton className="h-3 w-full max-w-md" />
+          <div className="flex gap-2 pt-1">
+            <Skeleton className="h-5 w-20 rounded-full" />
+            <Skeleton className="h-5 w-24 rounded-full" />
+          </div>
+        </div>
+        <div className="hidden shrink-0 items-center gap-3 lg:flex">
+          <Skeleton className="size-8 rounded-sm" />
+          <Skeleton className="h-5 w-9 rounded-full" />
+          <Skeleton className="h-8 w-16" />
+        </div>
       </div>
-      <Skeleton className="hidden h-5 w-9 rounded-full lg:mx-auto lg:block" />
-      <Skeleton className="hidden h-4 w-16 lg:block" />
-      <Skeleton className="hidden h-4 w-24 lg:block" />
-      <Skeleton className="hidden h-5 w-16 rounded-full lg:block" />
-      <Skeleton className="h-8 w-24 rounded-md lg:ml-auto" />
     </div>
   );
 }
@@ -879,7 +854,6 @@ function TaskRowSkeleton() {
 
 interface TaskRowProps {
   meta: TaskMeta;
-  order: number;
   config: TaskConfigMap[TaskId] | undefined;
   loadError: string | null;
   runInfo: TaskRunInfo | null;
@@ -897,7 +871,6 @@ interface TaskRowProps {
 
 function TaskRow({
   meta,
-  order,
   config,
   loadError,
   runInfo,
@@ -922,62 +895,51 @@ function TaskRow({
   const running =
     enabled &&
     runningTasks.some((entry) => entry.task === null || entry.task === meta.id);
-  const accountBadge = applicable ? (
-    <Badge variant="outline">仅手动</Badge>
+
+  const accountLabel = applicable ? (
+    '仅手动'
   ) : accounts.length === 0 ? (
-    <Badge variant="outline">无账号</Badge>
+    '无账号'
   ) : (
-    <span
-      className="text-[0.8125rem] text-foreground"
-      title={accounts.map((account) => account.name).join('、')}
-    >
-      全部 <span className="tabular-nums text-muted-foreground">{accounts.length}</span> 个
+    <span title={accounts.map((account) => account.name).join('、')}>
+      全部 <span className="tabular-nums">{accounts.length}</span> 个
     </span>
   );
 
-  const statusCell = running ? (
-    <Badge variant="warning">
-      <span className="size-1.5 animate-pulse rounded-full bg-warning" aria-hidden />
+  const latestLevel = runInfo ? asLogLevel(runInfo.latest.status) : null;
+  const statusPill = running ? (
+    <StatusPill tone="brand" pulse>
       运行中
-    </Badge>
+    </StatusPill>
   ) : !enabled ? (
-    <span className="text-[0.78125rem] text-subtle-foreground">已停用</span>
-  ) : runInfo ? (
+    <StatusPill tone="neutral">已停用</StatusPill>
+  ) : runInfo && latestLevel ? (
     runInfo.latest.needs_relogin ? (
-      <Badge variant="warning" title={runInfo.latest.message}>
+      <StatusPill tone="warning" title={runInfo.latest.message}>
         需要重新登录
-      </Badge>
+      </StatusPill>
     ) : (
-      <Badge
-        variant={LOG_STATUS_META[asLogLevel(runInfo.latest.status)].variant}
-        title={runInfo.latest.message}
-      >
-        {LOG_STATUS_META[asLogLevel(runInfo.latest.status)].label}
-      </Badge>
+      <StatusPill tone={LOG_STATUS_META[latestLevel].tone} title={runInfo.latest.message}>
+        {LOG_STATUS_META[latestLevel].label}
+      </StatusPill>
     )
   ) : (
-    <span className="text-[0.78125rem] text-subtle-foreground">暂无记录</span>
+    <StatusPill tone="neutral">暂无记录</StatusPill>
   );
 
   return (
-    <div
+    <article
       className={cn(
-        'border-b border-border last:border-b-0 transition-colors duration-150',
+        'rounded-lg border border-border bg-card shadow-2xs transition-colors duration-150',
         expanded && 'bg-secondary/40',
       )}
     >
-      <div className={cn(GRID, 'px-4 py-3.5 lg:py-3')}>
-        {/* 序号 */}
-        <span className="tabular-nums hidden text-right text-[0.75rem] text-subtle-foreground lg:block">
-          {order}
-        </span>
-
-        {/* 任务：图标 + 名称 + 说明（名称按钮负责展开参数区） */}
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="flex flex-col gap-3 p-4 lg:flex-row lg:items-start lg:gap-3.5 lg:px-[18px] lg:py-4">
+        <div className="flex min-w-0 flex-1 items-start gap-3.5">
           <span
             aria-hidden
             className={cn(
-              'grid size-8 shrink-0 place-items-center rounded-md border transition-colors duration-150',
+              'grid size-[38px] shrink-0 place-items-center rounded-[10px] border transition-colors duration-150',
               enabled
                 ? 'border-brand/30 bg-brand-muted text-brand'
                 : 'border-border bg-secondary text-subtle-foreground',
@@ -985,28 +947,9 @@ function TaskRow({
           >
             <Icon className="size-4" />
           </span>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              {canExpand ? (
-                <button
-                  type="button"
-                  onClick={onToggleExpanded}
-                  aria-expanded={expanded}
-                  aria-controls={panelId}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded text-left text-[0.84375rem] font-medium text-foreground transition-colors hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-                >
-                  {meta.name}
-                  <ChevronDown
-                    aria-hidden
-                    className={cn(
-                      'size-3.5 text-muted-foreground transition-transform duration-150',
-                      expanded && 'rotate-180',
-                    )}
-                  />
-                </button>
-              ) : (
-                <span className="text-[0.84375rem] font-medium text-foreground">{meta.name}</span>
-              )}
+              <span className="text-[0.875rem] font-semibold text-foreground">{meta.name}</span>
               {meta.risky ? (
                 <Badge variant="warning">
                   <TriangleAlert aria-hidden className="size-3" />
@@ -1019,28 +962,52 @@ function TaskRow({
                 </Badge>
               ) : null}
             </div>
-            <p className="mt-0.5 line-clamp-2 text-[0.78125rem] leading-5 text-muted-foreground">
+            <p className="mt-[5px] line-clamp-2 max-w-[820px] text-[0.78125rem] leading-5 text-muted-foreground">
               {meta.description}
             </p>
-          </div>
-          <div className="ml-auto shrink-0 lg:hidden">
-            {loadError ? (
-              <Switch checked={false} disabled aria-label={`「${meta.name}」配置读取失败`} />
-            ) : config ? (
-              <Switch
-                checked={enabled}
-                disabled={toggling}
-                aria-label={`${enabled ? '停用' : '启用'}「${meta.name}」`}
-                onCheckedChange={(next) => onEnabledChange(next, enabled)}
-              />
-            ) : (
-              <Skeleton className="h-5 w-9 rounded-full" />
-            )}
+            <div className="mt-[10px] flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[0.71875rem] text-muted-foreground">
+              <span className="inline-flex items-center">
+                <span className="mr-[5px] text-subtle-foreground">适用账号</span>
+                {accountLabel}
+              </span>
+              <span aria-hidden className="text-border-hover">
+                ·
+              </span>
+              <span
+                className="inline-flex items-center"
+                title={runInfo ? formatDateTime(runInfo.latest.created_at) : undefined}
+              >
+                <span className="mr-[5px] text-subtle-foreground">最近执行</span>
+                {runInfo ? formatRelative(runInfo.latest.created_at) : '暂无记录'}
+              </span>
+              <span aria-hidden className="text-border-hover">
+                ·
+              </span>
+              <span className="inline-flex items-center">
+                <span className="mr-[5px] text-subtle-foreground">最近结果</span>
+                {statusPill}
+              </span>
+            </div>
           </div>
         </div>
 
-        {/* 启用开关：即时生效 */}
-        <div className="hidden items-center justify-center lg:flex">
+        <div className="flex shrink-0 items-center justify-end gap-3 lg:self-center">
+          {canExpand ? (
+            <button
+              type="button"
+              onClick={onToggleExpanded}
+              aria-expanded={expanded}
+              aria-controls={panelId}
+              aria-label={`配置「${meta.name}」`}
+              className="grid size-8 shrink-0 place-items-center rounded-sm border border-border text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            >
+              <ChevronDown
+                aria-hidden
+                className={cn('size-3.5 transition-transform duration-150', expanded && 'rotate-180')}
+              />
+            </button>
+          ) : null}
+
           {loadError ? (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1060,68 +1027,7 @@ function TaskRow({
           ) : (
             <Skeleton className="h-5 w-9 rounded-full" />
           )}
-        </div>
 
-        {/* 适用账号 */}
-        <div className="hidden min-w-0 lg:block">{accountBadge}</div>
-
-        {/* 最近执行 */}
-        <div className="hidden min-w-0 text-[0.78125rem] lg:block">
-          {runInfo ? (
-            <>
-              <span
-                className="block truncate text-foreground"
-                title={formatDateTime(runInfo.latest.created_at)}
-              >
-                {formatRelative(runInfo.latest.created_at)}
-              </span>
-              {runInfo.successToday > 0 ? (
-                <span className="text-[0.71875rem] text-muted-foreground">
-                  今日成功 {runInfo.successToday} 次
-                </span>
-              ) : null}
-            </>
-          ) : (
-            <span className="text-subtle-foreground">暂无记录</span>
-          )}
-        </div>
-
-        {/* 执行状态 */}
-        <div className="hidden min-w-0 lg:block">{statusCell}</div>
-
-        {/* 移动端状态与元信息条 */}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/60 pt-2.5 text-[0.75rem] lg:hidden">
-          <span className="inline-flex items-center gap-1.5">{statusCell}</span>
-          <span className="text-border" aria-hidden>·</span>
-          <span className="text-muted-foreground">{accountBadge}</span>
-          {runInfo ? (
-            <>
-              <span className="text-border" aria-hidden>·</span>
-              <span className="text-muted-foreground" title={formatDateTime(runInfo.latest.created_at)}>
-                {formatRelative(runInfo.latest.created_at)}
-              </span>
-            </>
-          ) : null}
-        </div>
-
-        {/* 操作 */}
-        <div className="flex items-center justify-end gap-1.5">
-          {canExpand ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={onToggleExpanded}
-              aria-expanded={expanded}
-              aria-controls={panelId}
-            >
-              {expanded ? '收起' : '配置'}
-            </Button>
-          ) : (
-            <Button size="sm" variant="ghost" disabled title="该任务没有可调参数">
-              <CircleHelp className="size-4" aria-hidden />
-              无参数
-            </Button>
-          )}
           <Tooltip>
             <TooltipTrigger asChild>
               <span className="inline-flex">
@@ -1159,7 +1065,7 @@ function TaskRow({
           onSaved={onParamsSaved}
         />
       ) : null}
-    </div>
+    </article>
   );
 }
 

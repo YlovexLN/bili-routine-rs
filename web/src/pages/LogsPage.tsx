@@ -5,10 +5,8 @@ import { useQuery } from '@tanstack/react-query';
 import {
   ArrowDownToLine,
   Ban,
-  CircleDot,
-  Clock3,
+  ChevronDown,
   Copy,
-  Filter,
   History,
   Pause,
   Play,
@@ -28,6 +26,7 @@ import type { LogEntry, LogLevel, RunRecord } from '@/api/types';
 import { PageHeader } from '@/components/PageHeader';
 import { EmptyState } from '@/components/EmptyState';
 import { Badge } from '@/components/ui/badge';
+import { StatusPill, type StatusTone } from '@/components/StatusPill';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -71,21 +70,30 @@ interface LogRow {
   source: 'history' | 'live';
 }
 
-const LEVEL_META: Record<Tone, { label: string; text: string; tag: string; badge: 'success' | 'destructive' | 'secondary' | 'outline' | 'warning' }> = {
-  success: { label: '执行成功', text: 'text-success', tag: 'bg-success/15 text-success', badge: 'success' },
-  failed: { label: '执行失败', text: 'text-destructive', tag: 'bg-destructive/15 text-destructive', badge: 'destructive' },
-  skipped: { label: '已跳过', text: 'text-subtle-foreground', tag: 'bg-muted-foreground/15 text-subtle-foreground', badge: 'secondary' },
-  info: { label: '信息', text: 'text-info', tag: 'bg-info/15 text-info', badge: 'outline' },
-  event: { label: '事件', text: 'text-muted-foreground', tag: 'bg-muted-foreground/15 text-muted-foreground', badge: 'outline' },
-  error: { label: '错误', text: 'text-destructive', tag: 'bg-destructive/15 text-destructive', badge: 'destructive' },
+const LEVEL_META: Record<
+  Tone,
+  {
+    label: string;
+    short: string;
+    text: string;
+    tag: string;
+    badge: 'success' | 'destructive' | 'secondary' | 'outline' | 'warning';
+  }
+> = {
+  success: { label: '执行成功', short: '成功', text: 'text-success', tag: 'bg-success/15 text-success', badge: 'success' },
+  failed: { label: '执行失败', short: '失败', text: 'text-destructive', tag: 'bg-destructive/15 text-destructive', badge: 'destructive' },
+  skipped: { label: '已跳过', short: '跳过', text: 'text-muted-foreground', tag: 'bg-muted-foreground/15 text-subtle-foreground', badge: 'secondary' },
+  info: { label: '信息', short: '信息', text: 'text-info', tag: 'bg-info/15 text-info', badge: 'outline' },
+  event: { label: '事件', short: '事件', text: 'text-muted-foreground', tag: 'bg-muted-foreground/15 text-muted-foreground', badge: 'outline' },
+  error: { label: '错误', short: '错误', text: 'text-destructive', tag: 'bg-destructive/15 text-destructive', badge: 'destructive' },
 };
 
-const RUN_STATUS_META: Record<string, { label: string; variant: 'success' | 'warning' | 'destructive' | 'default' | 'secondary' }> = {
-  success: { label: '全部完成', variant: 'success' },
-  partial: { label: '部分完成', variant: 'warning' },
-  failed: { label: '执行失败', variant: 'destructive' },
-  relogin: { label: '需重新登录', variant: 'warning' },
-  running: { label: '执行中', variant: 'default' },
+const RUN_STATUS_META: Record<string, { label: string; tone: StatusTone }> = {
+  success: { label: '全部完成', tone: 'success' },
+  partial: { label: '部分完成', tone: 'warning' },
+  failed: { label: '执行失败', tone: 'danger' },
+  relogin: { label: '需重新登录', tone: 'warning' },
+  running: { label: '执行中', tone: 'brand' },
 };
 
 const EVENT_LABEL: Record<string, string> = {
@@ -204,47 +212,173 @@ const LogLine = React.memo(function LogLine({
       type="button"
       onClick={() => onSelect(row)}
       className={cn(
-        'flex w-full flex-col gap-1 px-3 py-2 text-left sm:grid sm:grid-cols-[auto_auto_auto_1fr_auto] sm:items-start sm:gap-2 sm:py-1',
-        'border-b border-border font-mono text-[0.75rem] leading-5 transition-colors duration-150',
+        'flex w-full items-baseline gap-3 px-3.5 py-[5px] text-left font-mono text-[0.75rem] leading-[1.65] transition-colors duration-150',
         'hover:bg-secondary/60 focus-visible:bg-secondary focus-visible:outline-none',
         active && 'bg-secondary',
       )}
     >
-      <div className="flex flex-wrap items-center gap-1.5 sm:contents">
-      <span className="tabular-nums shrink-0 select-none text-subtle-foreground" title={formatDateTime(row.at)}>
+      <span
+        className="tabular-nums shrink-0 select-none text-[0.6875rem] text-subtle-foreground"
+        title={formatDateTime(row.at)}
+      >
         {formatClock(row.at)}
       </span>
-
-      <span
-        className={cn(
-          'shrink-0 select-none rounded px-1.5 text-[0.65625rem] font-semibold uppercase leading-4',
-          meta.tag,
-        )}
-      >
-        {row.tone === 'success' ? 'OK' : row.tone === 'failed' || row.tone === 'error' ? 'ERR' : row.tone === 'skipped' ? 'SKIP' : row.tone === 'info' ? 'INFO' : 'EVT'}
+      <span className={cn('shrink-0 select-none text-[0.6875rem] font-semibold', meta.text)}>
+        {meta.short}
       </span>
-
-      <span className="max-w-[9rem] shrink-0 truncate text-subtle-foreground" title={accountLabel}>
-        {accountLabel}
-      </span>
-      {row.durationMs !== null ? (
-        <span className="tabular-nums ml-auto shrink-0 select-none text-muted-foreground sm:hidden">
-          {formatDuration(row.durationMs)}
+      <span className="flex min-w-0 max-w-[230px] shrink-0 items-baseline gap-1 text-muted-foreground">
+        <span className="truncate" title={accountLabel}>
+          {accountLabel}
         </span>
-      ) : null}
-      </div>
-
-      <span className="min-w-0 break-words">
-        <span className="mr-1.5 text-subtle-foreground">[{row.task}]</span>
-        <span className={cn('whitespace-pre-wrap break-words', meta.text)}>{row.message}</span>
+        <span aria-hidden className="shrink-0 text-subtle-foreground">
+          /
+        </span>
+        <span className="shrink-0">{row.task}</span>
       </span>
-
-      <span className="tabular-nums hidden shrink-0 select-none text-muted-foreground sm:inline">
+      <span className="min-w-0 flex-1 break-words text-foreground">{row.message}</span>
+      <span className="tabular-nums shrink-0 select-none text-[0.6875rem] text-subtle-foreground">
         {row.durationMs === null ? '' : formatDuration(row.durationMs)}
       </span>
     </button>
   );
 });
+
+// ------------------------------------------------------------------ 运行记录
+
+interface RunDetailEntry {
+  task: string;
+  status: string;
+  message: string;
+  durationMs: number | null;
+}
+
+/** 用已加载的历史日志推导某次运行的逐任务明细；超出加载范围时返回空数组。 */
+function runDetailOf(run: RunRecord, logs: readonly LogRow[]): RunDetailEntry[] {
+  if (run.account_id === null) return [];
+  const start = new Date(run.started_at).getTime();
+  const end = run.finished_at ? new Date(run.finished_at).getTime() : start;
+  if (Number.isNaN(start) || Number.isNaN(end)) return [];
+  const byTask = new Map<string, RunDetailEntry>();
+  for (const log of logs) {
+    if (log.source !== 'history' || log.accountId !== run.account_id) continue;
+    const at = new Date(log.at).getTime();
+    if (Number.isNaN(at) || at < start || at > end) continue;
+    byTask.set(log.task, {
+      task: log.task,
+      status: log.status,
+      message: log.message,
+      durationMs: log.durationMs,
+    });
+  }
+  return Array.from(byTask.values());
+}
+
+function RunRow({
+  run,
+  accountLabel,
+  details,
+}: {
+  run: RunRecord;
+  accountLabel: string;
+  details: readonly RunDetailEntry[];
+}) {
+  const meta = RUN_STATUS_META[run.status] ?? { label: run.status, tone: 'neutral' as StatusTone };
+  const triggerLabel = run.trigger === 'schedule' ? '定时运行' : '手动运行';
+  const grid =
+    'grid grid-cols-1 gap-x-2.5 gap-y-1.5 px-3.5 py-2.5 text-[0.75rem] sm:grid-cols-[110px_150px_90px_160px_80px_minmax(0,1fr)] sm:items-center sm:gap-x-2.5';
+  const cells = (
+    <>
+      <StatusPill tone={meta.tone} className="w-max">
+        {meta.label}
+      </StatusPill>
+      <span className="truncate font-medium text-foreground" title={accountLabel}>
+        {accountLabel}
+      </span>
+      <span className="inline-flex w-max items-center rounded-full bg-secondary px-2 py-0.5 text-[0.6875rem] text-muted-foreground">
+        {triggerLabel}
+      </span>
+      <span className="tabular-nums whitespace-nowrap font-mono text-[0.6875rem] text-muted-foreground">
+        {formatDateTime(run.started_at)}
+      </span>
+      <span className="tabular-nums whitespace-nowrap font-mono text-[0.6875rem] text-muted-foreground">
+        {run.duration_ms === null ? '运行中' : formatDuration(run.duration_ms)}
+      </span>
+    </>
+  );
+
+  if (run.status !== 'partial') {
+    return (
+      <div className={grid}>
+        {cells}
+        <span className="min-w-0 truncate text-muted-foreground" title={run.message}>
+          {run.message || '—'}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <details className="group">
+      <summary
+        className={cn(
+          grid,
+          'cursor-pointer list-none transition-colors hover:bg-secondary/40 [&::-webkit-details-marker]:hidden',
+        )}
+      >
+        {cells}
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="min-w-0 truncate text-muted-foreground" title={run.message}>
+            {run.message || '—'}
+          </span>
+          <ChevronDown
+            aria-hidden
+            className="size-3.5 shrink-0 text-subtle-foreground transition-transform duration-150 group-open:rotate-180"
+          />
+        </span>
+      </summary>
+      <div className="bg-secondary/30 px-4 py-2.5">
+        <p className="text-[0.6875rem] text-subtle-foreground">本次运行明细</p>
+        {details.length > 0 ? (
+          <ul className="mt-1.5 flex flex-col gap-1">
+            {details.map((item) => {
+              const levelMeta = LEVEL_META[levelOf(item.status)];
+              return (
+                <li key={item.task} className="flex items-center gap-2 text-[0.71875rem]">
+                  <span
+                    aria-hidden
+                    className={cn('size-1.5 shrink-0 rounded-full bg-current', levelMeta.text)}
+                  />
+                  <span className="shrink-0 font-mono text-[0.6875rem] text-foreground">
+                    {item.task}
+                  </span>
+                  <span className={cn('shrink-0 font-medium', levelMeta.text)}>
+                    {levelMeta.short}
+                  </span>
+                  <span
+                    className="min-w-0 flex-1 truncate text-subtle-foreground"
+                    title={item.message}
+                  >
+                    {item.message}
+                  </span>
+                  <span className="tabular-nums shrink-0 font-mono text-[0.6875rem] text-subtle-foreground">
+                    {formatDuration(item.durationMs)}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <>
+            <p className="mt-1 text-[0.71875rem] text-muted-foreground">{run.message || '暂无摘要'}</p>
+            <p className="mt-1 text-[0.6875rem] text-subtle-foreground">
+              本次运行的明细日志已超出当前加载范围。
+            </p>
+          </>
+        )}
+      </div>
+    </details>
+  );
+}
 
 // ------------------------------------------------------------------ 页面
 
@@ -427,10 +561,19 @@ export default function LogsPage() {
     });
   }, [accountFilter, accountNameById, now, range, runs, search]);
 
+  const accountLabelOf = React.useCallback(
+    (run: RunRecord) =>
+      run.account_id === null
+        ? '系统'
+        : (accountNameById.get(run.account_id) ?? `#${run.account_id}`),
+    [accountNameById],
+  );
+
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
         title="执行日志"
+        description="历史日志、实时流与运行记录"
         actions={
           <>
             <Badge
@@ -444,18 +587,6 @@ export default function LogsPage() {
               <RefreshCw aria-hidden />
               重新加载
             </Button>
-            {view === 'stream' ? (
-              <>
-                <Button variant="outline" onClick={() => void handleCopy()} disabled={visible.length === 0}>
-                  <Copy aria-hidden />
-                  复制
-                </Button>
-                <Button variant="ghost" onClick={handleClear} disabled={rows.length === 0}>
-                  <Trash2 aria-hidden />
-                  清屏
-                </Button>
-              </>
-            ) : null}
           </>
         }
       />
@@ -477,249 +608,274 @@ export default function LogsPage() {
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="stream" className="mt-4 flex flex-col gap-4">
-      {/* 筛选条 */}
-      <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative w-full sm:min-w-[12rem] sm:flex-1">
-            <Search
-              aria-hidden
-              className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground"
-            />
-            <Input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="搜索消息、任务名或账号"
-              aria-label="搜索日志"
-              className="h-9 pl-8"
-            />
-          </div>
-
-          <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-            <Filter aria-hidden className="size-3.5 shrink-0" />
-            <Select
-              value={levelFilter}
-              onValueChange={(value) => setLevelFilter(value as 'all' | LogLevel)}
-            >
-              <SelectTrigger aria-label="按级别筛选" className="w-auto min-w-[7.5rem]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全部级别</SelectItem>
-                <SelectItem value="success">执行成功</SelectItem>
-                <SelectItem value="failed">执行失败</SelectItem>
-                <SelectItem value="skipped">已跳过</SelectItem>
-                <SelectItem value="info">信息</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          <Select
-            value={String(accountFilter)}
-            onValueChange={(value) =>
-              setAccountFilter(value === 'all' ? 'all' : Number(value))
-            }
-          >
-            <SelectTrigger
-              aria-label="按账号筛选"
-              className="w-auto min-w-[7.5rem] max-w-full sm:max-w-[14rem]"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">全部账号</SelectItem>
-              {(accountsQuery.data ?? []).map((account) => (
-                <SelectItem key={account.id} value={String(account.id)}>
-                  {account.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Select value={taskFilter} onValueChange={setTaskFilter}>
-            <SelectTrigger
-              aria-label="按任务筛选"
-              className="w-auto min-w-[7.5rem] max-w-full sm:max-w-[14rem]"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">全部任务</SelectItem>
-              {taskOptions.map((task) => (
-                <SelectItem key={task} value={task}>
-                  {task}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Select value={range} onValueChange={(value) => setRange(value as RangeKey)}>
-            <SelectTrigger aria-label="按时间范围筛选" className="w-auto min-w-[7.5rem]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {RANGE_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          {activeFilters > 0 ? (
-            <Button variant="ghost" size="sm" onClick={resetFilters} className="h-9">
-              <X aria-hidden />
-              清除筛选
-              <Badge variant="outline" className="tabular-nums ml-0.5">
-                {activeFilters}
-              </Badge>
-            </Button>
-          ) : null}
-        </div>
-
-        <p className="tabular-nums text-subtle-foreground">
-          共 {rows.length} 条，筛选后 {visible.length} 条
-          {sseError ? <span className="ml-2 text-warning">· {sseError}</span> : null}
-        </p>
-      </div>
-
-      {/* 终端 */}
-      <div className="overflow-hidden rounded-lg border border-border bg-card">
-        <div className="flex flex-wrap items-center gap-2 border-b border-border bg-card px-3 py-2">
-          <span aria-hidden className="flex shrink-0 gap-1.5">
-            <span className="size-2.5 rounded-full bg-destructive/70" />
-            <span className="size-2.5 rounded-full bg-warning/70" />
-            <span className="size-2.5 rounded-full bg-success/70" />
-          </span>
-          <span className="ml-1 inline-flex min-w-0 items-center gap-1.5 truncate font-mono text-[0.75rem] text-subtle-foreground">
-            <ScrollText aria-hidden className="size-3.5 shrink-0" />
-            <span className="truncate">bili-routine-rs · log</span>
-          </span>
-          <div className="ml-auto flex shrink-0 items-center gap-2">
-            <span className="hidden font-mono text-[0.75rem] text-subtle-foreground sm:inline">
-              {paused ? '已暂停' : atBottom ? '自动滚动中' : '已停止跟随'}
-            </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setPaused((value) => !value)}
-              aria-pressed={paused}
-              className="h-7 gap-1 px-2 text-foreground hover:bg-secondary hover:text-foreground"
-            >
-              {paused ? <Play aria-hidden className="size-3" /> : <Pause aria-hidden className="size-3" />}
-              {paused ? '继续' : '暂停'}
-            </Button>
-          </div>
-        </div>
-
-        <div className="relative">
-          <div
-            ref={scrollRef}
-            onScroll={handleScroll}
-            role="log"
-            aria-live={paused ? 'off' : 'polite'}
-            className="h-[calc(100vh-24rem)] min-h-[320px] overflow-y-auto overflow-x-hidden bg-card py-1 font-mono text-foreground"
-          >
-            {loading ? (
-              <div className="flex flex-col gap-2 p-3">
-                {Array.from({ length: 10 }, (_, index) => (
-                  <div key={index} className="flex gap-3">
-                    <span className="h-3 w-14 animate-pulse rounded bg-secondary" />
-                    <span className="h-3 flex-1 animate-pulse rounded bg-secondary" />
-                  </div>
-                ))}
-              </div>
-            ) : historyQuery.error && rows.length === 0 ? (
-              <div className="p-3 [&_p]:!text-muted-foreground dark:[&_p]:!text-muted-foreground">
-                <EmptyState
-                  tone="error"
-                  icon={TriangleAlert}
-                  title="历史日志加载失败"
-                  description={errorMessage(historyQuery.error)}
-                  action={
-                    <Button size="sm" variant="outline" onClick={() => void historyQuery.refetch()}>
-                      重试
-                    </Button>
-                  }
+        <TabsContent value="stream" className="mt-4 flex flex-col gap-[18px]">
+          <div className="overflow-hidden rounded-lg border border-border bg-card">
+            {/* 工具栏与日志区合并为一个 surface */}
+            <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+              <div className="relative w-full sm:min-w-[12rem] sm:max-w-[20rem] sm:flex-1">
+                <Search
+                  aria-hidden
+                  className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground"
+                />
+                <Input
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="搜索消息、任务名或账号"
+                  aria-label="搜索日志"
+                  className="h-9 pl-8"
                 />
               </div>
-            ) : visible.length === 0 ? (
-              <div className="p-3 [&_p]:!text-muted-foreground dark:[&_p]:!text-muted-foreground">
-                <EmptyState
-                  icon={ScrollText}
-                  title={rows.length === 0 ? '暂无日志' : '没有符合筛选条件的日志'}
-                  description={
-                    rows.length === 0
-                      ? '运行一次任务，这里会实时输出每一步的执行结果。'
-                      : '放宽筛选条件，或清除筛选后再看。'
-                  }
-                  action={
-                    rows.length === 0 ? undefined : (
-                      <Button size="sm" variant="outline" onClick={resetFilters}>
-                        清除筛选
-                      </Button>
-                    )
-                  }
-                />
+
+              <Select
+                value={levelFilter}
+                onValueChange={(value) => setLevelFilter(value as 'all' | LogLevel)}
+              >
+                <SelectTrigger aria-label="按级别筛选" className="w-auto min-w-[7.5rem]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部级别</SelectItem>
+                  <SelectItem value="success">执行成功</SelectItem>
+                  <SelectItem value="failed">执行失败</SelectItem>
+                  <SelectItem value="skipped">已跳过</SelectItem>
+                  <SelectItem value="info">信息</SelectItem>
+                </SelectContent>
+              </Select>
+
+              <Select
+                value={String(accountFilter)}
+                onValueChange={(value) =>
+                  setAccountFilter(value === 'all' ? 'all' : Number(value))
+                }
+              >
+                <SelectTrigger
+                  aria-label="按账号筛选"
+                  className="w-auto min-w-[7.5rem] max-w-full sm:max-w-[14rem]"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部账号</SelectItem>
+                  {(accountsQuery.data ?? []).map((account) => (
+                    <SelectItem key={account.id} value={String(account.id)}>
+                      {account.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select value={taskFilter} onValueChange={setTaskFilter}>
+                <SelectTrigger
+                  aria-label="按任务筛选"
+                  className="w-auto min-w-[7.5rem] max-w-full sm:max-w-[14rem]"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部任务</SelectItem>
+                  {taskOptions.map((task) => (
+                    <SelectItem key={task} value={task}>
+                      {task}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select value={range} onValueChange={(value) => setRange(value as RangeKey)}>
+                <SelectTrigger aria-label="按时间范围筛选" className="w-auto min-w-[7.5rem]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {RANGE_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              {activeFilters > 0 ? (
+                <Button variant="ghost" size="sm" onClick={resetFilters} className="h-9">
+                  <X aria-hidden />
+                  清除筛选
+                  <Badge variant="outline" className="tabular-nums ml-0.5">
+                    {activeFilters}
+                  </Badge>
+                </Button>
+              ) : null}
+
+              <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-9"
+                  onClick={() => void handleCopy()}
+                  disabled={visible.length === 0}
+                >
+                  <Copy aria-hidden />
+                  复制全部
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-9"
+                  onClick={() => setPaused((value) => !value)}
+                  aria-pressed={paused}
+                >
+                  {paused ? <Play aria-hidden /> : <Pause aria-hidden />}
+                  {paused ? '继续' : '暂停'}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-9"
+                  onClick={handleClear}
+                  disabled={rows.length === 0}
+                >
+                  <Trash2 aria-hidden />
+                  清屏
+                </Button>
               </div>
-            ) : (
-              visible.map((row) => (
-                <LogLine
-                  key={row.key}
-                  row={row}
-                  active={selected?.key === row.key}
-                  onSelect={setSelected}
-                />
-              ))
-            )}
-          </div>
 
-          {!atBottom ? (
-            <button
-              type="button"
-              onClick={() => {
-                setAtBottom(true);
-                scrollToBottom(true);
-              }}
-              className={cn(
-                'absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full px-3 py-1.5',
-                'inline-flex items-center gap-1.5 border border-border bg-secondary text-[0.75rem]',
-                'text-foreground shadow-lg transition-colors duration-150 hover:bg-secondary',
-              )}
-            >
-              <ArrowDownToLine aria-hidden className="size-3.5" />
-              回到最新
-            </button>
-          ) : null}
-
-          {paused ? (
-            <div className="pointer-events-none absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-md border border-warning/40 bg-warning/10 px-2 py-1 font-mono text-warning">
-              <Ban aria-hidden className="size-3" />
-              已暂停
+              {sseError ? (
+                <span className="w-full text-[0.71875rem] text-warning">{sseError}</span>
+              ) : null}
             </div>
-          ) : null}
-        </div>
 
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border bg-card px-3 py-1.5 font-mono text-[0.71875rem] text-subtle-foreground">
-          <span className="inline-flex items-center gap-1">
-            <CircleDot aria-hidden className="size-2.5 text-success" />
-            执行成功
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <CircleDot aria-hidden className="size-2.5 text-destructive" />
-            执行失败
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <CircleDot aria-hidden className="size-2.5 text-subtle-foreground" />
-            已跳过
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <CircleDot aria-hidden className="size-2.5 text-info" />
-            信息
-          </span>
-          <span className="ml-auto">点击任意一行查看完整内容</span>
-        </div>
-      </div>
+            <div className="relative">
+              <div
+                ref={scrollRef}
+                onScroll={handleScroll}
+                role="log"
+                aria-live={paused ? 'off' : 'polite'}
+                className="h-[calc(100vh-24rem)] min-h-[320px] overflow-y-auto overflow-x-hidden bg-card py-1 font-mono text-foreground"
+              >
+                {loading ? (
+                  <div className="flex flex-col gap-2 p-3">
+                    {Array.from({ length: 10 }, (_, index) => (
+                      <div key={index} className="flex gap-3">
+                        <span className="h-3 w-14 animate-pulse rounded bg-secondary" />
+                        <span className="h-3 flex-1 animate-pulse rounded bg-secondary" />
+                      </div>
+                    ))}
+                  </div>
+                ) : historyQuery.error && rows.length === 0 ? (
+                  <div className="p-3 [&_p]:!text-muted-foreground dark:[&_p]:!text-muted-foreground">
+                    <EmptyState
+                      tone="error"
+                      icon={TriangleAlert}
+                      title="历史日志加载失败"
+                      description={errorMessage(historyQuery.error)}
+                      action={
+                        <Button size="sm" variant="outline" onClick={() => void historyQuery.refetch()}>
+                          重试
+                        </Button>
+                      }
+                    />
+                  </div>
+                ) : visible.length === 0 ? (
+                  <div className="p-3 [&_p]:!text-muted-foreground dark:[&_p]:!text-muted-foreground">
+                    <EmptyState
+                      icon={ScrollText}
+                      title={rows.length === 0 ? '暂无日志' : '没有符合筛选条件的日志'}
+                      description={
+                        rows.length === 0
+                          ? '运行一次任务，这里会实时输出每一步的执行结果。'
+                          : '放宽筛选条件，或清除筛选后再看。'
+                      }
+                      action={
+                        rows.length === 0 ? undefined : (
+                          <Button size="sm" variant="outline" onClick={resetFilters}>
+                            清除筛选
+                          </Button>
+                        )
+                      }
+                    />
+                  </div>
+                ) : (
+                  visible.map((row) => (
+                    <LogLine
+                      key={row.key}
+                      row={row}
+                      active={selected?.key === row.key}
+                      onSelect={setSelected}
+                    />
+                  ))
+                )}
+              </div>
+
+              {!atBottom ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAtBottom(true);
+                    scrollToBottom(true);
+                  }}
+                  className={cn(
+                    'absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full px-3 py-1.5',
+                    'inline-flex items-center gap-1.5 border border-border bg-secondary text-[0.75rem]',
+                    'text-foreground shadow-lg transition-colors duration-150 hover:bg-secondary',
+                  )}
+                >
+                  <ArrowDownToLine aria-hidden className="size-3.5" />
+                  回到最新
+                </button>
+              ) : null}
+
+              {paused ? (
+                <div className="pointer-events-none absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-md border border-warning/40 bg-warning/10 px-2 py-1 font-mono text-warning">
+                  <Ban aria-hidden className="size-3" />
+                  已暂停
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          <section className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-[0.84375rem] font-semibold text-foreground">最近运行记录</h2>
+              <button
+                type="button"
+                onClick={() => setView('runs')}
+                className="rounded-sm text-[0.71875rem] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                查看全部 →
+              </button>
+            </div>
+            <div className="overflow-hidden rounded-lg border border-border bg-card">
+              {runsQuery.isPending && runs.length === 0 ? (
+                <div className="flex flex-col gap-2 p-4">
+                  {Array.from({ length: 3 }, (_, index) => (
+                    <div key={index} className="flex gap-3">
+                      <span className="h-4 w-20 animate-pulse rounded bg-secondary" />
+                      <span className="h-4 flex-1 animate-pulse rounded bg-secondary" />
+                    </div>
+                  ))}
+                </div>
+              ) : runsQuery.error && runs.length === 0 ? (
+                <p className="px-4 py-3 text-[0.75rem] text-muted-foreground">
+                  运行记录加载失败：{errorMessage(runsQuery.error)}
+                </p>
+              ) : filteredRuns.length === 0 ? (
+                <p className="px-4 py-3 text-[0.75rem] text-muted-foreground">
+                  {runs.length === 0
+                    ? '暂无运行记录，执行一次任务后会出现在这里。'
+                    : '没有符合条件的运行记录。'}
+                </p>
+              ) : (
+                <div className="divide-y divide-border">
+                  {filteredRuns.slice(0, 5).map((run) => (
+                    <RunRow
+                      key={run.id}
+                      run={run}
+                      accountLabel={accountLabelOf(run)}
+                      details={runDetailOf(run, history)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
         </TabsContent>
 
         <TabsContent value="runs" className="mt-4 flex flex-col gap-4">
@@ -809,58 +965,15 @@ export default function LogsPage() {
                 />
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[44rem] border-collapse text-left">
-                  <thead className="border-b border-border bg-secondary/50 text-[0.75rem] text-muted-foreground">
-                    <tr>
-                      <th className="px-4 py-2.5 font-medium">开始时间</th>
-                      <th className="px-4 py-2.5 font-medium">账号</th>
-                      <th className="px-4 py-2.5 font-medium">触发方式</th>
-                      <th className="px-4 py-2.5 font-medium">状态</th>
-                      <th className="px-4 py-2.5 font-medium">耗时</th>
-                      <th className="px-4 py-2.5 font-medium">摘要</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border text-[0.8125rem]">
-                    {filteredRuns.map((run) => {
-                      const meta = RUN_STATUS_META[run.status] ?? {
-                        label: run.status,
-                        variant: 'secondary' as const,
-                      };
-                      const accountLabel =
-                        run.account_id === null
-                          ? '系统'
-                          : (accountNameById.get(run.account_id) ?? `#${run.account_id}`);
-                      return (
-                        <tr key={run.id} className="min-h-13 transition-colors hover:bg-secondary/40">
-                          <td className="tabular-nums whitespace-nowrap px-4 py-3 font-mono text-[0.75rem] text-muted-foreground">
-                            {formatDateTime(run.started_at)}
-                          </td>
-                          <td className="max-w-[10rem] truncate px-4 py-3 font-medium text-foreground" title={accountLabel}>
-                            {accountLabel}
-                          </td>
-                          <td className="whitespace-nowrap px-4 py-3">
-                            <Badge variant="outline">
-                              {run.trigger === 'schedule' ? '定时触发' : '手动触发'}
-                            </Badge>
-                          </td>
-                          <td className="whitespace-nowrap px-4 py-3">
-                            <Badge variant={meta.variant}>{meta.label}</Badge>
-                          </td>
-                          <td className="tabular-nums whitespace-nowrap px-4 py-3 font-mono text-[0.75rem] text-foreground">
-                            <span className="inline-flex items-center gap-1">
-                              <Clock3 aria-hidden className="size-3 text-subtle-foreground" />
-                              {run.duration_ms === null ? '运行中' : formatDuration(run.duration_ms)}
-                            </span>
-                          </td>
-                          <td className="max-w-[24rem] truncate px-4 py-3 text-[0.75rem] text-muted-foreground" title={run.message}>
-                            {run.message || '—'}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+              <div className="divide-y divide-border">
+                {filteredRuns.map((run) => (
+                  <RunRow
+                    key={run.id}
+                    run={run}
+                    accountLabel={accountLabelOf(run)}
+                    details={runDetailOf(run, history)}
+                  />
+                ))}
               </div>
             )}
           </div>
