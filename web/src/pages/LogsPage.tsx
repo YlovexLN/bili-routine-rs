@@ -28,13 +28,6 @@ import { EmptyState } from '@/components/EmptyState';
 import { Badge } from '@/components/ui/badge';
 import { StatusPill, type StatusTone } from '@/components/StatusPill';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import {
   Select,
@@ -70,22 +63,13 @@ interface LogRow {
   source: 'history' | 'live';
 }
 
-const LEVEL_META: Record<
-  Tone,
-  {
-    label: string;
-    short: string;
-    text: string;
-    tag: string;
-    badge: 'success' | 'destructive' | 'secondary' | 'outline' | 'warning';
-  }
-> = {
-  success: { label: '执行成功', short: '成功', text: 'text-success', tag: 'bg-success/15 text-success', badge: 'success' },
-  failed: { label: '执行失败', short: '失败', text: 'text-destructive', tag: 'bg-destructive/15 text-destructive', badge: 'destructive' },
-  skipped: { label: '已跳过', short: '跳过', text: 'text-muted-foreground', tag: 'bg-muted-foreground/15 text-subtle-foreground', badge: 'secondary' },
-  info: { label: '信息', short: '信息', text: 'text-info', tag: 'bg-info/15 text-info', badge: 'outline' },
-  event: { label: '事件', short: '事件', text: 'text-muted-foreground', tag: 'bg-muted-foreground/15 text-muted-foreground', badge: 'outline' },
-  error: { label: '错误', short: '错误', text: 'text-destructive', tag: 'bg-destructive/15 text-destructive', badge: 'destructive' },
+const LEVEL_META: Record<Tone, { label: string; short: string; text: string }> = {
+  success: { label: '执行成功', short: '成功', text: 'text-success' },
+  failed: { label: '执行失败', short: '失败', text: 'text-destructive' },
+  skipped: { label: '已跳过', short: '跳过', text: 'text-muted-foreground' },
+  info: { label: '信息', short: '信息', text: 'text-info' },
+  event: { label: '事件', short: '事件', text: 'text-muted-foreground' },
+  error: { label: '错误', short: '错误', text: 'text-destructive' },
 };
 
 const RUN_STATUS_META: Record<string, { label: string; tone: StatusTone }> = {
@@ -194,36 +178,28 @@ function inRange(at: string, range: RangeKey, now: number): boolean {
 
 // ------------------------------------------------------------------ 单行
 
-const LogLine = React.memo(function LogLine({
-  row,
-  active,
-  onSelect,
-}: {
-  row: LogRow;
-  active: boolean;
-  onSelect: (row: LogRow) => void;
-}) {
+const LogLine = React.memo(function LogLine({ row }: { row: LogRow }) {
   const meta = LEVEL_META[row.tone];
   const accountLabel =
     row.accountName ?? (row.accountId === null ? '系统' : `#${row.accountId}`);
 
   return (
-    <button
-      type="button"
-      onClick={() => onSelect(row)}
+    <div
       className={cn(
-        'flex w-full items-baseline gap-3 px-3.5 py-[5px] text-left font-mono text-[0.75rem] leading-[1.65] transition-colors duration-150',
-        'hover:bg-secondary/60 focus-visible:bg-secondary focus-visible:outline-none',
-        active && 'bg-secondary',
+        'flex w-full select-text items-baseline gap-3 px-3.5 py-[5px] text-left font-mono text-[0.75rem] leading-[1.65] transition-colors duration-150',
+        'hover:bg-secondary/60',
       )}
     >
       <span
-        className="tabular-nums shrink-0 select-none text-[0.6875rem] text-subtle-foreground"
+        className="tabular-nums shrink-0 text-[0.6875rem] text-subtle-foreground"
         title={formatDateTime(row.at)}
       >
         {formatClock(row.at)}
       </span>
-      <span className={cn('shrink-0 select-none text-[0.6875rem] font-semibold', meta.text)}>
+      <span
+        className={cn('shrink-0 text-[0.6875rem] font-semibold', meta.text)}
+        title={meta.label}
+      >
         {meta.short}
       </span>
       <span className="flex min-w-0 max-w-[230px] shrink-0 items-baseline gap-1 text-muted-foreground">
@@ -236,10 +212,10 @@ const LogLine = React.memo(function LogLine({
         <span className="shrink-0">{row.task}</span>
       </span>
       <span className="min-w-0 flex-1 break-words text-foreground">{row.message}</span>
-      <span className="tabular-nums shrink-0 select-none text-[0.6875rem] text-subtle-foreground">
+      <span className="tabular-nums shrink-0 text-[0.6875rem] text-subtle-foreground">
         {row.durationMs === null ? '' : formatDuration(row.durationMs)}
       </span>
-    </button>
+    </div>
   );
 });
 
@@ -394,7 +370,6 @@ export default function LogsPage() {
   const [paused, setPaused] = React.useState(false);
   const [atBottom, setAtBottom] = React.useState(true);
   const [clearedThrough, setClearedThrough] = React.useState(-1);
-  const [selected, setSelected] = React.useState<LogRow | null>(null);
 
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const programmatic = React.useRef(false);
@@ -793,14 +768,7 @@ export default function LogsPage() {
                     />
                   </div>
                 ) : (
-                  visible.map((row) => (
-                    <LogLine
-                      key={row.key}
-                      row={row}
-                      active={selected?.key === row.key}
-                      onSelect={setSelected}
-                    />
-                  ))
+                  visible.map((row) => <LogLine key={row.key} row={row} />)
                 )}
               </div>
 
@@ -980,34 +948,6 @@ export default function LogsPage() {
         </TabsContent>
       </Tabs>
 
-      {/* 单条详情 */}
-      <Dialog open={selected !== null} onOpenChange={(open) => (!open ? setSelected(null) : null)}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Badge variant={selected ? LEVEL_META[selected.tone].badge : 'outline'}>
-                {selected ? LEVEL_META[selected.tone].label : ''}
-              </Badge>
-              <span className="font-mono text-muted-foreground">{selected?.task}</span>
-            </DialogTitle>
-            <DialogDescription>
-              {selected ? formatDateTime(selected.at) : ''}
-              {selected?.accountName || selected?.accountId !== null
-                ? ` · ${selected?.accountName ?? `#${selected?.accountId}`}`
-                : ''}
-              {selected?.durationMs !== null && selected?.durationMs !== undefined
-                ? ` · 耗时 ${formatDuration(selected.durationMs)}`
-                : ''}
-            </DialogDescription>
-          </DialogHeader>
-          <pre className="tabular-nums max-h-[50vh] overflow-auto rounded-lg border border-border bg-secondary/60 p-3 font-mono text-foreground leading-relaxed whitespace-pre-wrap break-words">
-            {selected?.message ?? ''}
-          </pre>
-          <p className="text-subtle-foreground">
-            日志内容已在后端脱敏；Cookie / Token 不会出现在这里。
-          </p>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

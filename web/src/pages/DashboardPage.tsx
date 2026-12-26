@@ -25,6 +25,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { StatCard, StatGrid } from '@/components/StatCard';
 import { EmptyState } from '@/components/EmptyState';
 import { AccountAvatar } from '@/components/AccountAvatar';
+import { StatusPill, type StatusTone } from '@/components/StatusPill';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -106,6 +107,16 @@ function StatSkeleton({ count = 6 }: { count?: number }) {
   );
 }
 
+const RECENT_STATUS: Record<
+  LogEntry['status'],
+  { label: string; tone: StatusTone }
+> = {
+  success: { label: '执行成功', tone: 'success' },
+  failed: { label: '执行失败', tone: 'danger' },
+  skipped: { label: '已跳过', tone: 'neutral' },
+  info: { label: '信息', tone: 'info' },
+};
+
 function RecentRow({
   entry,
   accountName,
@@ -115,62 +126,36 @@ function RecentRow({
   accountName: string | null;
   accountFace?: string | null;
 }) {
-  const level =
-    entry.status === 'success'
-      ? 'text-success'
-      : entry.status === 'failed'
-        ? 'text-destructive'
-        : entry.status === 'skipped'
-          ? 'text-subtle-foreground'
-          : 'text-info';
-
-  const label =
-    entry.status === 'success'
-      ? '执行成功'
-      : entry.status === 'failed'
-        ? '执行失败'
-        : entry.status === 'skipped'
-          ? '已跳过'
-          : '信息';
+  const meta = RECENT_STATUS[entry.status];
 
   return (
-    <li className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-secondary/60">
-      <span
-        aria-hidden
-        className={cn(
-          'size-1.5 shrink-0 rounded-full',
-          entry.status === 'success'
-            ? 'bg-success'
-            : entry.status === 'failed'
-              ? 'bg-destructive'
-              : entry.status === 'skipped'
-                ? 'bg-subtle-foreground'
-                : 'bg-info',
-        )}
-      />
+    <article className="flex items-center gap-3 rounded-lg border border-border bg-card px-4 py-3 shadow-2xs transition-colors duration-150 hover:border-border-hover">
+      {entry.account_id !== null ? (
+        <AccountAvatar
+          name={accountName ?? `#${entry.account_id}`}
+          face={accountFace}
+          seed={entry.account_id}
+          size="sm"
+        />
+      ) : (
+        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-secondary text-subtle-foreground">
+          <Activity aria-hidden className="size-4" />
+        </span>
+      )}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          {entry.account_id !== null ? (
-            <AccountAvatar
-              name={accountName ?? `#${entry.account_id}`}
-              face={accountFace}
-              seed={entry.account_id}
-              size="xs"
-            />
-          ) : (
-            <span className="grid size-6 shrink-0 place-items-center rounded-full bg-secondary text-subtle-foreground">
-              <Activity aria-hidden className="size-3" />
-            </span>
-          )}
           <span className="truncate text-[0.8125rem] font-medium text-foreground">
             {accountName ?? (entry.account_id === null ? '系统' : `账号 #${entry.account_id}`)}
           </span>
-          <Badge variant="outline" className="shrink-0 font-mono text-[0.65625rem] text-muted-foreground">
+          <Badge
+            variant="outline"
+            className="shrink-0 font-mono text-[0.65625rem] text-muted-foreground"
+          >
             {entry.task_type}
           </Badge>
-          <span className={cn('shrink-0 text-[0.71875rem] font-medium', level)}>{label}</span>
+          <StatusPill tone={meta.tone}>{meta.label}</StatusPill>
         </div>
-        <p className="mt-0.5 truncate text-[0.75rem] text-muted-foreground" title={entry.message}>
+        <p className="mt-1 truncate text-[0.75rem] text-muted-foreground" title={entry.message}>
           {entry.message || '—'}
         </p>
       </div>
@@ -181,7 +166,7 @@ function RecentRow({
       >
         {formatRelative(entry.created_at)}
       </time>
-    </li>
+    </article>
   );
 }
 
@@ -483,67 +468,79 @@ export default function DashboardPage() {
         {/* 最近执行 */}
         <section
           aria-labelledby="recent-runs-heading"
-          className="flex flex-col overflow-hidden rounded-lg border border-border bg-card xl:col-span-2"
+          className="flex flex-col gap-3 xl:col-span-2"
         >
-          <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-            <h2 id="recent-runs-heading" className="text-pretty text-[0.875rem] font-semibold text-foreground">
+          <div className="flex items-center justify-between gap-3">
+            <h2
+              id="recent-runs-heading"
+              className="text-pretty text-[0.875rem] font-semibold text-foreground"
+            >
               最近执行
             </h2>
             <Button variant="ghost" size="sm" onClick={() => nav('/logs')}>
               全部日志
               <ArrowRight aria-hidden />
             </Button>
-          </header>
+          </div>
 
           {logsQuery.isPending && logs.length === 0 ? (
-            <div className="flex flex-col gap-2 p-4">
+            <div className="flex flex-col gap-2.5">
               {Array.from({ length: 5 }, (_, index) => (
-                <div key={index} className="flex items-center gap-3">
-                  <Skeleton className="size-6 rounded-full" />
-                  <Skeleton className="h-3.5 w-32" />
-                  <Skeleton className="h-3.5 flex-1" />
+                <div
+                  key={index}
+                  className="flex items-center gap-3 rounded-lg border border-border bg-card px-4 py-3 shadow-2xs"
+                >
+                  <Skeleton className="size-8 shrink-0 rounded-full" />
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <Skeleton className="h-3.5 w-40" />
+                    <Skeleton className="h-3 w-2/3" />
+                  </div>
                 </div>
               ))}
             </div>
           ) : logsQuery.error && logs.length === 0 ? (
-            <div className="p-4">
-              <EmptyState
-                tone="error"
-                size="compact"
-                title="最近执行加载失败"
-                description={errorMessage(logsQuery.error)}
-                action={
-                  <Button size="sm" variant="outline" onClick={() => void logsQuery.refetch()}>
-                    重试
-                  </Button>
-                }
-              />
-            </div>
+            <EmptyState
+              tone="error"
+              size="compact"
+              title="最近执行加载失败"
+              description={errorMessage(logsQuery.error)}
+              action={
+                <Button size="sm" variant="outline" onClick={() => void logsQuery.refetch()}>
+                  重试
+                </Button>
+              }
+            />
           ) : recentLogs.length === 0 ? (
-            <div className="p-4">
-              <EmptyState
-                size="compact"
-                title="暂无执行记录"
-                description="运行一次任务后，这里会显示每个账号的执行结果。"
-                action={
-                  <Button size="sm" onClick={() => void handleRunAll()} loading={runningAll}>
-                    <Play aria-hidden />
-                    立即执行
-                  </Button>
-                }
-              />
-            </div>
+            <EmptyState
+              size="compact"
+              title="暂无执行记录"
+              description="运行一次任务后，这里会显示每个账号的执行结果。"
+              action={
+                <Button size="sm" onClick={() => void handleRunAll()} loading={runningAll}>
+                  <Play aria-hidden />
+                  立即执行
+                </Button>
+              }
+            />
           ) : (
-            <ul className="divide-y divide-border">
+            <div className="flex flex-col gap-2.5">
               {recentLogs.map((entry) => (
                 <RecentRow
                   key={entry.id}
                   entry={entry}
-                  accountName={entry.account_id === null ? null : accountById.get(entry.account_id)?.name ?? null}
-                  accountFace={entry.account_id === null ? null : accountById.get(entry.account_id)?.face ?? null}
+                  accountName={
+                    entry.account_id === null
+                      ? null
+                      : (accountById.get(entry.account_id)?.name ?? null)
+                  }
+                  accountFace={
+                    entry.account_id === null
+                      ? null
+                      : (accountById.get(entry.account_id)?.face ?? null)
+                  }
                 />
               ))}
-            </ul>
+            </div>
           )}
         </section>
 

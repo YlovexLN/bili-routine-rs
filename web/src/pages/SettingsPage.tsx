@@ -157,6 +157,78 @@ const CREDENTIAL_FIELDS: readonly CredentialField[] = [
   },
 ];
 
+type NotifyPlainKey = 'telegram_chat_id' | 'milky_url' | 'milky_group_id' | 'milky_user_id';
+
+type NotifyFieldRef =
+  | { kind: 'credential'; key: NotifyCredentialKey }
+  | { kind: 'plain'; key: NotifyPlainKey };
+
+const NOTIFY_PLAIN_FIELDS: Record<
+  NotifyPlainKey,
+  { label: string; hint: string; placeholder?: string; errorKey?: string }
+> = {
+  telegram_chat_id: {
+    label: 'Chat ID',
+    hint: '接收消息的会话 ID，不是秘密',
+    placeholder: '如 123456789',
+  },
+  milky_url: {
+    label: '协议端地址',
+    hint: '协议端 HTTP 服务地址，例如 http://127.0.0.1:3000',
+    placeholder: 'http://127.0.0.1:3000',
+    errorKey: 'notify.milky_url',
+  },
+  milky_group_id: {
+    label: '群号',
+    hint: '推送到 QQ 群；与好友 QQ 号二选一',
+    placeholder: '群号，例如 123456789',
+    errorKey: 'notify.milky_target',
+  },
+  milky_user_id: {
+    label: '好友 QQ 号',
+    hint: '推送到私聊；与群号二选一',
+    placeholder: '好友 QQ 号',
+    errorKey: 'notify.milky_target',
+  },
+};
+
+/** 每个渠道一张卡；字段顺序即展示顺序，Milky 的四项必须连续。 */
+const NOTIFY_CHANNEL_GROUPS: readonly {
+  channel: string;
+  fields: readonly NotifyFieldRef[];
+}[] = [
+  {
+    channel: 'telegram',
+    fields: [
+      { kind: 'credential', key: 'telegram_bot_token' },
+      { kind: 'plain', key: 'telegram_chat_id' },
+    ],
+  },
+  { channel: 'wecom', fields: [{ kind: 'credential', key: 'wecom_webhook' }] },
+  { channel: 'dingtalk', fields: [{ kind: 'credential', key: 'dingtalk_webhook' }] },
+  { channel: 'bark', fields: [{ kind: 'credential', key: 'bark_url' }] },
+  { channel: 'pushplus', fields: [{ kind: 'credential', key: 'pushplus_token' }] },
+  { channel: 'serverchan', fields: [{ kind: 'credential', key: 'serverchan_sendkey' }] },
+  {
+    channel: 'webhook',
+    fields: [
+      { kind: 'credential', key: 'webhook_url' },
+      { kind: 'credential', key: 'webhook_token' },
+    ],
+  },
+  {
+    channel: 'milky',
+    fields: [
+      { kind: 'plain', key: 'milky_url' },
+      { kind: 'credential', key: 'milky_token' },
+      { kind: 'plain', key: 'milky_group_id' },
+      { kind: 'plain', key: 'milky_user_id' },
+    ],
+  },
+];
+
+const CREDENTIAL_FIELD_BY_KEY = new Map(CREDENTIAL_FIELDS.map((field) => [field.key, field]));
+
 // ------------------------------------------------------------------ 工具
 
 function parseChannels(raw: string): string[] {
@@ -267,6 +339,125 @@ function FormRow({
           </p>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+function NotifyChannelCard({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="flex flex-col overflow-hidden rounded-lg border border-border bg-card">
+      <header className="border-b border-border px-4 py-2.5">
+        <h3 className="text-[0.8125rem] font-semibold text-foreground">{title}</h3>
+      </header>
+      <div className="flex flex-col gap-3.5 px-4 py-3.5">{children}</div>
+    </section>
+  );
+}
+
+function CredentialFieldInput({
+  field,
+  stored,
+  draftValue,
+  onChange,
+}: {
+  field: CredentialField;
+  stored: string;
+  draftValue: string | undefined;
+  onChange: (value: string) => void;
+}) {
+  const configured = isConfigured(stored);
+  const cleared = draftValue === '';
+  const inputValue = draftValue ?? '';
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <Label htmlFor={`notify-${field.key}`} className="text-[0.78125rem] font-medium">
+          {field.label}
+        </Label>
+        {cleared ? (
+          <Badge variant="warning">将清空</Badge>
+        ) : configured ? (
+          <Badge variant="success">已配置</Badge>
+        ) : (
+          <Badge variant="secondary">未配置</Badge>
+        )}
+        {configured && !cleared ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto h-7 px-2"
+            onClick={() => onChange('')}
+          >
+            清空
+          </Button>
+        ) : null}
+      </div>
+      <Input
+        id={`notify-${field.key}`}
+        type="password"
+        autoComplete="off"
+        spellCheck={false}
+        value={inputValue}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={
+          cleared
+            ? '保存后将清空'
+            : configured
+              ? '已配置，留空表示不修改'
+              : field.placeholder
+        }
+        className="w-full font-mono text-[0.75rem]"
+      />
+      <p className="text-[0.6875rem] leading-relaxed text-muted-foreground">{field.hint}</p>
+    </div>
+  );
+}
+
+function PlainNotifyInput({
+  id,
+  label,
+  hint,
+  placeholder,
+  value,
+  error,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  placeholder?: string;
+  value: string;
+  error?: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor={id} className="text-[0.78125rem] font-medium">
+        {label}
+      </Label>
+      <Input
+        id={id}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+        className="w-full font-mono text-[0.75rem]"
+        spellCheck={false}
+        aria-invalid={Boolean(error)}
+      />
+      <p className="text-[0.6875rem] leading-relaxed text-muted-foreground">{hint}</p>
+      {error ? (
+        <p className="flex items-center gap-1 text-[0.6875rem] text-destructive">
+          <TriangleAlert aria-hidden className="size-3" />
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -1227,149 +1418,63 @@ export default function SettingsPage() {
             </div>
           </SectionCard>
 
-          <SectionCard
-            title="推送凭据"
-            icon={ShieldCheck}
-            description="已配置的凭据后端不回传明文，只显示「已配置」。留空表示不修改，点「清空」才会删除。"
-          >
-            {CREDENTIAL_FIELDS.map((field, index) => {
-              const stored = notify[field.key];
-              const draftValue = credentialDrafts[field.key];
-              const configured = isConfigured(stored);
-              const cleared = draftValue === '';
-              const inputValue = draftValue ?? '';
-              return (
-                <div key={field.key}>
-                  {index > 0 ? <Separator /> : null}
-                  <FormRow
-                    label={field.label}
-                    htmlFor={`notify-${field.key}`}
-                    hint={field.hint}
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Input
-                        id={`notify-${field.key}`}
-                        type="password"
-                        autoComplete="off"
-                        spellCheck={false}
-                        value={inputValue}
-                        onChange={(event) => setCredentialDraft(field.key, event.target.value)}
-                        placeholder={
-                          cleared
-                            ? '保存后将清空'
-                            : configured
-                              ? '已配置，留空表示不修改'
-                              : field.placeholder
-                        }
-                        className="w-full font-mono text-[0.75rem] sm:min-w-[12rem] sm:flex-1 sm:max-w-[22rem]"
+          <section aria-labelledby="notify-credentials-heading" className="flex flex-col gap-3">
+            <div className="flex items-start gap-2.5">
+              <ShieldCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+              <div className="min-w-0">
+                <h2
+                  id="notify-credentials-heading"
+                  className="text-pretty text-[0.875rem] font-semibold text-foreground"
+                >
+                  推送凭据
+                </h2>
+                <p className="mt-0.5 text-[0.75rem] leading-relaxed text-muted-foreground">
+                  已配置的凭据后端不回传明文，只显示「已配置」。留空表示不修改，点「清空」才会删除。
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
+              {NOTIFY_CHANNEL_GROUPS.map((group) => (
+                <NotifyChannelCard
+                  key={group.channel}
+                  title={CHANNEL_LABELS[group.channel] ?? group.channel}
+                >
+                  {group.fields.map((ref) => {
+                    if (ref.kind === 'credential') {
+                      const field = CREDENTIAL_FIELD_BY_KEY.get(ref.key);
+                      if (!field) return null;
+                      return (
+                        <CredentialFieldInput
+                          key={ref.key}
+                          field={field}
+                          stored={notify[ref.key]}
+                          draftValue={credentialDrafts[ref.key]}
+                          onChange={(value) => setCredentialDraft(ref.key, value)}
+                        />
+                      );
+                    }
+                    const meta = NOTIFY_PLAIN_FIELDS[ref.key];
+                    return (
+                      <PlainNotifyInput
+                        key={ref.key}
+                        id={`notify-${ref.key}`}
+                        label={meta.label}
+                        hint={meta.hint}
+                        placeholder={meta.placeholder}
+                        value={notify[ref.key]}
+                        error={meta.errorKey ? errors[meta.errorKey] : undefined}
+                        onChange={(value) => {
+                          patch((next) => {
+                            next.notify[ref.key] = value;
+                          });
+                        }}
                       />
-                      {cleared ? (
-                        <Badge variant="warning">将清空</Badge>
-                      ) : configured ? (
-                        <Badge variant="success">已配置</Badge>
-                      ) : (
-                        <Badge variant="secondary">未配置</Badge>
-                      )}
-                      {configured && !cleared ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setCredentialDraft(field.key, '')}
-                        >
-                          清空
-                        </Button>
-                      ) : null}
-                    </div>
-                  </FormRow>
-                </div>
-              );
-            })}
-            <Separator />
-            <FormRow
-              label="Telegram Chat ID"
-              htmlFor="telegram-chat-id"
-              hint="接收消息的会话 ID，不是秘密"
-            >
-              <Input
-                id="telegram-chat-id"
-                value={notify.telegram_chat_id}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  patch((next) => {
-                    next.notify.telegram_chat_id = value;
-                  });
-                }}
-                className="max-w-[16rem] font-mono text-[0.75rem]"
-                spellCheck={false}
-              />
-            </FormRow>
-            <Separator />
-            <FormRow
-              label="Milky 协议端地址"
-              htmlFor="milky-url"
-              hint="协议端 HTTP 服务地址，例如 http://127.0.0.1:3000"
-              error={errors['notify.milky_url']}
-            >
-              <Input
-                id="milky-url"
-                value={notify.milky_url}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  patch((next) => {
-                    next.notify.milky_url = value;
-                  });
-                }}
-                placeholder="http://127.0.0.1:3000"
-                className="max-w-[22rem] font-mono text-[0.75rem]"
-                spellCheck={false}
-                aria-invalid={Boolean(errors['notify.milky_url'])}
-              />
-            </FormRow>
-            <Separator />
-            <FormRow
-              label="Milky 群号"
-              htmlFor="milky-group-id"
-              hint="推送到 QQ 群；与好友 QQ 号二选一"
-              error={errors['notify.milky_target']}
-            >
-              <Input
-                id="milky-group-id"
-                value={notify.milky_group_id}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  patch((next) => {
-                    next.notify.milky_group_id = value;
-                  });
-                }}
-                placeholder="群号，例如 123456789"
-                className="max-w-[16rem] font-mono text-[0.75rem]"
-                spellCheck={false}
-                aria-invalid={Boolean(errors['notify.milky_target'])}
-              />
-            </FormRow>
-            <Separator />
-            <FormRow
-              label="Milky 好友 QQ 号"
-              htmlFor="milky-user-id"
-              hint="推送到私聊；与群号二选一"
-              error={errors['notify.milky_target']}
-            >
-              <Input
-                id="milky-user-id"
-                value={notify.milky_user_id}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  patch((next) => {
-                    next.notify.milky_user_id = value;
-                  });
-                }}
-                placeholder="好友 QQ 号"
-                className="max-w-[16rem] font-mono text-[0.75rem]"
-                spellCheck={false}
-                aria-invalid={Boolean(errors['notify.milky_target'])}
-              />
-            </FormRow>
-          </SectionCard>
+                    );
+                  })}
+                </NotifyChannelCard>
+              ))}
+            </div>
+          </section>
         </TabsContent>
 
         {/* -------------------------------------------------- 数据管理 */}
