@@ -441,7 +441,7 @@ impl Default for WebConfig {
 }
 
 /// MCP 服务设置（HTTP `/mcp`）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct McpConfig {
     /// 是否启用 `/mcp` 端点；开启前必须设置 WEBUI_TOKEN。
@@ -454,18 +454,6 @@ pub struct McpConfig {
     pub allow_account_toggle: bool,
     /// 允许删除账号（不可撤销）。
     pub allow_delete_account: bool,
-}
-
-impl Default for McpConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            allow_run_tasks: false,
-            allow_task_config: false,
-            allow_account_toggle: false,
-            allow_delete_account: false,
-        }
-    }
 }
 
 /// 调度设置。
