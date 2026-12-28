@@ -1,13 +1,11 @@
 # bili-routine-rs CI
 #
 # 检查项：
-#   1. AGENTS.md 存在，且 .agents/rules、.agents/checklists 非空
-#   2. LICENSE 存在且是 AGPL-3.0（含许可证标识与版本声明）
-#   3. 仓库内不存在真实密钥/凭据（只允许占位符）
-#   4. config.example.toml 存在、是合法 TOML，且不含密钥明文
-#   5. cargo fmt --check / clippy -D warnings / test
-#   6. 前端类型检查与构建
-#   7. Docker 镜像可构建 + 容器健康检查通过
+#   1. AGENTS.md / .agents 结构、LICENSE 与真实凭据（scripts/ci/check-agent-assets.sh）
+#   2. config.example.toml 合法、必需段与任务段齐全（cargo test 里的 selftests）
+#   3. cargo fmt --check / clippy -D warnings / test / release build
+#   4. 前端类型检查与构建
+#   5. Docker 镜像可构建 + 容器冒烟（scripts/ci/smoke-test-docker.sh）
 
 name: CI
 
@@ -28,108 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: AGENTS.md exists
-        run: |
-          test -f AGENTS.md || { echo "::error::缺少仓库根目录 AGENTS.md"; exit 1; }
-          grep -q '.agents/rules/' AGENTS.md || { echo "::error::AGENTS.md 必须用相对路径引用 .agents/rules/"; exit 1; }
-          grep -q '.agents/checklists/' AGENTS.md || { echo "::error::AGENTS.md 必须用相对路径引用 .agents/checklists/"; exit 1; }
-          for section in '常用命令' '安全' '许可证' 'Agent 工作流' '完成定义'; do
-            grep -q "$section" AGENTS.md || { echo "::error::AGENTS.md 缺少章节：$section"; exit 1; }
-          done
-
-      - name: .agents/rules and .agents/checklists are non-empty
-        run: |
-          for dir in .agents/rules .agents/checklists; do
-            test -d "$dir" || { echo "::error::缺少目录 $dir"; exit 1; }
-            count=$(find "$dir" -maxdepth 1 -name '*.md' -size +0 | wc -l)
-            test "$count" -ge 1 || { echo "::error::$dir 没有非空 Markdown 规则文件"; exit 1; }
-          done
-          for file in .agents/README.md .agents/rules/rust.md .agents/rules/security.md \
-                      .agents/rules/bilibili-api.md .agents/rules/license.md \
-                      .agents/rules/communication.md \
-                      .agents/prompts/implement-task.md \
-                      .agents/checklists/release.md .agents/checklists/security.md; do
-            test -s "$file" || { echo "::error::缺少或为空：$file"; exit 1; }
-          done
-
-      - name: LICENSE is AGPL-3.0
-        run: |
-          test -f LICENSE || { echo "::error::缺少 LICENSE"; exit 1; }
-          grep -q 'GNU AFFERO GENERAL PUBLIC LICENSE' LICENSE || { echo "::error::LICENSE 不是 AGPL 全文"; exit 1; }
-          grep -q 'Version 3' LICENSE || { echo "::error::LICENSE 缺少 Version 3 标识"; exit 1; }
-          grep -q 'GNU Affero General Public License' LICENSE || { echo "::error::LICENSE 缺少 AGPL 标识"; exit 1; }
-
-      - name: No real credentials committed
-        run: |
-          # 出现真实凭据特征即失败；示例值必须使用占位符
-          if grep -rInE 'SESSDATA=[0-9A-Za-z%_,]{16,}' --exclude-dir=.git . ; then
-            echo "::error::疑似真实 SESSDATA"; exit 1
-          fi
-          if grep -rInE 'bili_jct=[0-9a-f]{24,}' --exclude-dir=.git . ; then
-            echo "::error::疑似真实 bili_jct"; exit 1
-          fi
-          if git ls-files | grep -qE '(^|/)\.env$'; then
-            echo "::error::不允许提交 .env"; exit 1
-          fi
-          # 配置里只有占位/空值，真实密钥只走环境变量
-          if git ls-files | grep -qE '(^|/)config\.toml$'; then
-            echo "::error::config.toml 是本地运行时配置，不允许提交（只提交 config.example.toml）"; exit 1
-          fi
-          # 配置文件里不得出现 ENCRYPTION_KEY（它只能来自环境变量 / .env）
-          if grep -rInE '^\s*ENCRYPTION_KEY\s*=' --include='*.toml' --exclude-dir=.git --exclude-dir=target . ; then
-            echo "::error::配置文件里不得出现 ENCRYPTION_KEY，它只能来自环境变量"; exit 1
-          fi
-
-      - name: config.example.toml is valid
-        run: |
-          # ubuntu-latest 自带 python3（3.11+ 才有 tomllib）
-          test -f config.example.toml || { echo "::error::缺少 config.example.toml"; exit 1; }
-          python3 - <<'PY'
-          import tomllib
-          data = tomllib.load(open("config.example.toml", "rb"))
-          for key in ["web", "schedule", "network", "tasks", "notify"]:
-              if key not in data:
-                  raise SystemExit(f"::error::config.example.toml 缺少 [{key}] 段")
-          if data.get("web", {}).get("token", "") != "":
-              raise SystemExit("::error::config.example.toml 的 web.token 必须是空字符串")
-          raise SystemExit(0)
-          PY
-
-      - name: config.example.toml structure and task ids
-        run: |
-          # tomllib 会把 `8[web]` 这类下标误当成内联表达式放行，这里再兜一层：
-          # 非注释行必须形如 [表头] / [[数组表头]] / key = value
-          python3 - <<'PY'
-          import re
-          import sys
-
-          header = re.compile(r"^\s*\[\[?[A-Za-z0-9_.-]+\]\]?\s*(#.*)?$")
-          kv = re.compile(r"^\s*[A-Za-z0-9_-]+\s*=\s*\S.*$")
-          for lineno, line in enumerate(open("config.example.toml", encoding="utf-8"), 1):
-              stripped = line.strip()
-              if not stripped or stripped.startswith("#"):
-                  continue
-              if header.match(stripped) or kv.match(stripped):
-                  continue
-              print(f"::error file=config.example.toml,line={lineno}::无法识别的 TOML 行：{stripped}")
-              sys.exit(1)
-
-          import tomllib
-
-          data = tomllib.load(open("config.example.toml", "rb"))
-          expected = [
-              "daily", "live_medal", "vip_sign",
-              "vip_privilege", "manga", "silver2coin", "unfollow", "charge",
-          ]
-          tasks = data.get("tasks", {})
-          missing = [t for t in expected if t not in tasks]
-          if missing:
-              raise SystemExit("::error::config.example.toml 缺少任务段：" + ", ".join(missing))
-          extra = [t for t in tasks if t not in expected]
-          if extra:
-              raise SystemExit("::error::config.example.toml 有未登记的任务段：" + ", ".join(extra))
-          sys.exit(0)
-          PY
+      - name: Check agent assets, license and credentials
+        run: bash scripts/ci/check-agent-assets.sh
 
   test:
     name: fmt / clippy / test
@@ -219,37 +117,6 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Smoke test container (config/ + data/ volumes, no chown)
-        run: |
-          docker run -d --name bili-routine-rs-ci \
-            -p 18686:23386 \
-            -v ci-config:/config \
-            -v ci-data:/data \
-            -e WEBUI_TOKEN="ci-webui-token-placeholder" \
-            bili-routine-rs:ci
-          for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:18686/healthz; then
-              echo "容器健康"
-              break
-            fi
-            sleep 2
-          done
-          curl -fsS http://127.0.0.1:18686/api/health
-          # /config 与 /data 都是命名卷：首次启动已自动生成 config.toml、bili.db 与 encryption.key
-          docker cp bili-routine-rs-ci:/config/config.toml /tmp/bili-ci-config.toml
-          test -s /tmp/bili-ci-config.toml
-          docker cp bili-routine-rs-ci:/data/encryption.key /tmp/bili-ci-key
-          test -s /tmp/bili-ci-key
-          # 用容器内的令牌登录，走一次设置页保存，确认默认部署可写配置
-          TOKEN=$(docker inspect bili-routine-rs-ci --format '{{range .Config.Env}}{{println .}}{{end}}' | sed -n 's/^WEBUI_TOKEN=//p')
-          curl -s -c /tmp/bili-ci-cookies -X POST http://127.0.0.1:18686/auth \
-            -H 'Content-Type: application/json' -d "{\"token\":\"$TOKEN\"}" > /tmp/bili-ci-auth.json
-          CSRF=$(python3 -c 'import json;print(json.load(open("/tmp/bili-ci-auth.json"))["csrf"])')
-          curl -fsS -b /tmp/bili-ci-cookies http://127.0.0.1:18686/api/settings -o /tmp/bili-ci-settings.json
-          python3 -c 'import json; d=json.load(open("/tmp/bili-ci-settings.json"))["data"]["settings"]; json.dump(d, open("/tmp/bili-ci-body.json","w"))'
-          CODE=$(curl -s -o /dev/null -w '%{http_code}' -b /tmp/bili-ci-cookies -X POST http://127.0.0.1:18686/api/settings \
-            -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" --data-binary @/tmp/bili-ci-body.json)
-          test "$CODE" = "200"
-          docker logs bili-routine-rs-ci
-          docker rm -f bili-routine-rs-ci
-          docker volume rm -f ci-config ci-data
-          rm -f /tmp/bili-ci-config.toml /tmp/bili-ci-key /tmp/bili-ci-cookies /tmp/bili-ci-auth.json /tmp/bili-ci-settings.json /tmp/bili-ci-body.json
+        run: bash scripts/ci/smoke-test-docker.sh
+        env:
+          WEBUI_TOKEN: "ci-webui-token-placeholder"

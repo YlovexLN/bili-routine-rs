@@ -17,6 +17,12 @@ cargo run   # 首次启动自动生成 config/config.toml 与 data/encryption.ke
 - 测试与构建脚本都不需要联网（依赖已固定，见 `Cargo.lock`）。
 - `.vscode/` 里已备好 rust-analyzer 设置、构建/测试/运行任务与调试配置；调试用的 `ENCRYPTION_KEY` / `WEBUI_TOKEN`（可选）从**你自己的环境变量**读取，不会写进仓库；不设置 `ENCRYPTION_KEY` 时会自动生成到 `data/encryption.key`。
 - 在本机（Windows）构建与测试前，先按 [`team-build.md`](team-build.md) 设置本地工具链环境变量（`.tools/` 缓存、`rustup run stable-gnu`、`--offline`）。
+- CI 同款校验脚本可直接在仓库根运行：
+
+  ```bash
+  bash scripts/ci/check-agent-assets.sh   # AGENTS.md / .agents / LICENSE / 凭据扫描
+  bash scripts/ci/smoke-test-docker.sh    # 需要本地 Docker，镜像标签默认 bili-routine-rs:ci
+  ```
 
 ## 前端开发
 

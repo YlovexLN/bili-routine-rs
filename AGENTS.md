@@ -110,6 +110,7 @@
 ├── static/                   # 前端构建产物（提交进仓库，由 rust-embed 嵌入）
 ├── migrations/               # SQL 迁移（只追加）
 ├── tests/                    # 集成测试 crate（含本地 mock B 站服务端）
+├── scripts/ci/               # CI 与本地共用的校验脚本（不进镜像）
 ├── docs/                     # 团队协作文档（不进镜像）
 ├── config.example.toml       # 配置模板
 ├── .agents/                  # AI 代理资产（不进镜像）

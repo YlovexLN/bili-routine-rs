@@ -12,6 +12,7 @@ config
 encryption.key
 .agents
 docs
+scripts
 handoff.md
 PROJECT-CARDS.md
 .git
