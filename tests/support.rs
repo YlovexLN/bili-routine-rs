@@ -16,15 +16,13 @@ use bili_routine_rs::bilibili::BiliClient;
 use serde_json::{json, Value};
 
 /// 所有会被 [`EnvGuard`] 接管、测试运行期间必须处于已知状态的环境变量。
-const MANAGED_ENV: [&str; 8] = [
+const MANAGED_ENV: [&str; 6] = [
     "CONFIG_FILE",
     "ENCRYPTION_KEY",
     "WEBUI_TOKEN",
     "BIND_ADDR",
     "PORT",
-    "DB_PATH",
     "TZ",
-    "WEBUI_TOKEN",
 ];
 
 /// 测试用环境变量作用域：构造时清空并加锁，析构时恢复原值。

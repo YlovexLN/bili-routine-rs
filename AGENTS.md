@@ -17,7 +17,7 @@
 - 后端：Rust + Axum，提供 JSON API 与 SSE。
 - 前端：React 18 + TypeScript + Vite + Tailwind CSS v4 + shadcn/ui，构建产物嵌入二进制。
 - 部署：单二进制 / Docker Compose，宿主机 `23386` → 容器 `23386`。
-- 配置：主配置是工作目录下的 `config.toml`（首次启动自动生成），环境变量只做 Docker 覆盖；Cookie 密钥自动生成在数据目录 `encryption.key`，也可用 `ENCRYPTION_KEY` 覆盖。
+- 配置：持久化目录固定为 `config/`（配置 `config/config.toml`，首次启动自动生成）与 `data/`（`bili.db`、`encryption.key`）；环境变量只做 Docker 覆盖，Cookie 密钥可用 `ENCRYPTION_KEY` 覆盖。
 - 目标：低空闲内存（< 50MB RSS）、Cookie 加密存储、任务「先查后做」、日志脱敏。
 - 许可证：AGPL-3.0-only。
 
@@ -32,11 +32,11 @@
 7. 投币必须先查 `/x/web-interface/coin/today/exp`，再算投币数量；禁止重复投币、禁止超出每日上限或余额。详见 [bilibili-api.md](.agents/rules/bilibili-api.md)。
 8. 许可证为 AGPL-3.0-only。修改版本若通过网络向用户提供服务，必须履行 AGPL 第 13 条的源码提供义务。详见 [license.md](.agents/rules/license.md)。
 9. `.agents/` 与 `docs/` 不参与 Docker 镜像构建，不得包含任何真实密钥。
-10. 配置的唯一事实来源是 `config.toml` 与 `src/config.rs`。环境变量只用于 Docker 覆盖
-    `ENCRYPTION_KEY` / `WEBUI_TOKEN` / `BIND_ADDR` / `PORT` / `DB_PATH` / `TZ` / `CONFIG_FILE`；
+10. 配置的唯一事实来源是 `config/config.toml` 与 `src/config.rs`。环境变量只用于 Docker 覆盖
+    `ENCRYPTION_KEY` / `WEBUI_TOKEN` / `BIND_ADDR` / `PORT` / `TZ` / `CONFIG_FILE`；
     不要为新配置项新增环境变量。`RUST_LOG` 是运行期日志过滤开关（tracing 约定），不属于
-    `config.toml` 配置项，也不在「禁止新增环境变量」之列。
-11. Cookie 加密密钥默认首次启动自动生成在数据库同目录 `encryption.key`（Unix 权限 0600）并复用，可用环境变量 `ENCRYPTION_KEY` 覆盖；密钥绝不写进 `config.toml` / `config.example.toml`，`encryption.key` 不提交。
+    `config/config.toml` 配置项，也不在「禁止新增环境变量」之列。
+11. Cookie 加密密钥默认首次启动自动生成在数据目录 `data/encryption.key`（Unix 权限 0600）并复用，可用环境变量 `ENCRYPTION_KEY` 覆盖；密钥绝不写进 `config/config.toml` / `config.example.toml`，`data/` 不提交。
 12. `WEBUI_TOKEN` 是**可选**的。配置了就强制校验（≥8 字符），不配置则 WebUI 免登录；
     免登录只适合本机或可信内网，README 必须提示不要把这种实例暴露到公网。
 13. **前端不得虚构后端没有的能力**。UI 上不出现无法真正工作的按钮或数据。
@@ -54,7 +54,7 @@
 | 静态资源 | `rust-embed`（嵌入 `static/`） |
 | HTTP 客户端 | `reqwest` + `rustls` |
 | 数据库 | `rusqlite`（bundled SQLite，`PRAGMA user_version` 迁移） |
-| 配置 | `config.toml` + `toml` + `serde` |
+| 配置 | `config/config.toml` + `toml` + `serde` |
 | 调度 | `tokio-cron-scheduler`（5 段 Cron） |
 | 日志 | `tracing` + `tracing-subscriber` |
 | 错误 | `thiserror`（领域）+ `anyhow`（仅入口） |
@@ -84,7 +84,7 @@
 .
 ├── src/                      # Rust 主 crate
 │   ├── main.rs               # 入口：配置 → 存储 → 调度 → HTTP
-│   ├── config.rs             # 配置结构体 + 默认值 + 校验 + config.toml 读写（唯一事实来源）
+│   ├── config.rs             # 配置结构体 + 默认值 + 校验 + config/config.toml 读写（唯一事实来源）
 │   ├── crypto.rs             # Cookie 的 AEAD 加解密
 │   ├── error.rs              # AppError / Secret（脱敏包装）
 │   ├── redact.rs             # 日志脱敏
@@ -122,10 +122,10 @@
 
 从低到高（实现见 `src/config.rs` 的 `Settings::load` / `apply_env_overrides`）：
 
-1. **内置默认值** —— 各结构体的 `Default` 实现（端口 `23386`、`db_path = data/bili.db`、时区 `Asia/Shanghai`）。
-2. **`config.toml`** —— 路径由 `CONFIG_FILE` 决定，默认工作目录下的 `config.toml`；文件不存在则自动写入默认配置并继续使用默认值。
+1. **内置默认值** —— 各结构体的 `Default` 实现（端口 `23386`、时区 `Asia/Shanghai`）。
+2. **`config/config.toml`** —— 路径由 `CONFIG_FILE` 决定，默认工作目录下的 `config/config.toml`；文件不存在则自动写入默认配置并继续使用默认值。
    所有结构体都是 `#[serde(default)]`，字段可省略。WebUI 保存时**整份覆盖**该文件。
-3. **环境变量覆盖** —— 仅 `ENCRYPTION_KEY`、`WEBUI_TOKEN`、`BIND_ADDR`、`PORT`、`DB_PATH`、`TZ`、`CONFIG_FILE`。
+3. **环境变量覆盖** —— 仅 `ENCRYPTION_KEY`、`WEBUI_TOKEN`、`BIND_ADDR`、`PORT`、`TZ`、`CONFIG_FILE`。
    `PORT` 只替换 `web.bind` 的端口部分。
 
 ### 前端构建链路
@@ -167,7 +167,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-agent-assets.p
 本地运行：
 
 ```bash
-cargo run --release   # 首次启动自动生成 config.toml 与 data/encryption.key，默认 0.0.0.0:23386
+cargo run --release   # 首次启动自动生成 config/config.toml 与 data/encryption.key，默认 0.0.0.0:23386
 ```
 
 ## 规则索引
@@ -202,7 +202,7 @@ cargo run --release   # 首次启动自动生成 config.toml 与 data/encryption
 4. 每个阶段列出变更文件清单与验证命令。
 5. 提交前按 [.agents/checklists/security.md](.agents/checklists/security.md) 与
    [.agents/checklists/release.md](.agents/checklists/release.md) 自查。
-6. 不得提交真实密钥、Cookie、数据库文件、`data/` 内容、`.env`、`config.toml`。
+6. 不得提交真实密钥、Cookie、数据库文件、`data/` 内容、`.env`、`config/config.toml`。
 7. 小步提交：一次提交只做一件事，提交信息说明「为什么」。
 
 实现单个任务时用提示词模板：[.agents/prompts/implement-task.md](.agents/prompts/implement-task.md)。
@@ -218,11 +218,11 @@ cargo run --release   # 首次启动自动生成 config.toml 与 data/encryption
   `cargo test --workspace`、`cargo build --release`。
 - CI 的 `frontend` 任务通过：`pnpm exec tsc --noEmit`、`vite build`（不再校验 `static/` diff；Docker 镜像会现场构建前端）。
 - Docker 镜像可构建；`docker compose up -d` 后 <http://localhost:23386> 可打开 WebUI。
-- 扫码登录后重启容器，账号仍在（数据在默认命名卷 `bili-routine-rs-data` 的 `/data/bili.db`）。
-- 配置改动能通过 WebUI 保存并热生效（写 `config.toml`，Cron 与任务开关立即生效）。
+- 扫码登录后重启容器，账号仍在（数据在挂载目录 `data/bili.db`，容器内 `/data/bili.db`）。
+- 配置改动能通过 WebUI 保存并热生效（写 `config/config.toml`，Cron 与任务开关立即生效）。
 - **所有页面在 Light / Dark 两套主题下都验证过**，无颜色错乱、无对比度不足。
 - 移动端（≤640px）布局可用：侧边栏抽屉、表格可横向滚动或切卡片。
 - 日志与数据库中没有明文 Cookie。
-- `config.toml` 与 `config.example.toml` 中不含任何真实密钥。
+- `config/config.toml` 与 `config.example.toml` 中不含任何真实密钥。
 - `LICENSE` 为 AGPL-3.0 全文；README 含 AGPL 说明与免责声明。
 - 新增或修改的行为都有对应测试。

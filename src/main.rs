@@ -52,7 +52,7 @@ async fn main() -> anyhow::Result<()> {
 
     let crypto = Arc::new(CryptoKey::from_hex(&settings.encryption_key_hex)?);
     let store = Arc::new(
-        Store::open(&settings.db_path)
+        Store::open(settings.db_path())
             .with_context(|| format!("打开数据库失败：{}", settings.db_path_display()))?,
     );
     let bus = EventBus::default();

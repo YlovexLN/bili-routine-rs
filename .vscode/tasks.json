@@ -37,7 +37,6 @@
                     // 本机调试用占位符：请自行替换成真实值，且不要提交
                     "ENCRYPTION_KEY": "${env:ENCRYPTION_KEY}",
                     "WEBUI_TOKEN": "${env:WEBUI_TOKEN}",
-                    "DB_PATH": "${workspaceFolder}/data/bili.db",
                     "BIND_ADDR": "127.0.0.1:23386",
                     "TZ": "Asia/Shanghai",
                     "RUST_LOG": "info"
@@ -46,9 +45,9 @@
             "problemMatcher": []
         },
         {
-            "label": "docker compose up (build)",
+            "label": "docker compose up",
             "type": "shell",
-            "command": "docker compose up -d --build",
+            "command": "docker compose up -d",
             "problemMatcher": []
         },
         {

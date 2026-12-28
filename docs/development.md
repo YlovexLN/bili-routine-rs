@@ -6,7 +6,7 @@
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo run   # 首次启动自动生成 config.toml 与 data/encryption.key，默认监听 0.0.0.0:23386
+cargo run   # 首次启动自动生成 config/config.toml 与 data/encryption.key，默认监听 0.0.0.0:23386
 ```
 
 目录结构与编码规范见 [`AGENTS.md`](../AGENTS.md)。
@@ -15,7 +15,7 @@ cargo run   # 首次启动自动生成 config.toml 与 data/encryption.key，默
 - 单元测试在各自模块内（`#[cfg(test)] mod tests`）与 `src/selftests/`。
 - 前端产物在 `static/`，由 Vite 生成；依赖清单见 `web/package.json` 与 `web/pnpm-lock.yaml`。
 - 测试与构建脚本都不需要联网（依赖已固定，见 `Cargo.lock`）。
-- `.vscode/` 里已备好 rust-analyzer 设置、构建/测试/运行任务与调试配置；调试用的 `ENCRYPTION_KEY` / `WEBUI_TOKEN`（可选）从**你自己的环境变量**读取，不会写进仓库；不设置 `ENCRYPTION_KEY` 时会自动生成到数据库同目录 `encryption.key`。
+- `.vscode/` 里已备好 rust-analyzer 设置、构建/测试/运行任务与调试配置；调试用的 `ENCRYPTION_KEY` / `WEBUI_TOKEN`（可选）从**你自己的环境变量**读取，不会写进仓库；不设置 `ENCRYPTION_KEY` 时会自动生成到 `data/encryption.key`。
 - 在本机（Windows）构建与测试前，先按 [`team-build.md`](team-build.md) 设置本地工具链环境变量（`.tools/` 缓存、`rustup run stable-gnu`、`--offline`）。
 - 本地自检 Agent 资产（等价于 CI 的 `agent-assets` 任务）：
 

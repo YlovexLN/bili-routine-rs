@@ -10,7 +10,7 @@
 | 已配置 | `true` | 接受 `Authorization: Bearer <token>`、`X-Webui-Token: <token>` 或登录会话；无凭据返回 401 |
 | 已配置 | `false` | 仅接受登录会话；Bearer / X-Webui-Token 返回 403 `forbidden`，提示到设置页开启 |
 
-- **开启 API 必须已设置 `web.token`（至少 8 个字符）**：WebUI 保存时会校验，`config.toml` 启动时也会校验并拒绝启动。
+- **开启 API 必须已设置 `web.token`（至少 8 个字符）**：WebUI 保存时会校验，`config/config.toml` 启动时也会校验并拒绝启动。
 - 关闭 API 不会影响浏览器里已登录的 WebUI 会话，因此页面本身仍可正常使用。
 - `/api/logs/stream`（SSE）同样受开关与认证约束。
 
@@ -40,7 +40,7 @@ curl -H "Authorization: Bearer $WEBUI_TOKEN" http://localhost:23386/api/accounts
 | GET | `/api/logs/runs?limit=50` | 最近运行记录（含触发方式、状态与耗时 `duration_ms`） |
 | GET | `/api/tasks/status` | 调度状态（含 `running_tasks`：每账号正在运行的任务，`null` 表示整轮）+ 各账号今日任务完成情况 |
 | GET | `/api/settings` | 读取整份配置（含 `web.api_enabled`） |
-| POST | `/api/settings` | 保存整份配置（写 `config.toml`） |
+| POST | `/api/settings` | 保存整份配置（写 `config/config.toml`） |
 | GET | `/api/tasks/:id` | 读取单个任务的配置 |
 | POST | `/api/tasks/:id` | 只更新单个任务的配置片段（字段可省略） |
 

@@ -5,7 +5,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [deploy.md](deploy.md) | Docker 部署、首次启动、Cron、备份、镜像体积、部署常见问题 |
-| [configuration.md](configuration.md) | 环境变量、`config.toml` 全量配置表、推送渠道、热生效规则 |
+| [configuration.md](configuration.md) | 环境变量、`config/config.toml` 全量配置表、推送渠道、热生效规则 |
 | [features.md](features.md) | 任务清单与实现状态、各任务保护边界（充电/取关/银瓜子/大会员权益/粉丝牌） |
 | [usage.md](usage.md) | WebUI 使用、扫码登录、粉丝牌名单、系统设置、使用常见问题 |
 | [api.md](api.md) | HTTP API 认证、API 开关、端点表、CSRF 与 curl 示例 |

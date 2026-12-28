@@ -8,7 +8,7 @@
 
 1. 设置 `WEBUI_TOKEN`（至少 8 个字符），例如在 `.env` 或容器环境变量中配置；
 2. 打开 WebUI 的「系统设置 → MCP」，打开「启用 MCP 服务」；未配置 `WEBUI_TOKEN` 时该开关禁用，
-   在 `config.toml` 中直接写 `mcp.enabled = true` 会在启动 / 保存时报错；
+   在 `config/config.toml` 中直接写 `mcp.enabled = true` 会在启动 / 保存时报错；
 3. 需要写操作时按类别打开对应权限开关（默认全部关闭，只提供只读工具）；
 4. 在 MCP 客户端中配置端点 `http://<host>:23386/mcp` 与请求头
    `Authorization: Bearer <WEBUI_TOKEN>`。
@@ -58,7 +58,7 @@
 
 ## 权限边界
 
-- MCP 工具**不能**修改 `[mcp]` 开关、`web.token`、`web.bind` 等配置，权限只能在 WebUI 或 `config.toml` 中修改；
+- MCP 工具**不能**修改 `[mcp]` 开关、`web.token`、`web.bind` 等配置，权限只能在 WebUI 或 `config/config.toml` 中修改；
 - 任何工具都不返回 Cookie、`ENCRYPTION_KEY`、`WEBUI_TOKEN` 等凭据；
 - `get_settings` 返回的配置中凭据与令牌均为 `__KEEP__` 占位符；
 - 错误信息经过脱敏，不会回显敏感值。

@@ -66,9 +66,9 @@
 
 ## 禁止
 
-- 提交真实 Cookie、`ENCRYPTION_KEY`、`WEBUI_TOKEN`、`qrcode_key`、数据库文件、`data/` 目录、`config.toml`。
-- 把真实密钥写进 `config.toml` / `config.example.toml` / `encryption.key`（密钥由程序自动生成或环境变量覆盖）。
-- 为新的可配置项新增环境变量（配置只走 `config.toml`）。
+- 提交真实 Cookie、`ENCRYPTION_KEY`、`WEBUI_TOKEN`、`qrcode_key`、数据库文件、`data/` 目录、`config/config.toml`。
+- 把真实密钥写进 `config/config.toml` / `config.example.toml` / `encryption.key`（密钥由程序自动生成或环境变量覆盖）。
+- 为新的可配置项新增环境变量（配置只走 `config/config.toml`）。
 - 使用 `unwrap()` / `expect()` 处理外部输入。
 - 为了让测试通过而放宽校验或删除断言。
 - 一次性提交多个不相关的大改动。

@@ -5,9 +5,9 @@
 ## 1. 凭据加密
 
 - Cookie 必须以 AEAD（`chacha20poly1305`）加密后写入 SQLite 的 `accounts.cookie_encrypted`。
-- 密钥默认首次启动自动生成在数据库同目录的 `encryption.key`（64 位十六进制 = 32 字节，Unix 权限 0600）并持久化复用；也可用环境变量 `ENCRYPTION_KEY` 覆盖（优先级更高）。
+- 密钥默认首次启动自动生成在数据目录的 `data/encryption.key`（64 位十六进制 = 32 字节，Unix 权限 0600）并持久化复用；也可用环境变量 `ENCRYPTION_KEY` 覆盖（优先级更高）。
 - 密钥文件内容非法（非 64 位十六进制）、写入失败或环境变量格式错误时**拒绝启动**。
-- 密钥**不写进配置文件**：`config.toml` 和 `config.example.toml` 里**不得**出现 `ENCRYPTION_KEY`
+- 密钥**不写进配置文件**：`config/config.toml` 和 `config.example.toml` 里**不得**出现 `ENCRYPTION_KEY`
   （`Settings` 的该字段带 `#[serde(skip)]`，`Settings::save()` 不会写回）。
 - `encryption.key` 与 `.env` 一样不进 git（`.gitignore` 覆盖）。
 - 密文格式：`base64(0x01 || nonce(12) || ciphertext+tag)`，带 AAD `bili-routine-rs/cookie/v1`。
@@ -52,7 +52,7 @@
 | `qrcode_key` | 8–64 位 `[A-Za-z0-9_-]`，一次性使用 |
 | 静态资源路径 | `sanitize_asset_path()`：拒绝 `..`、`/` 开头、反斜杠、非白名单字符 |
 | 配置 / 任务页 JSON | `Settings::validate()` + `validate_cron()`；未知任务 id 返回 404 |
-| 配置文件 `config.toml` | 解析失败直接拒绝启动或返回 400，不静默忽略坏配置 |
+| 配置文件 `config/config.toml` | 解析失败直接拒绝启动或返回 400，不静默忽略坏配置 |
 | 请求体大小 | 全局 `DefaultBodyLimit` 64 KiB |
 
 ## 5. 密钥管理
@@ -60,8 +60,8 @@
 - 密钥默认来自数据目录的 `encryption.key`（自动生成，不进 git），也允许环境变量 `ENCRYPTION_KEY` 覆盖。
 - 不得写进代码、日志、数据库、配置文件、CI 输出、issue、截图。
 - `.env.example` 只能是占位符或留空注释，例如 `# ENCRYPTION_KEY=`（不要求用户填写）。
-- `config.toml` 与 `config.example.toml` 中不得出现真实密钥；`config.toml` 与 `encryption.key` 本身不进 git。
-- 推送凭据（telegram / bark / serverchan 等）只放 `config.toml`，模板里一律留空。
+- `config/config.toml` 与 `config.example.toml` 中不得出现真实密钥；`config/config.toml` 与 `encryption.key` 本身不进 git。
+- 推送凭据（telegram / bark / serverchan 等）只放 `config/config.toml`，模板里一律留空。
 - CI 中的测试密钥必须是明显占位符（如 `ci-webui-token-placeholder-000`）。
 
 ## 6. 容器与网络

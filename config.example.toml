@@ -1,9 +1,7 @@
-# bili-routine-rs 配置模板。首次启动会自动生成 config.toml，本文件仅作参考/手动复制用。
-# WebUI 保存会整份覆盖 config.toml；字段与 src/config.rs 一一对应，省略的键回落默认值。
-# 密钥不在本文件里：默认自动生成在数据库同目录 encryption.key，可用 ENCRYPTION_KEY 覆盖。
+# bili-routine-rs 配置模板。首次启动会自动生成 config/config.toml，本文件仅作参考/手动复制用。
+# WebUI 保存会整份覆盖 config/config.toml；字段与 src/config.rs 一一对应，省略的键回落默认值。
+# 持久化目录固定：配置在 config/，数据（bili.db、encryption.key）在同级 data/，不提供配置项修改。
 
-# SQLite 路径（相对工作目录；容器内由 DB_PATH 覆盖为 /data/bili.db）
-db_path = "data/bili.db"
 
 # IANA 时区，决定 Cron 与日志时间（容器内通常由 TZ 覆盖）
 timezone = "Asia/Shanghai"

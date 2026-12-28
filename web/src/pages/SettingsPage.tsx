@@ -1312,16 +1312,6 @@ export default function SettingsPage() {
                 </div>
               ) : null}
             </FormRow>
-            <Separator />
-            <FormRow label="数据库路径" htmlFor="db-path" hint="只读，如需修改请编辑 config.toml 或设置 DB_PATH 后重启">
-              <Input
-                id="db-path"
-                value={settings.db_path}
-                readOnly
-                disabled
-                className="max-w-[20rem] font-mono text-[0.75rem]"
-              />
-            </FormRow>
           </SectionCard>
 
           <SectionCard

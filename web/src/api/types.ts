@@ -421,7 +421,6 @@ export interface McpConfig {
 }
 
 export interface Settings {
-  db_path: string;
   timezone: string;
   web: WebConfig;
   schedule: ScheduleConfig;

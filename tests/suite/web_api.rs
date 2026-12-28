@@ -649,11 +649,11 @@ async fn sse_stream_does_not_block_tasks() {
 
 // ---------------------------------------------------------------- config.toml 相关
 
-/// 环境变量作用域：把 `CONFIG_FILE` 指到一个不存在的路径，密钥走环境变量。
+/// 环境变量作用域：把 `CONFIG_FILE` 指到 `<tmp>/config/config.toml`（尚不存在），密钥走环境变量。
 ///
-/// 等价于「首次启动、本机还没有 config.toml」，且不会读写仓库里真实的 config.toml。
+/// 等价于「首次启动、本机还没有 config.toml」，且不会读写仓库里真实的配置。
 fn isolated_env(dir: &tempfile::TempDir, token: Option<&str>) -> EnvGuard {
-    let config_file = dir.path().join("absent.toml").display().to_string();
+    let config_file = dir.path().join("config/config.toml").display().to_string();
     let mut vars = vec![
         ("CONFIG_FILE", config_file),
         ("ENCRYPTION_KEY", EnvGuard::test_encryption_key()),
@@ -677,9 +677,9 @@ async fn starts_with_defaults_when_config_toml_is_absent() {
     assert!(!settings.token_required());
     assert_eq!(settings.schedule.cron, "0 9 * * *");
     assert!(settings.schedule.enabled);
-    assert!(settings.db_path.ends_with("bili.db"));
+    assert!(settings.db_path().ends_with("bili.db"));
     // 首次启动会自动把默认配置写到 CONFIG_FILE 指向的位置
-    assert!(dir.path().join("absent.toml").exists());
+    assert!(dir.path().join("config/config.toml").exists());
 
     // 免登录：未带任何凭据也能直接访问受保护接口
     let app = build_with(&mock, &dir, "");
@@ -729,12 +729,8 @@ async fn missing_config_file_plus_env_webui_token_is_enforced() {
 #[tokio::test]
 async fn first_start_generates_config_and_encryption_key() {
     let dir = bili_routine_rs_tests::support::project_temp_dir("t");
-    let config_file = dir.path().join("cfg/config.toml");
-    let db_path = dir.path().join("data/bili.db");
-    let _env = EnvGuard::with_vars(vec![
-        ("CONFIG_FILE", config_file.display().to_string()),
-        ("DB_PATH", db_path.display().to_string()),
-    ]);
+    let config_file = dir.path().join("config/config.toml");
+    let _env = EnvGuard::with_vars(vec![("CONFIG_FILE", config_file.display().to_string())]);
 
     let settings = Settings::load().expect("load");
     assert!(config_file.exists(), "首次启动应生成 config.toml");
@@ -756,7 +752,8 @@ async fn first_start_generates_config_and_encryption_key() {
     // 自动生成的配置可被再次解析，且不包含密钥
     let raw = std::fs::read_to_string(&config_file).expect("read config");
     assert!(!raw.contains(&settings.encryption_key_hex));
-    assert!(raw.contains("db_path"));
+    // 数据目录固定为 config/ 同级的 data/，不再写进配置文件
+    assert!(!raw.contains("db_path"));
 }
 
 #[tokio::test]
@@ -765,11 +762,7 @@ async fn env_encryption_key_takes_precedence_over_key_file() {
     let _env = EnvGuard::with_vars(vec![
         (
             "CONFIG_FILE",
-            dir.path().join("config.toml").display().to_string(),
-        ),
-        (
-            "DB_PATH",
-            dir.path().join("data/bili.db").display().to_string(),
+            dir.path().join("config/config.toml").display().to_string(),
         ),
         ("ENCRYPTION_KEY", EnvGuard::test_encryption_key()),
     ]);
@@ -780,7 +773,7 @@ async fn env_encryption_key_takes_precedence_over_key_file() {
         !dir.path().join("data/encryption.key").exists(),
         "环境变量提供密钥时不应创建密钥文件"
     );
-    assert!(dir.path().join("config.toml").exists());
+    assert!(dir.path().join("config/config.toml").exists());
 }
 
 #[tokio::test]
@@ -789,13 +782,10 @@ async fn invalid_key_file_is_rejected_without_leaking_content() {
     let data = dir.path().join("data");
     std::fs::create_dir_all(&data).expect("mkdir");
     std::fs::write(data.join("encryption.key"), "not-a-valid-key").expect("write key");
-    let _env = EnvGuard::with_vars(vec![
-        (
-            "CONFIG_FILE",
-            dir.path().join("config.toml").display().to_string(),
-        ),
-        ("DB_PATH", data.join("bili.db").display().to_string()),
-    ]);
+    let _env = EnvGuard::with_vars(vec![(
+        "CONFIG_FILE",
+        dir.path().join("config/config.toml").display().to_string(),
+    )]);
 
     let err = Settings::load().expect_err("invalid key file must fail");
     let text = err.to_string();

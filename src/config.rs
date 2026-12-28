@@ -1,9 +1,13 @@
-//! 运行期配置：以 `config.toml` 为唯一真实来源。
+//! 运行期配置：以 `config/config.toml` 为唯一真实来源。
+//!
+//! 持久化目录固定，不提供配置项修改：
+//! * 配置：`config/config.toml`（容器内 `/config/config.toml`）
+//! * 数据：与配置目录同级的 `data/`，存放 `bili.db` 与 `encryption.key`
 //!
 //! 优先级（后者覆盖前者）：
-//! 1. 内置默认值（端口 23386、DB 相对路径等）
+//! 1. 内置默认值（端口 23386 等）
 //! 2. `config.toml`（WebUI 设置页写入的也是它）
-//! 3. 环境变量（仅用于 Docker 部署覆盖，见 [`Settings::from_env_overrides`]）
+//! 3. 环境变量（仅用于 Docker 部署覆盖，见 [`Settings::apply_env_overrides`]）
 //!
 //! `ENCRYPTION_KEY` 是唯一不写进 `config.toml` 的秘密：留在环境变量里，
 //! 避免明文密钥随配置文件一起被提交。
@@ -15,9 +19,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 
-pub const DEFAULT_DB_PATH: &str = "data/bili.db";
+/// 配置目录（容器内 `/config`）。
+pub const CONFIG_DIR: &str = "config";
+/// 数据目录（容器内 `/data`）：数据库与加密密钥都固定放这里。
+pub const DATA_DIR: &str = "data";
+/// 数据目录下的数据库文件名。
+pub const DB_FILE_NAME: &str = "bili.db";
+/// 默认配置文件：`config/config.toml`（可用 `CONFIG_FILE` 覆盖）。
+pub const DEFAULT_CONFIG_FILE: &str = "config/config.toml";
 pub const DEFAULT_PORT: u16 = 23386;
-pub const DEFAULT_CONFIG_FILE: &str = "config.toml";
 /// B 站每日投币硬上限（每日投币经验 50、每枚 10 经验）。
 pub const MAX_DAILY_COINS: u32 = 5;
 
@@ -538,7 +548,6 @@ pub struct NotifyConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub db_path: PathBuf,
     pub timezone: String,
     pub web: WebConfig,
     pub schedule: ScheduleConfig,
@@ -554,7 +563,6 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            db_path: PathBuf::from(DEFAULT_DB_PATH),
             timezone: "Asia/Shanghai".to_string(),
             web: WebConfig::default(),
             schedule: ScheduleConfig::default(),
@@ -630,9 +638,6 @@ impl Settings {
                 .unwrap_or_else(|| "0.0.0.0".to_string());
             self.web.bind = format!("{host}:{v}");
         }
-        if let Some(v) = env_str("DB_PATH")? {
-            self.db_path = PathBuf::from(v);
-        }
         if let Some(v) = env_str("TZ")? {
             self.timezone = v;
         }
@@ -650,8 +655,8 @@ impl Settings {
         let body = toml::to_string_pretty(self)
             .map_err(|e| AppError::Config(format!("序列化配置失败：{e}")))?;
         let header = "# bili-routine-rs 配置文件（WebUI 保存会覆盖本文件）\n\
-                      # 注意：Cookie 加密密钥不在本文件里；默认自动生成在数据库同目录的 encryption.key，\n\
-                      # 也可以用环境变量 ENCRYPTION_KEY 覆盖。\n\n";
+                      # 数据目录固定为同级的 data/（数据库 bili.db 与密钥 encryption.key）。\n\
+                      # Cookie 加密密钥不在本文件里，也可用环境变量 ENCRYPTION_KEY 覆盖。\n\n";
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent).ok();
@@ -661,15 +666,14 @@ impl Settings {
             .map_err(|e| AppError::Config(format!("写入 {} 失败：{e}", path.display())))
     }
 
+    /// 数据库文件路径：固定为数据目录下的 `bili.db`。
+    pub fn db_path(&self) -> PathBuf {
+        data_dir().join(DB_FILE_NAME)
+    }
+
     /// 加密密钥文件路径：与数据库放在同一目录，方便一起备份。
     pub fn encryption_key_path(&self) -> PathBuf {
-        let dir = self
-            .db_path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(std::path::Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."));
-        dir.join("encryption.key")
+        data_dir().join("encryption.key")
     }
 
     /// 确保有可用的 Cookie 加密密钥：
@@ -711,7 +715,7 @@ impl Settings {
     }
 
     pub fn db_path_display(&self) -> String {
-        self.db_path.display().to_string()
+        self.db_path().display().to_string()
     }
 
     /// 是否启用了 WebUI 令牌校验。
@@ -804,11 +808,26 @@ impl Settings {
     }
 }
 
-/// 配置文件路径：`CONFIG_FILE` 环境变量优先，否则当前目录的 `config.toml`。
+/// 配置文件路径：`CONFIG_FILE` 环境变量优先，否则工作目录下的 `config/config.toml`。
 pub fn config_path() -> PathBuf {
     match std::env::var("CONFIG_FILE") {
         Ok(v) if !v.trim().is_empty() => PathBuf::from(v),
         _ => PathBuf::from(DEFAULT_CONFIG_FILE),
+    }
+}
+
+/// 数据目录：固定为配置文件所在目录的同级 `data/`，不提供配置项修改。
+///
+/// 默认 `config/config.toml` → `data/`；容器内 `/config/config.toml` → `/data/`。
+pub fn data_dir() -> PathBuf {
+    let config = config_path();
+    let config_dir = config.parent().filter(|p| !p.as_os_str().is_empty());
+    match config_dir {
+        Some(dir) => match dir.parent() {
+            Some(base) if !base.as_os_str().is_empty() => base.join(DATA_DIR),
+            _ => PathBuf::from(DATA_DIR),
+        },
+        None => PathBuf::from(DATA_DIR),
     }
 }
 
@@ -899,7 +918,7 @@ mod tests {
         assert!(s.web.token.is_empty());
         assert!(!s.token_required());
         assert!(!s.web.api_enabled);
-        assert_eq!(s.db_path, PathBuf::from("data/bili.db"));
+        assert!(s.db_path().ends_with("data/bili.db"));
     }
 
     #[test]

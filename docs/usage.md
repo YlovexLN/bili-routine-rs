@@ -2,7 +2,7 @@
 
 ## 在 WebUI 里配置任务
 
-任务不再靠一堆 `ENABLE_*` 环境变量，而是集中在 `config.toml` 的 `[tasks.<id>]` 段，WebUI 提供了图形化入口：
+任务不再靠一堆 `ENABLE_*` 环境变量，而是集中在 `config/config.toml` 的 `[tasks.<id>]` 段，WebUI 提供了图形化入口：
 
 | 页面 | 作用 |
 | --- | --- |
@@ -10,7 +10,7 @@
 | `/schedule` | 任务调度：定时开关、Cron、并发数、失败重试、任务间隔与时区 |
 | `/settings` | 系统设置：外观主题、语言、默认参数、粉丝牌名单、通知、数据管理、系统信息（WebUI 令牌、HTTP API 开关） |
 
-8 个任务 id（= `config.toml` 里的段名 = `/api/tasks/:id` 的 `:id`），都在 `/tasks` 页以行内开关 + 展开行配置：
+8 个任务 id（= `config/config.toml` 里的段名 = `/api/tasks/:id` 的 `:id`），都在 `/tasks` 页以行内开关 + 展开行配置：
 
 | id | 名称 | 默认 |
 | --- | --- | --- |
@@ -23,15 +23,15 @@
 | `unfollow` | 批量取关 | **关** |
 | `charge` | B 币券充电 | **关** |
 
-保存后立即写入 `config.toml` 并热生效，**不需要重启容器**：
+保存后立即写入 `config/config.toml` 并热生效，**不需要重启容器**：
 
 - 任务开关、观看时长等参数：下一次运行就按新值执行；
 - Cron / 是否启用调度：保存后立刻重载调度器；
-- 监听地址（`web.bind`）与数据库路径（`db_path`）：需要重启容器才生效。
+- 监听地址（`web.bind`）与 `timezone`：需要重启容器才生效。
 
 任务行的「运行」只运行该任务（作用于全部启用账号，仍会先做登录检查），不会触发其它任务；页面右上角的「全部运行」才会按顺序跑完整一轮。正在运行的任务会在对应行显示「运行中」。
 
-> 也可以不用 WebUI，直接编辑 `config.toml`；默认在命名卷 `bili-routine-rs-data` 内（容器内 `/data/config.toml`），首次启动自动生成，WebUI 保存会直接写回该卷。若改用绑定挂载则是宿主机 `./data/config.toml`。直接编辑后需要重启容器（或经 WebUI 再保存一次）才热生效。
+> 也可以不用 WebUI，直接编辑 `config/config.toml`（容器内 `/config/config.toml`，宿主机 `./config/config.toml`）；首次启动自动生成，WebUI 保存会直接写回同一个文件。直接编辑后需要重启容器（或经 WebUI 再保存一次）才热生效。
 
 ## 扫码登录步骤（细节）
 
@@ -85,7 +85,7 @@ A：程序先查今日投币经验（每枚 10 经验、每日上限 50），再
 **Q：投币提示 `-403 账号异常,操作失败`？**
 A：该错误通常不是登录过期，而是请求缺少有效的浏览器设备指纹（`buvid3`/`buvid4`）。首次运行会自动向 B 站获取真实指纹并加密保存到账号 Cookie，后续复用；如仍持续返回 `-403`，请先在 B 站 App / 网页确认账号状态，本项目不实现绕过风控。
 **Q：改了 `ENCRYPTION_KEY` 后所有账号失效？**
-A：密钥用于解密 Cookie，换密钥等于丢失旧密文。密钥默认自动生成在数据目录 `encryption.key`，请把整个 `data/`（数据库、`config.toml`、`encryption.key`）一起备份。
+A：密钥用于解密 Cookie，换密钥等于丢失旧密文。密钥默认自动生成在 `data/encryption.key`，请把 `config/`（`config.toml`）与 `data/`（`bili.db`、`encryption.key`）一起备份。
 
 **Q：为什么 API 调用返回 403？**
 A：请检查「系统设置 → HTTP API」是否已开启，且已设置 WebUI 访问令牌；开启后脚本需带 `Authorization: Bearer <WEBUI_TOKEN>` 或 `X-Webui-Token`。详见 [api.md](api.md)。

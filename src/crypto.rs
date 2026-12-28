@@ -1,5 +1,5 @@
 //! Cookie 的 AEAD 加密。密钥是 64 位十六进制（32 字节）：默认在首次启动时
-//! 自动生成到数据库同目录的 `encryption.key`，也可用环境变量 `ENCRYPTION_KEY` 覆盖。
+//! 自动生成到数据目录的 `data/encryption.key`，也可用环境变量 `ENCRYPTION_KEY` 覆盖。
 //!
 //! 存储格式（Base64 编码）：`0x01 || nonce(12) || ciphertext+tag`。
 //! 首字节是版本号，为将来轮换算法留出扩展位；未知版本一律拒绝解密。

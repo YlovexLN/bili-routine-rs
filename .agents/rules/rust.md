@@ -40,7 +40,7 @@ cargo test --workspace
 ## 模块边界
 
 ```
-config ──▶ 无依赖（config.toml + 少量环境变量覆盖）
+config ──▶ 无依赖（config/config.toml + 少量环境变量覆盖）
 error  ──▶ 被所有模块引用（含 Secret）
 crypto ──▶ 依赖 error
 redact ──▶ 依赖 error
@@ -58,16 +58,16 @@ web    ──▶ 依赖以上全部（唯一允许“横切”的层）
 ## 配置规范
 
 - `src/config.rs` 是配置结构的**唯一事实来源**：结构体、`Default` 实现、`validate()` 都在这里。
-  所有配置结构体都是 `#[serde(default)]`，新增字段必须给默认值，保证旧 `config.toml` 仍能解析。
+  所有配置结构体都是 `#[serde(default)]`，新增字段必须给默认值，保证旧 `config/config.toml` 仍能解析。
 - 新增可配置项时，同一提交里必须一起改：
   1. `src/config.rs`——结构体字段 + `Default` + `validate()` 的范围校验；
   2. `config.example.toml`——补上该键（带一行注释说明默认值与取值范围）；
   3. WebUI 任务页字段——任务参数放进对应的 `[tasks.<id>]`，并在 `web/api/settings.rs` 的
      `task_value` / `apply_task_patch` 与 `web/src/pages/TasksPage.tsx` 的 `TASK_META` / `TASK_FIELDS` 里登记；
   4. 涉及的 README 配置说明（由文档负责人同步）。
-- `Settings::save()` 会把整份配置写回 `config.toml`；新增字段不得破坏往返（`roundtrip_toml` 测试必须覆盖）。
+- `Settings::save()` 会把整份配置写回 `config/config.toml`；新增字段不得破坏往返（`roundtrip_toml` 测试必须覆盖）。
 - **不要**为新的可配置项新增环境变量。环境变量只保留 Docker 部署需要的
-  `ENCRYPTION_KEY` / `WEBUI_TOKEN` / `BIND_ADDR` / `PORT` / `DB_PATH` / `TZ` / `CONFIG_FILE`。
+  `ENCRYPTION_KEY` / `WEBUI_TOKEN` / `BIND_ADDR` / `PORT` / `TZ` / `CONFIG_FILE`。
 - 密钥类字段（如 `ENCRYPTION_KEY`）一律不进配置结构体的序列化结果（`#[serde(skip)]`）。
 
 ## 数据模型

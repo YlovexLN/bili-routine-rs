@@ -12,7 +12,6 @@
                 // 本机调试用：通过环境变量注入，不要把真实值写进仓库
                 "ENCRYPTION_KEY": "${env:ENCRYPTION_KEY}",
                 "WEBUI_TOKEN": "${env:WEBUI_TOKEN}",
-                "DB_PATH": "${workspaceFolder}/data/bili.db",
                 "BIND_ADDR": "0.0.0.0:23386",
                 "TZ": "Asia/Shanghai",
                 "RUST_LOG": "debug"

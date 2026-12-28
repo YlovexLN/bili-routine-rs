@@ -9,6 +9,7 @@ encryption.key
 
 # 本地配置与环境变量
 config.toml
+/config/
 .env
 .env.*
 !.env.example

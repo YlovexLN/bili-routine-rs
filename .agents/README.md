@@ -26,7 +26,7 @@
 **技术栈**
 - 后端 Rust + Axum + rusqlite，单二进制
 - 前端 React 18 + TS + Vite + Tailwind **v4** + shadcn/ui；`static/` 保留给本地 Rust 构建，Docker 镜像构建会从 `web/` 现场构建并覆盖
-- 端口 `23386`，配置 `config.toml`（首次启动自动生成），密钥默认自动生成在 `data/encryption.key`，可用环境变量 `ENCRYPTION_KEY` 覆盖
+- 端口 `23386`，配置 `config/config.toml`（首次启动自动生成），密钥默认自动生成在 `data/encryption.key`，可用环境变量 `ENCRYPTION_KEY` 覆盖
 
 **三个最容易踩的坑**
 

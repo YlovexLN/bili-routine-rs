@@ -138,12 +138,12 @@ async fn get(app: &TestApp, uri: &str) -> (StatusCode, serde_json::Value) {
     (status, body_json(response).await)
 }
 
-/// 把 `CONFIG_FILE` 指到临时目录，避免读写仓库里真实的 config.toml。
+/// 把 `CONFIG_FILE` 指到临时目录的 `config/config.toml`，避免读写仓库里真实的配置。
 fn isolated_env(dir: &tempfile::TempDir) -> EnvGuard {
     EnvGuard::with_vars(vec![
         (
             "CONFIG_FILE",
-            dir.path().join("config.toml").display().to_string(),
+            dir.path().join("config/config.toml").display().to_string(),
         ),
         ("ENCRYPTION_KEY", EnvGuard::test_encryption_key()),
     ])

@@ -20,7 +20,7 @@
 - **先查后做**：每日任务与粉丝牌等都会先查询状态，已完成的自动跳过；投币会先查今日经验再计算数量，不会重复投币或超出每日上限与余额。
 - **运行结果推送**：Telegram / 企业微信 / 钉钉 / Bark / PushPlus / Server 酱 / 自定义 Webhook / Milky；Webhook 与 Milky 均支持 `Bearer` token 校验。
 - **调度与实时日志**：5 段 Cron 可配置，SSE 实时日志落库 SQLite。
-- **配置即文件**：主配置是 `config.toml`（首次启动自动生成，模板见 [`config.example.toml`](config.example.toml)），保存即热生效；Cookie 加密密钥也自动生成在数据目录，可用环境变量覆盖。
+- **配置即文件**：主配置是 `config/config.toml`（首次启动自动生成，模板见 [`config.example.toml`](config.example.toml)），保存即热生效；Cookie 加密密钥也自动生成在数据目录，可用环境变量覆盖。
 - **单二进制**：React + Vite 前端产物编译进二进制，运行期不依赖 Node/CDN，Docker 镜像基于 distroless。
 - **HTTP API 可开关**：默认关闭外部调用；开启前必须设置 `WEBUI_TOKEN`，开启后调用需令牌或登录会话（见 [docs/api.md](docs/api.md)）。
 - **内置 MCP 服务**：HTTP `POST /mcp`（JSON-RPC 2.0），任意 MCP 客户端可接入；默认关闭，开启前必须设置 `WEBUI_TOKEN`，写权限按类别（运行任务、任务配置、账号启停、删除账号）单独开启，MCP 自身不能修改权限（见 [docs/mcp.md](docs/mcp.md)）。
@@ -48,7 +48,7 @@
 
 ## 快速开始
 
-默认端口 **23386**，WebUI 地址 <http://localhost:23386>。首次启动会自动在数据卷 `bili-routine-rs-data`（容器内 `/data`）生成 `config.toml`、`encryption.key` 与数据库，不需要提前准备配置文件、手动生成密钥或调整宿主机权限。完整步骤与注意事项见 [docs/deploy.md](docs/deploy.md)。
+默认端口 **23386**，WebUI 地址 <http://localhost:23386>。持久化目录固定为 `config/`（配置）与 `data/`（数据），首次启动会自动生成 `config/config.toml`、`data/encryption.key` 与 `data/bili.db`，不需要提前准备配置文件或手动生成密钥。完整步骤与注意事项见 [docs/deploy.md](docs/deploy.md)。
 
 ### 方式一：Docker Compose（推荐）
 
@@ -56,13 +56,15 @@
 docker compose up -d
 ```
 
+Linux 首次部署前先建好目录并归 65532（容器内 nonroot）：`mkdir -p config data && sudo chown -R 65532:65532 config data`。
+
 打开 <http://localhost:23386>，在 WebUI 扫码登录 B 站账号，然后到 `/tasks` 按需配置任务。
 
 ### 方式二：docker run
 
 ```bash
 docker run -d --name bili-routine-rs --restart unless-stopped \
-  -p 23386:23386 -v bili-routine-rs-data:/data \
+  -p 23386:23386 -v "$PWD/config:/config" -v "$PWD/data:/data" \
   ghcr.io/ylovexln/bili-routine-rs:latest
 ```
 
@@ -70,10 +72,10 @@ docker run -d --name bili-routine-rs --restart unless-stopped \
 
 ### 首次启动生成的文件
 
-- 默认都在命名卷 `bili-routine-rs-data`（容器内 `/data`）：`config.toml`、`encryption.key` 与 `bili.db`。
-- `config.toml`：默认配置，可在 WebUI 保存（保存会覆盖本文件并热生效）。
-- `encryption.key`：Cookie 加密密钥（必要项，32 字节随机数，Unix 权限 `0600`），**请与数据卷一起备份**。删除或更换它会导致已保存的 Cookie 全部无法解密，只能重新扫码登录。
-- 想直接编辑宿主机文件可改用绑定挂载 `./data:/data`（Linux 首次需 `sudo chown -R 65532:65532 data`）。
+- `config/config.toml`（容器内 `/config/config.toml`）：默认配置，可在 WebUI 保存（保存会覆盖本文件并热生效）。
+- `data/encryption.key`（容器内 `/data/encryption.key`）：Cookie 加密密钥（32 字节随机数，Unix 权限 `0600`），**请与 `data/` 一起备份**。删除或更换它会导致已保存的 Cookie 全部无法解密，只能重新扫码登录。
+- `data/bili.db`（容器内 `/data/bili.db`）：SQLite 数据库。
+- 备份时把 `config/` 与 `data/` 两个目录一起打包；只备份其中一个会缺配置或解不开 Cookie。
 
 远程访问请设置 `WEBUI_TOKEN`，并置于 Nginx/Caddy + HTTPS 之后；不要把 23386 端口直接暴露到公网。
 
@@ -82,7 +84,7 @@ docker run -d --name bili-routine-rs --restart unless-stopped \
 | 文档 | 内容 |
 | --- | --- |
 | [docs/deploy.md](docs/deploy.md) | Docker 部署、首次启动、Cron、备份、镜像体积、部署常见问题 |
-| [docs/configuration.md](docs/configuration.md) | 环境变量、`config.toml` 全量配置表、推送渠道、热生效规则 |
+| [docs/configuration.md](docs/configuration.md) | 环境变量、`config/config.toml` 全量配置表、推送渠道、热生效规则 |
 | [docs/features.md](docs/features.md) | 功能清单与实现状态、任务保护边界 |
 | [docs/usage.md](docs/usage.md) | WebUI 使用、扫码登录、粉丝牌名单、系统设置、使用常见问题 |
 | [docs/api.md](docs/api.md) | HTTP API 认证、API 开关、端点表、CSRF 与 curl 示例 |

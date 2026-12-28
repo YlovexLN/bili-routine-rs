@@ -1,30 +1,22 @@
 services:
   bili-routine-rs:
     image: ghcr.io/ylovexln/bili-routine-rs:latest
-    build:
-      context: .
-      dockerfile: Dockerfile
     container_name: bili-routine-rs
     restart: unless-stopped
-    # 端口可自定义：左边是宿主机端口，右边是容器内监听端口（= config.toml 的 [web] bind）。
+    # 端口可自定义：左边是宿主机端口，右边是容器内监听端口（= config/config.toml 的 [web] bind）。
     # 改端口时两边一起改，或者只改宿主机侧，例如 "18080:23386"。
     ports:
       - "23386:23386"
     volumes:
-      # 数据卷：镜像内 /data 属主为 65532，命名卷首次创建会继承，默认无需 chown
-      # 想直接看宿主机文件可改用绑定挂载 ./data:/data（Linux 需 sudo chown -R 65532:65532 data）
-      - bili-data:/data
+      # 持久化目录固定：配置在 ./config，数据（bili.db 与 encryption.key）在 ./data。
+      # 首次启动会自动生成 config/config.toml 与 data/encryption.key，无需提前准备文件。
+      # Linux 首次部署前需执行一次 sudo chown -R 65532:65532 config data。
+      - ./config:/config
+      - ./data:/data
     environment:
-      # 全部可选，不设置也能启动：
-      #   加密密钥默认自动生成在 /data/encryption.key；只有想复用已有密钥时才设置 ENCRYPTION_KEY
-      #   WEBUI_TOKEN 可留空 = 免登录
-      #   其余配置项请在 config.toml 里改，不要加到这里
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      # 唯一可选变量：不设置也能启动（免登录）。
+      # 想加访问保护就设置 WEBUI_TOKEN（至少 8 个字符），或用同目录 .env。
       WEBUI_TOKEN: ${WEBUI_TOKEN:-}
-      PORT: ${PORT:-23386}
-      DB_PATH: ${DB_PATH:-/data/bili.db}
-      TZ: ${TZ:-Asia/Shanghai}
-      RUST_LOG: ${RUST_LOG:-info}
     read_only: true
     tmpfs:
       - /tmp
@@ -37,7 +29,3 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-
-volumes:
-  bili-data:
-    name: bili-routine-rs-data

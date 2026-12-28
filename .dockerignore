@@ -8,6 +8,7 @@ web/dist
 .env.*
 !.env.example
 config.toml
+config
 encryption.key
 .agents
 docs

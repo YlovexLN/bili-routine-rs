@@ -218,12 +218,12 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Smoke test container (default volume, no chown)
+      - name: Smoke test container (config/ + data/ volumes, no chown)
         run: |
           docker run -d --name bili-routine-rs-ci \
             -p 18686:23386 \
+            -v ci-config:/config \
             -v ci-data:/data \
-            -e ENCRYPTION_KEY="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" \
             -e WEBUI_TOKEN="ci-webui-token-placeholder" \
             bili-routine-rs:ci
           for i in $(seq 1 30); do
@@ -234,9 +234,11 @@ jobs:
             sleep 2
           done
           curl -fsS http://127.0.0.1:18686/api/health
-          # 默认命名卷已自动生成 config.toml（证明 uid 65532 可写，无需宿主机 chown）
-          docker cp bili-routine-rs-ci:/data/config.toml /tmp/bili-ci-config.toml
+          # /config 与 /data 都是命名卷：首次启动已自动生成 config.toml、bili.db 与 encryption.key
+          docker cp bili-routine-rs-ci:/config/config.toml /tmp/bili-ci-config.toml
           test -s /tmp/bili-ci-config.toml
+          docker cp bili-routine-rs-ci:/data/encryption.key /tmp/bili-ci-key
+          test -s /tmp/bili-ci-key
           # 用容器内的令牌登录，走一次设置页保存，确认默认部署可写配置
           TOKEN=$(docker inspect bili-routine-rs-ci --format '{{range .Config.Env}}{{println .}}{{end}}' | sed -n 's/^WEBUI_TOKEN=//p')
           curl -s -c /tmp/bili-ci-cookies -X POST http://127.0.0.1:18686/auth \
@@ -249,5 +251,5 @@ jobs:
           test "$CODE" = "200"
           docker logs bili-routine-rs-ci
           docker rm -f bili-routine-rs-ci
-          docker volume rm -f ci-data
-          rm -f /tmp/bili-ci-config.toml /tmp/bili-ci-cookies /tmp/bili-ci-auth.json /tmp/bili-ci-settings.json /tmp/bili-ci-body.json
+          docker volume rm -f ci-config ci-data
+          rm -f /tmp/bili-ci-config.toml /tmp/bili-ci-key /tmp/bili-ci-cookies /tmp/bili-ci-auth.json /tmp/bili-ci-settings.json /tmp/bili-ci-body.json
