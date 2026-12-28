@@ -40,8 +40,11 @@
 | `web.bind` | string | `"0.0.0.0:23386"` | 监听地址，必须 `host:port` |
 | `web.token` | string | `""` | 访问令牌，空 = 免登录；非空则至少 8 字符 |
 | `web.api_enabled` | bool | `false` | 允许外部通过 Bearer / X-Webui-Token 调用 `/api/*`；开启前必须设置 `web.token`，否则启动/保存报错。关闭时仅浏览器登录会话可访问 `/api`（详见 [api.md](api.md)） |
-| `mcp.enabled` | bool | `true` | 是否启用 MCP 服务（`POST /mcp`）；需要配置 `web.token`，否则返回 403 |
-| `mcp.allow_write` | bool | `false` | 是否允许 MCP 客户端执行写操作（运行任务、改任务配置、启停或删除账号）；默认只读 |
+| `mcp.enabled` | bool | `false` | 是否启用 MCP 服务（`POST /mcp`）；开启前必须设置 `web.token`，否则启动/保存报错；默认关闭 |
+| `mcp.allow_run_tasks` | bool | `false` | 允许 MCP 客户端运行单个 / 全部账号的任务（`run_account`、`run_all`） |
+| `mcp.allow_task_config` | bool | `false` | 允许 MCP 客户端修改任务配置（`update_task_config`） |
+| `mcp.allow_account_toggle` | bool | `false` | 允许 MCP 客户端启用 / 禁用账号（`set_account_enabled`） |
+| `mcp.allow_delete_account` | bool | `false` | 允许 MCP 客户端删除账号（`delete_account`，不可撤销） |
 | `schedule.enabled` | bool | `true` | 是否启用定时任务 |
 | `schedule.cron` | string | `"0 9 * * *"` | 5 段 Cron：分 时 日 月 星期 |
 | `schedule.max_concurrency` | int | `1` | 多账号并发数，1–8；单账号内部始终串行 |

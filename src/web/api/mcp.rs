@@ -1,8 +1,9 @@
 //! MCP（Model Context Protocol）服务：HTTP `/mcp`，JSON-RPC 2.0（Streamable HTTP，无状态）。
 //!
 //! 认证复用 `WEBUI_TOKEN`（`Authorization: Bearer` 或 `X-Webui-Token`）；
-//! 权限由 `[mcp] enabled / allow_write` 控制，只能通过 WebUI 或 `config.toml` 修改，
-//! 本模块不提供修改 MCP 配置的工具。
+//! 权限由 `[mcp] enabled` 与 4 个写权限开关（`allow_run_tasks` / `allow_task_config` /
+//! `allow_account_toggle` / `allow_delete_account`）控制，只能通过 WebUI 或 `config.toml`
+//! 修改，本模块不提供修改 MCP 配置的工具。
 
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -11,7 +12,7 @@ use axum::Json;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
-use crate::config::Settings;
+use crate::config::{McpConfig, Settings};
 use crate::error::AppError;
 use crate::store::{account, logs, RunTrigger};
 use crate::tasks::RunScope;
@@ -143,10 +144,7 @@ async fn dispatch(state: &AppState, settings: &Settings, message: &Value) -> Opt
     match method {
         "initialize" => Some(rpc_ok(id, initialize_result(&params))),
         "ping" => Some(rpc_ok(id, json!({}))),
-        "tools/list" => Some(rpc_ok(
-            id,
-            json!({ "tools": tool_defs(settings.mcp.allow_write) }),
-        )),
+        "tools/list" => Some(rpc_ok(id, json!({ "tools": tool_defs(&settings.mcp) }))),
         "tools/call" => {
             let name = params
                 .get("name")
@@ -200,7 +198,7 @@ fn schema(properties: Value, required: &[&str]) -> Value {
     Value::Object(map)
 }
 
-fn tool_defs(allow_write: bool) -> Vec<Value> {
+fn tool_defs(mcp: &McpConfig) -> Vec<Value> {
     let mut tools = vec![
         json!({
             "name": "health",
@@ -256,7 +254,7 @@ fn tool_defs(allow_write: bool) -> Vec<Value> {
         }),
     ];
 
-    if allow_write {
+    if mcp.allow_run_tasks {
         tools.extend([
             json!({
                 "name": "run_account",
@@ -274,37 +272,46 @@ fn tool_defs(allow_write: bool) -> Vec<Value> {
                 "description": "立即运行全部启用账号。",
                 "inputSchema": schema(json!({}), &[]),
             }),
-            json!({
-                "name": "set_account_enabled",
-                "description": "启用或禁用账号。",
-                "inputSchema": schema(
-                    json!({
-                        "account_id": { "type": "integer", "description": "账号 ID" },
-                        "enabled": { "type": "boolean", "description": "true 启用，false 禁用" }
-                    }),
-                    &["account_id", "enabled"],
-                ),
-            }),
-            json!({
-                "name": "update_task_config",
-                "description": "局部更新单个任务的配置（只覆盖传入的字段）。",
-                "inputSchema": schema(
-                    json!({
-                        "task": { "type": "string", "description": "任务 id" },
-                        "config": { "type": "object", "description": "要覆盖的字段" }
-                    }),
-                    &["task", "config"],
-                ),
-            }),
-            json!({
-                "name": "delete_account",
-                "description": "删除账号及其加密凭据与执行记录，不可撤销。",
-                "inputSchema": schema(
-                    json!({ "account_id": { "type": "integer", "description": "账号 ID" } }),
-                    &["account_id"],
-                ),
-            }),
         ]);
+    }
+
+    if mcp.allow_task_config {
+        tools.push(json!({
+            "name": "update_task_config",
+            "description": "局部更新单个任务的配置（只覆盖传入的字段）。",
+            "inputSchema": schema(
+                json!({
+                    "task": { "type": "string", "description": "任务 id" },
+                    "config": { "type": "object", "description": "要覆盖的字段" }
+                }),
+                &["task", "config"],
+            ),
+        }));
+    }
+
+    if mcp.allow_account_toggle {
+        tools.push(json!({
+            "name": "set_account_enabled",
+            "description": "启用或禁用账号。",
+            "inputSchema": schema(
+                json!({
+                    "account_id": { "type": "integer", "description": "账号 ID" },
+                    "enabled": { "type": "boolean", "description": "true 启用，false 禁用" }
+                }),
+                &["account_id", "enabled"],
+            ),
+        }));
+    }
+
+    if mcp.allow_delete_account {
+        tools.push(json!({
+            "name": "delete_account",
+            "description": "删除账号及其加密凭据与执行记录，不可撤销。",
+            "inputSchema": schema(
+                json!({ "account_id": { "type": "integer", "description": "账号 ID" } }),
+                &["account_id"],
+            ),
+        }));
     }
 
     tools
@@ -314,11 +321,13 @@ fn err_text(err: AppError) -> String {
     crate::redact::scrub(&err.to_string())
 }
 
-fn ensure_write(settings: &Settings) -> Result<(), String> {
-    if settings.mcp.allow_write {
+fn ensure_permission(allowed: bool, label: &str) -> Result<(), String> {
+    if allowed {
         Ok(())
     } else {
-        Err("当前 MCP 为只读模式：请在 WebUI 的系统设置 → MCP 中开启「允许写操作」".to_string())
+        Err(format!(
+            "当前 MCP 未开启「{label}」权限：请在 WebUI 的系统设置 → MCP 中开启"
+        ))
     }
 }
 
@@ -454,7 +463,7 @@ async fn call_tool(
             Ok(text_result(json!({ "task": task, "config": config })))
         }
         "run_account" => {
-            ensure_write(settings)?;
+            ensure_permission(settings.mcp.allow_run_tasks, "运行任务")?;
             let account_id = arg_i64(args, "account_id")?;
             let scope = match arg_str_opt(args, "task") {
                 Some(raw) => RunScope::parse(&raw).ok_or_else(|| format!("未知任务：{raw}"))?,
@@ -470,7 +479,7 @@ async fn call_tool(
             ))
         }
         "run_all" => {
-            ensure_write(settings)?;
+            ensure_permission(settings.mcp.allow_run_tasks, "运行任务")?;
             let scheduler = state.scheduler.clone();
             tokio::spawn(async move {
                 scheduler.run_all(RunTrigger::Manual).await;
@@ -478,7 +487,7 @@ async fn call_tool(
             Ok(text_result(json!({ "accepted": true, "scope": "all" })))
         }
         "set_account_enabled" => {
-            ensure_write(settings)?;
+            ensure_permission(settings.mcp.allow_account_toggle, "启用 / 禁用账号")?;
             let account_id = arg_i64(args, "account_id")?;
             let enabled = arg_bool(args, "enabled")?;
             account::set_enabled(&state.store, account_id, enabled).map_err(err_text)?;
@@ -487,7 +496,7 @@ async fn call_tool(
             ))
         }
         "update_task_config" => {
-            ensure_write(settings)?;
+            ensure_permission(settings.mcp.allow_task_config, "修改任务配置")?;
             let task = arg_str(args, "task")?;
             let patch = args
                 .get("config")
@@ -506,7 +515,7 @@ async fn call_tool(
             Ok(text_result(json!({ "task": task, "config": config })))
         }
         "delete_account" => {
-            ensure_write(settings)?;
+            ensure_permission(settings.mcp.allow_delete_account, "删除账号")?;
             let account_id = arg_i64(args, "account_id")?;
             let removed = account::delete(&state.store, account_id).map_err(err_text)?;
             if !removed {
@@ -522,8 +531,8 @@ async fn call_tool(
 mod tests {
     use super::*;
 
-    fn names(allow_write: bool) -> Vec<String> {
-        tool_defs(allow_write)
+    fn names(mcp: &McpConfig) -> Vec<String> {
+        tool_defs(mcp)
             .iter()
             .filter_map(|tool| tool.get("name").and_then(Value::as_str))
             .map(str::to_string)
@@ -531,20 +540,92 @@ mod tests {
     }
 
     #[test]
-    fn read_only_hides_write_tools() {
-        let list = names(false);
+    fn default_is_read_only() {
+        let list = names(&McpConfig::default());
         assert!(list.contains(&"list_accounts".to_string()));
         assert!(list.contains(&"recent_logs".to_string()));
         assert!(!list.contains(&"run_account".to_string()));
+        assert!(!list.contains(&"run_all".to_string()));
+        assert!(!list.contains(&"update_task_config".to_string()));
+        assert!(!list.contains(&"set_account_enabled".to_string()));
         assert!(!list.contains(&"delete_account".to_string()));
     }
 
     #[test]
-    fn write_mode_exposes_write_tools() {
-        let list = names(true);
+    fn run_tasks_permission_exposes_run_tools() {
+        let mcp = McpConfig {
+            allow_run_tasks: true,
+            ..McpConfig::default()
+        };
+        let list = names(&mcp);
         assert!(list.contains(&"run_account".to_string()));
+        assert!(list.contains(&"run_all".to_string()));
+        assert!(!list.contains(&"update_task_config".to_string()));
+        assert!(!list.contains(&"set_account_enabled".to_string()));
+        assert!(!list.contains(&"delete_account".to_string()));
+    }
+
+    #[test]
+    fn task_config_permission_exposes_only_update_task_config() {
+        let mcp = McpConfig {
+            allow_task_config: true,
+            ..McpConfig::default()
+        };
+        let list = names(&mcp);
         assert!(list.contains(&"update_task_config".to_string()));
+        assert!(!list.contains(&"run_account".to_string()));
+        assert!(!list.contains(&"set_account_enabled".to_string()));
+        assert!(!list.contains(&"delete_account".to_string()));
+    }
+
+    #[test]
+    fn account_toggle_permission_exposes_only_set_account_enabled() {
+        let mcp = McpConfig {
+            allow_account_toggle: true,
+            ..McpConfig::default()
+        };
+        let list = names(&mcp);
+        assert!(list.contains(&"set_account_enabled".to_string()));
+        assert!(!list.contains(&"run_account".to_string()));
+        assert!(!list.contains(&"update_task_config".to_string()));
+        assert!(!list.contains(&"delete_account".to_string()));
+    }
+
+    #[test]
+    fn delete_account_permission_exposes_only_delete_account() {
+        let mcp = McpConfig {
+            allow_delete_account: true,
+            ..McpConfig::default()
+        };
+        let list = names(&mcp);
         assert!(list.contains(&"delete_account".to_string()));
+        assert!(!list.contains(&"run_account".to_string()));
+        assert!(!list.contains(&"update_task_config".to_string()));
+        assert!(!list.contains(&"set_account_enabled".to_string()));
+    }
+
+    #[test]
+    fn all_permissions_expose_all_write_tools() {
+        let mcp = McpConfig {
+            enabled: true,
+            allow_run_tasks: true,
+            allow_task_config: true,
+            allow_account_toggle: true,
+            allow_delete_account: true,
+        };
+        let list = names(&mcp);
+        assert!(list.contains(&"run_account".to_string()));
+        assert!(list.contains(&"run_all".to_string()));
+        assert!(list.contains(&"update_task_config".to_string()));
+        assert!(list.contains(&"set_account_enabled".to_string()));
+        assert!(list.contains(&"delete_account".to_string()));
+    }
+
+    #[test]
+    fn ensure_permission_reports_missing_label() {
+        assert!(ensure_permission(true, "运行任务").is_ok());
+        let message = ensure_permission(false, "运行任务").unwrap_err();
+        assert!(message.contains("运行任务"));
     }
 
     #[test]

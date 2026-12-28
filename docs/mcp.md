@@ -7,8 +7,9 @@
 ## 启用步骤
 
 1. 设置 `WEBUI_TOKEN`（至少 8 个字符），例如在 `.env` 或容器环境变量中配置；
-2. 打开 WebUI 的「系统设置 → MCP」，确认「启用 MCP 服务」已打开；
-3. 需要写操作时再打开「允许写操作」（默认关闭，只提供只读工具）；
+2. 打开 WebUI 的「系统设置 → MCP」，打开「启用 MCP 服务」；未配置 `WEBUI_TOKEN` 时该开关禁用，
+   在 `config.toml` 中直接写 `mcp.enabled = true` 会在启动 / 保存时报错；
+3. 需要写操作时按类别打开对应权限开关（默认全部关闭，只提供只读工具）；
 4. 在 MCP 客户端中配置端点 `http://<host>:23386/mcp` 与请求头
    `Authorization: Bearer <WEBUI_TOKEN>`。
 
@@ -42,17 +43,18 @@
 | `get_settings` | 配置（凭据与令牌已脱敏为占位符） |
 | `get_task_config` | 单个任务的配置 |
 
-### 写操作（仅 `mcp.allow_write = true` 时提供）
+### 写操作（按权限开关按需提供）
 
-| 工具 | 说明 |
-| --- | --- |
-| `run_account` | 手动运行单个账号；可选 `task` 只运行指定任务 |
-| `run_all` | 立即运行全部启用账号 |
-| `set_account_enabled` | 启用或禁用账号 |
-| `update_task_config` | 局部更新单个任务的配置（只覆盖传入字段） |
-| `delete_account` | 删除账号及其加密凭据与执行记录，不可撤销 |
+| 工具 | 权限开关 | 说明 |
+| --- | --- | --- |
+| `run_account` | `mcp.allow_run_tasks` | 手动运行单个账号；可选 `task` 只运行指定任务 |
+| `run_all` | `mcp.allow_run_tasks` | 立即运行全部启用账号 |
+| `update_task_config` | `mcp.allow_task_config` | 局部更新单个任务的配置（只覆盖传入字段） |
+| `set_account_enabled` | `mcp.allow_account_toggle` | 启用或禁用账号 |
+| `delete_account` | `mcp.allow_delete_account` | 删除账号及其加密凭据与执行记录，不可撤销 |
 
-只读模式下写工具不会出现在 `tools/list` 中，直接调用也会返回 `isError: true` 的错误。
+未开启对应权限的写工具不会出现在 `tools/list` 中，直接调用会返回 `isError: true` 与
+「当前 MCP 未开启「…」权限」的说明。四个权限开关默认全部关闭，即只读模式。
 
 ## 权限边界
 
@@ -82,15 +84,16 @@
 
 | 情况 | 返回 |
 | --- | --- |
-| 未配置 `WEBUI_TOKEN` | HTTP 403 |
+| 未配置 `WEBUI_TOKEN` | 启动 / 保存配置时报错；`/mcp` 返回 HTTP 403 |
 | `[mcp] enabled = false` | HTTP 403 |
 | 缺少或错误的令牌 | HTTP 401 |
 | 请求体不是合法 JSON | JSON-RPC 错误 `-32700` |
 | 未知方法 | JSON-RPC 错误 `-32601` |
+| 未开启对应写权限 | `tools/list` 不返回该工具；直接调用返回 `isError: true` |
 | 工具执行失败 | 结果中 `isError: true` 与文本说明 |
 
 ## 安全提示
 
 - MCP 与 HTTP API 一样需要令牌；不要把未加密的 `23386` 端口直接暴露到公网，建议置于 Nginx/Caddy + HTTPS 之后；
-- 默认只读；确认需要后再开启写操作；
+- 默认关闭且只读；必须先设置 `WEBUI_TOKEN` 才能开启 MCP，写权限按最小需要逐项开启（删除账号不可撤销）；
 - 如需临时关闭 MCP，在「系统设置 → MCP」关闭「启用 MCP 服务」即可。

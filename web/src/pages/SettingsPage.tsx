@@ -282,13 +282,11 @@ type FieldErrors = Record<string, string>;
 
 function SectionCard({
   title,
-  description,
   icon: Icon,
   children,
   footer,
 }: {
   title: string;
-  description?: React.ReactNode;
   icon?: LucideIcon;
   children: React.ReactNode;
   footer?: React.ReactNode;
@@ -299,9 +297,6 @@ function SectionCard({
         {Icon ? <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" /> : null}
         <div className="min-w-0">
           <h2 className="text-pretty text-[0.875rem] font-semibold text-foreground">{title}</h2>
-          {description ? (
-            <p className="mt-0.5 text-[0.75rem] leading-relaxed text-muted-foreground">{description}</p>
-          ) : null}
         </div>
       </header>
       <div className="px-4 py-3">{children}</div>
@@ -512,7 +507,6 @@ function ThemeTab() {
       <SectionCard
         title="外观主题"
         icon={Palette}
-        description="主题保存在浏览器本地，不会写入 config.toml，也不影响其他用户。"
         footer={
           <p className="text-[0.71875rem] text-muted-foreground">
             当前实际生效：
@@ -715,6 +709,9 @@ export default function SettingsPage() {
       payload.web.token === MASK_KEEP ? true : payload.web.token.trim() !== '';
     if (payload.web.api_enabled && !effectiveTokenConfigured) {
       next['web.api_enabled'] = '开启前必须设置 WebUI 令牌（至少 8 个字符）';
+    }
+    if (payload.mcp.enabled && !effectiveTokenConfigured) {
+      next['mcp.enabled'] = '开启前必须设置 WebUI 令牌（至少 8 个字符）';
     }
 
     const milkyUrl = payload.notify.milky_url.trim();
@@ -962,7 +959,6 @@ export default function SettingsPage() {
           <SectionCard
             title="界面语言"
             icon={Globe2}
-            description="bili-routine-rs 目前只有简体中文界面，语言切换需要后端与前端同时支持。"
           >
             <EmptyState
               size="compact"
@@ -978,7 +974,6 @@ export default function SettingsPage() {
           <SectionCard
             title="调度"
             icon={Settings2}
-            description="定时任务何时跑、同时跑几个账号。"
           >
             <SwitchRow
               id="schedule-enabled"
@@ -1066,7 +1061,6 @@ export default function SettingsPage() {
           <SectionCard
             title="网络节奏"
             icon={Server}
-            description="任务之间插入区间内的随机延迟；请求过于规律容易触发风控。"
           >
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <FormRow
@@ -1197,7 +1191,6 @@ export default function SettingsPage() {
           <SectionCard
             title="WebUI 访问"
             icon={ShieldCheck}
-            description="监听地址修改后需要重启进程；访问令牌保存后立即生效。"
           >
             <FormRow
               label="监听地址"
@@ -1312,6 +1305,9 @@ export default function SettingsPage() {
                     {settings.web.api_enabled
                       ? ' 当前已开启 HTTP API，清空令牌前请先关闭「HTTP API」开关。'
                       : ''}
+                    {settings.mcp.enabled
+                      ? ' 当前已开启 MCP 服务，清空令牌前请先关闭「MCP 服务」开关。'
+                      : ''}
                   </p>
                 </div>
               ) : null}
@@ -1331,7 +1327,6 @@ export default function SettingsPage() {
           <SectionCard
             title="HTTP API"
             icon={Server}
-            description="外部脚本通过 Bearer / X-Webui-Token 调用 /api 的开关；关闭时只拒绝外部令牌调用，浏览器登录后的 WebUI 会话不受影响。"
           >
             <SwitchRow
               id="web-api-enabled"
@@ -1367,7 +1362,6 @@ export default function SettingsPage() {
           <SectionCard
             title="粉丝牌名单"
             icon={HeartHandshake}
-            description="只列出账号已有粉丝牌对应的主播；白名单非空时只处理白名单，否则跳过黑名单。修改后点击底部「保存设置」生效。"
           >
             <MedalListEditor
               whitelist={settings.tasks.live_medal.whitelist_uids}
@@ -1387,7 +1381,6 @@ export default function SettingsPage() {
           <SectionCard
             title="推送渠道"
             icon={BellRing}
-            description="只有勾选的渠道会收到运行结果推送；未勾选任何渠道等于不推送。"
             footer={
               <p className="text-[0.71875rem] text-muted-foreground">
                 当前已选：
@@ -1488,7 +1481,6 @@ export default function SettingsPage() {
           <SectionCard
             title="数据导出"
             icon={Download}
-            description="导出账号、日志与配置的完整备份。"
           >
             <EmptyState
               size="compact"
@@ -1501,7 +1493,6 @@ export default function SettingsPage() {
           <SectionCard
             title="数据导入"
             icon={Upload}
-            description="从备份文件恢复账号与配置。"
           >
             <EmptyState
               size="compact"
@@ -1514,7 +1505,6 @@ export default function SettingsPage() {
           <SectionCard
             title="日志与账号清理"
             icon={Database}
-            description="删除历史日志或账号数据。"
           >
             <EmptyState
               size="compact"
@@ -1530,29 +1520,85 @@ export default function SettingsPage() {
           <SectionCard
             title="MCP 服务"
             icon={Server}
-            description="让任意 MCP 客户端（Claude Desktop、Cursor、DSH 等）通过 HTTP 调用本实例的工具。需要先设置 WEBUI_TOKEN。"
           >
             <SwitchRow
               id="mcp-enabled"
               label="启用 MCP 服务"
-              hint="关闭后 /mcp 端点返回 403；读写权限可在此单独控制。"
+              hint="关闭后 /mcp 端点返回 403；开启前必须已设置 WebUI 访问令牌。"
               checked={settings.mcp.enabled}
+              disabled={!tokenWillBeConfigured && !settings.mcp.enabled}
               onCheckedChange={(value) =>
                 patch((next) => {
                   next.mcp.enabled = value;
                 })
               }
             />
+            {!tokenWillBeConfigured && !settings.mcp.enabled ? (
+              <p className="text-[0.71875rem] leading-relaxed text-muted-foreground">
+                当前未设置 WebUI 访问令牌，无法启用 MCP；请先在「默认参数 → WebUI 访问」中设置令牌。
+              </p>
+            ) : null}
+            {errors['mcp.enabled'] ? (
+              <p
+                role="alert"
+                className="mt-1 flex items-center gap-1 text-[0.71875rem] text-destructive"
+              >
+                <TriangleAlert aria-hidden className="size-3" />
+                {errors['mcp.enabled']}
+              </p>
+            ) : null}
             <Separator />
+            <div className="flex flex-col gap-1 py-2">
+              <span className="text-[0.8125rem] font-medium">写操作权限</span>
+              <p className="text-[0.71875rem] leading-relaxed text-muted-foreground">
+                默认全部关闭，仅提供只读工具；每项权限单独控制对应工具，开启后立即生效。
+              </p>
+            </div>
             <SwitchRow
-              id="mcp-allow-write"
-              label="允许写操作"
-              hint="开启后 MCP 客户端可运行任务、改任务配置、启停或删除账号；默认关闭，只提供只读工具。"
-              checked={settings.mcp.allow_write}
+              id="mcp-allow-run-tasks"
+              label="运行任务"
+              hint="允许 MCP 客户端手动运行单个或全部账号的任务（run_account、run_all）。"
+              checked={settings.mcp.allow_run_tasks}
               disabled={!settings.mcp.enabled}
               onCheckedChange={(value) =>
                 patch((next) => {
-                  next.mcp.allow_write = value;
+                  next.mcp.allow_run_tasks = value;
+                })
+              }
+            />
+            <SwitchRow
+              id="mcp-allow-task-config"
+              label="修改任务配置"
+              hint="允许修改任务开关与参数（update_task_config）。"
+              checked={settings.mcp.allow_task_config}
+              disabled={!settings.mcp.enabled}
+              onCheckedChange={(value) =>
+                patch((next) => {
+                  next.mcp.allow_task_config = value;
+                })
+              }
+            />
+            <SwitchRow
+              id="mcp-allow-account-toggle"
+              label="启用 / 禁用账号"
+              hint="允许切换账号是否参与任务（set_account_enabled）。"
+              checked={settings.mcp.allow_account_toggle}
+              disabled={!settings.mcp.enabled}
+              onCheckedChange={(value) =>
+                patch((next) => {
+                  next.mcp.allow_account_toggle = value;
+                })
+              }
+            />
+            <SwitchRow
+              id="mcp-allow-delete-account"
+              label="删除账号"
+              hint="允许删除账号及其凭据与执行记录，不可撤销（delete_account）。"
+              checked={settings.mcp.allow_delete_account}
+              disabled={!settings.mcp.enabled}
+              onCheckedChange={(value) =>
+                patch((next) => {
+                  next.mcp.allow_delete_account = value;
                 })
               }
             />
@@ -1572,7 +1618,7 @@ export default function SettingsPage() {
 
         {/* -------------------------------------------------- 系统信息 */}
         <TabsContent value="system" className="flex flex-col gap-4">
-          <SectionCard title="运行状态" icon={Info} description="来自 /api/health 与 /api/version。">
+          <SectionCard title="运行状态" icon={Info}>
             {healthQuery.isPending && versionQuery.isPending ? (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {Array.from({ length: 6 }, (_, index) => (
@@ -1673,7 +1719,6 @@ export default function SettingsPage() {
           <SectionCard
             title="关于"
             icon={Info}
-            description="bili-routine-rs 是非官方项目，使用风险自负。"
           >
             <div className="flex flex-col gap-2 text-[0.78125rem] leading-relaxed text-muted-foreground">
               <p>

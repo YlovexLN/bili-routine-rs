@@ -444,17 +444,26 @@ impl Default for WebConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct McpConfig {
-    /// 是否启用 `/mcp` 端点；仍需要 WEBUI_TOKEN 才能访问。
+    /// 是否启用 `/mcp` 端点；开启前必须设置 WEBUI_TOKEN。
     pub enabled: bool,
-    /// 是否允许写操作（运行任务、改任务配置、启停 / 删除账号）；默认只读。
-    pub allow_write: bool,
+    /// 允许运行单个 / 全部账号的任务。
+    pub allow_run_tasks: bool,
+    /// 允许修改任务配置。
+    pub allow_task_config: bool,
+    /// 允许启用 / 禁用账号。
+    pub allow_account_toggle: bool,
+    /// 允许删除账号（不可撤销）。
+    pub allow_delete_account: bool,
 }
 
 impl Default for McpConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
-            allow_write: false,
+            enabled: false,
+            allow_run_tasks: false,
+            allow_task_config: false,
+            allow_account_toggle: false,
+            allow_delete_account: false,
         }
     }
 }
@@ -741,6 +750,11 @@ impl Settings {
                 "启用 HTTP API 前必须设置 WEBUI_TOKEN（至少 8 个字符）".into(),
             ));
         }
+        if self.mcp.enabled && !self.token_required() {
+            return Err(AppError::Config(
+                "启用 MCP 服务前必须设置 WEBUI_TOKEN（至少 8 个字符）".into(),
+            ));
+        }
         if !self.web.bind.contains(':') {
             return Err(AppError::Config(
                 "web.bind 必须是 host:port 形式，如 0.0.0.0:23386".into(),
@@ -918,6 +932,16 @@ mod tests {
         let mut s = valid();
         s.web.api_enabled = true;
         assert!(s.validate().is_err(), "没有令牌时不允许开启 API");
+
+        s.web.token = "long-enough-token".into();
+        assert!(s.validate().is_ok());
+    }
+
+    #[test]
+    fn mcp_enabled_requires_token() {
+        let mut s = valid();
+        s.mcp.enabled = true;
+        assert!(s.validate().is_err(), "没有令牌时不允许开启 MCP");
 
         s.web.token = "long-enough-token".into();
         assert!(s.validate().is_ok());

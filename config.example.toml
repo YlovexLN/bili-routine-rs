@@ -17,10 +17,13 @@ token = ""
 api_enabled = false
 
 [mcp]
-# MCP 服务（HTTP /mcp）：给任意 MCP 客户端提供工具；需要先在 [web] 配置 token
-enabled = true
-# 允许写操作（运行任务、改任务配置、启停 / 删除账号）；默认只读
-allow_write = false
+# MCP 服务（HTTP /mcp）：给任意 MCP 客户端提供工具；开启前必须先在 [web] 配置 token
+enabled = false
+# 写操作权限按类别单独开启；默认全部关闭，只提供只读工具
+allow_run_tasks = false
+allow_task_config = false
+allow_account_toggle = false
+allow_delete_account = false
 
 [schedule]
 enabled = true

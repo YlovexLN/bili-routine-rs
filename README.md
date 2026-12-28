@@ -23,7 +23,7 @@
 - **配置即文件**：主配置是 `config.toml`（首次启动自动生成，模板见 [`config.example.toml`](config.example.toml)），保存即热生效；Cookie 加密密钥也自动生成在数据目录，可用环境变量覆盖。
 - **单二进制**：React + Vite 前端产物编译进二进制，运行期不依赖 Node/CDN，Docker 镜像基于 distroless。
 - **HTTP API 可开关**：默认关闭外部调用；开启前必须设置 `WEBUI_TOKEN`，开启后调用需令牌或登录会话（见 [docs/api.md](docs/api.md)）。
-- **内置 MCP 服务**：HTTP `POST /mcp`（JSON-RPC 2.0），任意 MCP 客户端可接入；默认只读，写权限在 WebUI 中开启，MCP 自身不能修改权限（见 [docs/mcp.md](docs/mcp.md)）。
+- **内置 MCP 服务**：HTTP `POST /mcp`（JSON-RPC 2.0），任意 MCP 客户端可接入；默认关闭，开启前必须设置 `WEBUI_TOKEN`，写权限按类别（运行任务、任务配置、账号启停、删除账号）单独开启，MCP 自身不能修改权限（见 [docs/mcp.md](docs/mcp.md)）。
 
 ## 任务保护摘要
 

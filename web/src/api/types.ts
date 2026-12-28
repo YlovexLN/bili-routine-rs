@@ -408,10 +408,16 @@ export interface NotifyConfig {
 }
 
 export interface McpConfig {
-  /** 是否启用 /mcp 端点（仍需 WEBUI_TOKEN） */
+  /** 是否启用 /mcp 端点（开启前必须已配置 WEBUI_TOKEN） */
   enabled: boolean;
-  /** 是否允许 MCP 客户端执行写操作；默认只读 */
-  allow_write: boolean;
+  /** 允许运行单个 / 全部账号的任务 */
+  allow_run_tasks: boolean;
+  /** 允许修改任务配置 */
+  allow_task_config: boolean;
+  /** 允许启用 / 禁用账号 */
+  allow_account_toggle: boolean;
+  /** 允许删除账号（不可撤销） */
+  allow_delete_account: boolean;
 }
 
 export interface Settings {
