@@ -635,7 +635,7 @@ impl TaskRunner {
                             id,
                             TaskKind::LiveMedal.as_str(),
                             LogLevel::Failed,
-                            format!("点亮粉丝勋章失败：{err}"),
+                            format!("粉丝勋章任务失败：{err}"),
                         );
                         results.push((TaskKind::LiveMedal, StepOutcome::Failed));
                     }
@@ -1203,7 +1203,7 @@ impl TaskRunner {
             TaskKind::LiveMedal.as_str(),
             LogLevel::Info,
             format!(
-                "粉丝勋章共 {} 个，命中 {} 个（规则跳过 {} 个），已点亮 {} 个，待点亮 {} 个",
+                "粉丝勋章共 {} 个，命中 {} 个（规则跳过 {} 个）；B 站已点亮 {} 个，未点亮 {} 个（未点亮需开播点赞维持）",
                 medals.len(),
                 selected.len(),
                 skipped_by_rule,
@@ -1212,7 +1212,7 @@ impl TaskRunner {
             ),
         );
 
-        // ---- 1) 点亮未点亮的牌子 ----
+        // ---- 1) 尝试佩戴未点亮的牌子（仅调用佩戴接口，不保证改变 B 站点亮状态）----
         let mut lit_ok = 0usize;
         for (idx, medal_id) in targets.iter().enumerate() {
             match self.client.wear_medal(cookie, *medal_id).await {
@@ -1227,7 +1227,7 @@ impl TaskRunner {
                         account_id,
                         TaskKind::LiveMedal.as_str(),
                         LogLevel::Info,
-                        format!("已点亮粉丝勋章「{name}」（medal_id={medal_id}）"),
+                        format!("佩戴粉丝勋章「{name}」接口返回成功（medal_id={medal_id}）"),
                     );
                 }
                 Err(err) => {
@@ -1235,7 +1235,7 @@ impl TaskRunner {
                         account_id,
                         TaskKind::LiveMedal.as_str(),
                         LogLevel::Failed,
-                        format!("点亮 medal_id={medal_id} 失败：{err}"),
+                        format!("佩戴 medal_id={medal_id} 失败：{err}"),
                     );
                     return Err(err);
                 }
@@ -1447,7 +1447,7 @@ impl TaskRunner {
         // ---- 3) 汇总 ----
         let mut parts = Vec::new();
         if !targets.is_empty() && lit_ok > 0 {
-            parts.push(format!("点亮 {lit_ok} 个"));
+            parts.push(format!("佩戴接口成功 {lit_ok} 个"));
         }
         if cfg.danmaku_enabled {
             parts.push(format!(

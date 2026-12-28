@@ -185,6 +185,7 @@ const LogLine = React.memo(function LogLine({ row }: { row: LogRow }) {
 
   return (
     <div
+      data-log-row
       className={cn(
         'flex w-full select-text items-baseline gap-3 px-3.5 py-[5px] text-left font-mono text-[0.75rem] leading-[1.65] transition-colors duration-150',
         'hover:bg-secondary/60',
@@ -503,6 +504,34 @@ export default function LogsPage() {
     }
   }, [toast, visible]);
 
+  // 日志行是 flex 布局，浏览器原生复制会把每列拆成多行；
+  // 单行选中时压成一行，多行选中时保持「一行一条」。
+  const handleLogCopy = React.useCallback((event: React.ClipboardEvent<HTMLDivElement>) => {
+    const container = scrollRef.current;
+    const selection = window.getSelection();
+    if (!container || !selection || selection.rangeCount === 0 || selection.isCollapsed) return;
+    const range = selection.getRangeAt(0);
+    if (!container.contains(range.commonAncestorContainer)) return;
+    const picked = Array.from(container.querySelectorAll<HTMLElement>('[data-log-row]')).filter(
+      (row) => {
+        try {
+          return range.intersectsNode(row);
+        } catch {
+          return false;
+        }
+      },
+    );
+    if (picked.length === 0) return;
+    const oneLine = (text: string) => text.replace(/\s*\n+\s*/g, ' ').trim();
+    const text =
+      picked.length === 1 && picked[0]
+        ? oneLine(selection.toString())
+        : picked.map((row) => oneLine(row.innerText)).join('\n');
+    if (!text) return;
+    event.preventDefault();
+    event.clipboardData.setData('text/plain', text);
+  }, []);
+
   const activeFilters =
     (search.trim() ? 1 : 0) +
     (levelFilter !== 'all' ? 1 : 0) +
@@ -721,6 +750,7 @@ export default function LogsPage() {
               <div
                 ref={scrollRef}
                 onScroll={handleScroll}
+                onCopy={handleLogCopy}
                 role="log"
                 aria-live={paused ? 'off' : 'polite'}
                 className="h-[calc(100vh-24rem)] min-h-[320px] overflow-y-auto overflow-x-hidden bg-card py-1 font-mono text-foreground"

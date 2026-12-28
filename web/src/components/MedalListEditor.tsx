@@ -297,6 +297,10 @@ export function MedalListEditor({ whitelist, blacklist, onChange }: MedalListEdi
           description="换个主播名或 UID 试试。"
         />
       ) : (
+        <>
+        <p className="text-[0.71875rem] leading-relaxed text-muted-foreground">
+          「已点亮 / 未点亮」是 B 站的粉丝牌状态，与主播是否开播无关；未点亮通常要等开播后点赞维持。
+        </p>
         <div className="max-h-80 overflow-y-auto rounded-md border border-border">
           <ul className="divide-y divide-border">
             {visible.map((item) => (
@@ -316,7 +320,10 @@ export function MedalListEditor({ whitelist, blacklist, onChange }: MedalListEdi
                     {whitelistSet.has(item.uid) ? <Badge variant="secondary">白名单</Badge> : null}
                     {blacklistSet.has(item.uid) ? <Badge variant="secondary">黑名单</Badge> : null}
                   </div>
-                  <p className="mt-0.5 text-[0.71875rem] text-muted-foreground">
+                  <p
+                    className="mt-0.5 text-[0.71875rem] text-muted-foreground"
+                    title="B 站粉丝牌状态，与主播是否开播无关"
+                  >
                     UID {item.uid} · 粉丝牌 Lv.{item.level} · {item.is_lighted ? '已点亮' : '未点亮'}
                   </p>
                 </div>
@@ -324,6 +331,7 @@ export function MedalListEditor({ whitelist, blacklist, onChange }: MedalListEdi
             ))}
           </ul>
         </div>
+        </>
       )}
 
       <div className="grid gap-3 sm:grid-cols-2">
