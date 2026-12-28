@@ -67,12 +67,17 @@ pub async fn handle(State(state): State<AppState>, headers: HeaderMap, body: Str
         Err(err) => return http_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
     };
     if !settings.mcp.enabled {
-        return http_error(StatusCode::FORBIDDEN, "MCP 服务未启用：请在系统设置 → MCP 中开启");
+        return http_error(
+            StatusCode::FORBIDDEN,
+            "MCP 服务未启用：请在系统设置 → MCP 中开启",
+        );
     }
 
     let payload: Value = match serde_json::from_str(&body) {
         Ok(value) => value,
-        Err(_) => return Json(rpc_error(Value::Null, -32700, "请求体不是合法 JSON")).into_response(),
+        Err(_) => {
+            return Json(rpc_error(Value::Null, -32700, "请求体不是合法 JSON")).into_response()
+        }
     };
 
     match payload {
@@ -367,16 +372,21 @@ async fn call_tool(
     match name {
         "health" => {
             let Json(report) = crate::web::api::health::health(State(state.clone())).await;
-            Ok(text_result(serde_json::to_value(report).map_err(|err| err.to_string())?))
+            Ok(text_result(
+                serde_json::to_value(report).map_err(|err| err.to_string())?,
+            ))
         }
         "list_accounts" => {
             let accounts = account::list(&state.store).map_err(err_text)?;
             let views = crate::web::api::accounts::to_view(state, accounts);
-            Ok(text_result(serde_json::to_value(views).map_err(|err| err.to_string())?))
+            Ok(text_result(
+                serde_json::to_value(views).map_err(|err| err.to_string())?,
+            ))
         }
         "get_account_medals" => {
             let id = arg_i64(args, "account_id")?;
-            let secrets = account::load_secrets(&state.store, &state.crypto, id).map_err(err_text)?;
+            let secrets =
+                account::load_secrets(&state.store, &state.crypto, id).map_err(err_text)?;
             let items = state
                 .client
                 .all_medals(&secrets.cookie)
@@ -403,7 +413,9 @@ async fn call_tool(
                     })
                 });
             }
-            Ok(text_result(json!({ "medals": by_uid.into_values().collect::<Vec<_>>() })))
+            Ok(text_result(
+                json!({ "medals": by_uid.into_values().collect::<Vec<_>>() }),
+            ))
         }
         "get_task_status" => {
             let Json(payload) = crate::web::api::tasks::status(State(state.clone()))
@@ -414,23 +426,31 @@ async fn call_tool(
         "recent_logs" => {
             let limit = arg_limit(args, 100, MAX_LOGS_LIMIT)?;
             let entries = logs::recent(&state.store, limit).map_err(err_text)?;
-            Ok(text_result(serde_json::to_value(entries).map_err(|err| err.to_string())?))
+            Ok(text_result(
+                serde_json::to_value(entries).map_err(|err| err.to_string())?,
+            ))
         }
         "recent_runs" => {
             let limit = arg_limit(args, 50, MAX_RUNS_LIMIT)?;
             let records = logs::recent_runs(&state.store, limit).map_err(err_text)?;
-            let views: Vec<crate::web::api::logs::RunView> = records.into_iter().map(Into::into).collect();
-            Ok(text_result(serde_json::to_value(views).map_err(|err| err.to_string())?))
+            let views: Vec<crate::web::api::logs::RunView> =
+                records.into_iter().map(Into::into).collect();
+            Ok(text_result(
+                serde_json::to_value(views).map_err(|err| err.to_string())?,
+            ))
         }
         "get_settings" => {
             let current = Settings::load().map_err(err_text)?;
             let masked = crate::web::api::settings::mask_notify(current);
-            Ok(text_result(serde_json::to_value(masked).map_err(|err| err.to_string())?))
+            Ok(text_result(
+                serde_json::to_value(masked).map_err(|err| err.to_string())?,
+            ))
         }
         "get_task_config" => {
             let task = arg_str(args, "task")?;
             let current = Settings::load().map_err(err_text)?;
-            let config = crate::web::api::settings::task_value(&current, &task).map_err(err_text)?;
+            let config =
+                crate::web::api::settings::task_value(&current, &task).map_err(err_text)?;
             Ok(text_result(json!({ "task": task, "config": config })))
         }
         "run_account" => {
@@ -445,7 +465,9 @@ async fn call_tool(
                 .run_now_scoped(account_id, scope, RunTrigger::Manual)
                 .await
                 .map_err(err_text)?;
-            Ok(text_result(serde_json::to_value(handle).map_err(|err| err.to_string())?))
+            Ok(text_result(
+                serde_json::to_value(handle).map_err(|err| err.to_string())?,
+            ))
         }
         "run_all" => {
             ensure_write(settings)?;
@@ -460,7 +482,9 @@ async fn call_tool(
             let account_id = arg_i64(args, "account_id")?;
             let enabled = arg_bool(args, "enabled")?;
             account::set_enabled(&state.store, account_id, enabled).map_err(err_text)?;
-            Ok(text_result(json!({ "account_id": account_id, "enabled": enabled })))
+            Ok(text_result(
+                json!({ "account_id": account_id, "enabled": enabled }),
+            ))
         }
         "update_task_config" => {
             ensure_write(settings)?;
