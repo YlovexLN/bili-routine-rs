@@ -16,6 +16,12 @@ token = ""
 # 允许外部通过 Bearer / X-Webui-Token 调用 /api/*；开启前必须设置 token
 api_enabled = false
 
+[mcp]
+# MCP 服务（HTTP /mcp）：给任意 MCP 客户端提供工具；需要先在 [web] 配置 token
+enabled = true
+# 允许写操作（运行任务、改任务配置、启停 / 删除账号）；默认只读
+allow_write = false
+
 [schedule]
 enabled = true
 # 5 段 Cron：分 时 日 月 星期

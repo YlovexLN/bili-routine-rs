@@ -16,7 +16,7 @@ fn current() -> AppResult<Settings> {
 }
 
 /// 校验并保存整份配置（`config.toml`）。
-async fn persist(state: &AppState, mut settings: Settings) -> AppResult<Settings> {
+pub(crate) async fn persist(state: &AppState, mut settings: Settings) -> AppResult<Settings> {
     // 密钥来自环境变量，不写回文件
     settings.encryption_key_hex = state.settings.encryption_key_hex.clone();
     settings.validate()?;
@@ -72,7 +72,7 @@ fn unmask_notify(incoming: &mut Settings, previous: &Settings) {
 }
 
 /// 返回给前端前，把已配置的凭据替换成占位符，避免明文进入 DOM。
-fn mask_notify(mut settings: Settings) -> Settings {
+pub(crate) fn mask_notify(mut settings: Settings) -> Settings {
     let m = crate::web::pages::masked;
     // WEBUI_TOKEN 同样必须脱敏：否则任何已登录用户都能从 GET /api/settings
     // 读到明文令牌，等于把访问凭据直接发出去。

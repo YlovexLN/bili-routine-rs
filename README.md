@@ -23,6 +23,7 @@
 - **配置即文件**：主配置是 `config.toml`（首次启动自动生成，模板见 [`config.example.toml`](config.example.toml)），保存即热生效；Cookie 加密密钥也自动生成在数据目录，可用环境变量覆盖。
 - **单二进制**：React + Vite 前端产物编译进二进制，运行期不依赖 Node/CDN，Docker 镜像基于 distroless。
 - **HTTP API 可开关**：默认关闭外部调用；开启前必须设置 `WEBUI_TOKEN`，开启后调用需令牌或登录会话（见 [docs/api.md](docs/api.md)）。
+- **内置 MCP 服务**：HTTP `POST /mcp`（JSON-RPC 2.0），任意 MCP 客户端可接入；默认只读，写权限在 WebUI 中开启，MCP 自身不能修改权限（见 [docs/mcp.md](docs/mcp.md)）。
 
 ## 任务保护摘要
 
@@ -85,6 +86,7 @@ docker run -d --name bili-routine-rs --restart unless-stopped \
 | [docs/features.md](docs/features.md) | 功能清单与实现状态、任务保护边界 |
 | [docs/usage.md](docs/usage.md) | WebUI 使用、扫码登录、粉丝牌名单、系统设置、使用常见问题 |
 | [docs/api.md](docs/api.md) | HTTP API 认证、API 开关、端点表、CSRF 与 curl 示例 |
+| [docs/mcp.md](docs/mcp.md) | MCP 服务：启用步骤、端点与认证、工具表、客户端配置示例 |
 | [docs/security.md](docs/security.md) | Cookie 加密、密钥与令牌、公网访问建议、风控说明 |
 | [docs/development.md](docs/development.md) | 本地开发、前端构建、新增配置项、VS Code、AI 代理约定 |
 | [docs/README.md](docs/README.md) | 完整文档索引（含 Windows 构建与历史交接） |

@@ -261,6 +261,7 @@ function cloneSettings(source: Settings): Settings {
     schedule: { ...source.schedule },
     network: { ...source.network },
     notify: { ...source.notify },
+    mcp: { ...source.mcp },
     tasks: tasks as unknown as Settings['tasks'],
   };
 }
@@ -566,6 +567,7 @@ const SETTINGS_TABS = [
   'medal-list',
   'notify',
   'data',
+  'mcp',
   'system',
 ] as const;
 
@@ -939,6 +941,10 @@ export default function SettingsPage() {
           <TabsTrigger value="data">
             <Database aria-hidden />
             数据管理
+          </TabsTrigger>
+          <TabsTrigger value="mcp">
+            <Server aria-hidden />
+            MCP
           </TabsTrigger>
           <TabsTrigger value="system">
             <Cpu aria-hidden />
@@ -1516,6 +1522,51 @@ export default function SettingsPage() {
               title="批量清理后端暂未支持"
               description="后端没有清理接口。单个账号可以在「账号管理」里删除；执行日志会随数据库保留，暂不提供批量清除。"
             />
+          </SectionCard>
+        </TabsContent>
+
+        {/* -------------------------------------------------- MCP */}
+        <TabsContent value="mcp" className="flex flex-col gap-4">
+          <SectionCard
+            title="MCP 服务"
+            icon={Server}
+            description="让任意 MCP 客户端（Claude Desktop、Cursor、DSH 等）通过 HTTP 调用本实例的工具。需要先设置 WEBUI_TOKEN。"
+          >
+            <SwitchRow
+              id="mcp-enabled"
+              label="启用 MCP 服务"
+              hint="关闭后 /mcp 端点返回 403；读写权限可在此单独控制。"
+              checked={settings.mcp.enabled}
+              onCheckedChange={(value) =>
+                patch((next) => {
+                  next.mcp.enabled = value;
+                })
+              }
+            />
+            <Separator />
+            <SwitchRow
+              id="mcp-allow-write"
+              label="允许写操作"
+              hint="开启后 MCP 客户端可运行任务、改任务配置、启停或删除账号；默认关闭，只提供只读工具。"
+              checked={settings.mcp.allow_write}
+              disabled={!settings.mcp.enabled}
+              onCheckedChange={(value) =>
+                patch((next) => {
+                  next.mcp.allow_write = value;
+                })
+              }
+            />
+            <Separator />
+            <div className="flex flex-col gap-1.5 py-2.5">
+              <span className="text-[0.8125rem] font-medium">端点</span>
+              <code className="rounded-md border border-border bg-secondary/60 px-2.5 py-1.5 font-mono text-[0.75rem] text-foreground">
+                {typeof window === 'undefined' ? '/mcp' : `${window.location.origin}/mcp`}
+              </code>
+              <p className="text-[0.71875rem] leading-relaxed text-muted-foreground">
+                认证使用 <code className="font-mono">Authorization: Bearer &lt;WEBUI_TOKEN&gt;</code>。
+                MCP 客户端没有修改此页配置的工具，权限只能在这里或 config.toml 里修改。
+              </p>
+            </div>
           </SectionCard>
         </TabsContent>
 

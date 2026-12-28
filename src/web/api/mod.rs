@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod health;
 pub mod login;
 pub mod logs;
+pub mod mcp;
 pub mod settings;
 pub mod tasks;
 

@@ -407,6 +407,13 @@ export interface NotifyConfig {
   milky_user_id: string;
 }
 
+export interface McpConfig {
+  /** 是否启用 /mcp 端点（仍需 WEBUI_TOKEN） */
+  enabled: boolean;
+  /** 是否允许 MCP 客户端执行写操作；默认只读 */
+  allow_write: boolean;
+}
+
 export interface Settings {
   db_path: string;
   timezone: string;
@@ -415,6 +422,7 @@ export interface Settings {
   network: NetworkConfig;
   tasks: TasksConfig;
   notify: NotifyConfig;
+  mcp: McpConfig;
 }
 
 export interface SettingsData {

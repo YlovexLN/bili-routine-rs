@@ -98,6 +98,12 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(api::health::liveness))
         .route("/assets/*path", get(embed::static_asset))
         .route("/favicon.ico", get(embed::favicon))
+        .route(
+            "/mcp",
+            post(api::mcp::handle)
+                .get(api::mcp::method_not_allowed)
+                .delete(api::mcp::delete_session),
+        )
         .nest(
             "/api",
             protected_api.layer(axum::middleware::from_fn_with_state(

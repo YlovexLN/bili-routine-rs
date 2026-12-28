@@ -440,6 +440,25 @@ impl Default for WebConfig {
     }
 }
 
+/// MCP 服务设置（HTTP `/mcp`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct McpConfig {
+    /// 是否启用 `/mcp` 端点；仍需要 WEBUI_TOKEN 才能访问。
+    pub enabled: bool,
+    /// 是否允许写操作（运行任务、改任务配置、启停 / 删除账号）；默认只读。
+    pub allow_write: bool,
+}
+
+impl Default for McpConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            allow_write: false,
+        }
+    }
+}
+
 /// 调度设置。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -529,6 +548,7 @@ pub struct Settings {
     pub network: NetworkConfig,
     pub tasks: TasksConfig,
     pub notify: NotifyConfig,
+    pub mcp: McpConfig,
     /// 由环境变量注入，不写回 `config.toml`
     #[serde(skip)]
     pub encryption_key_hex: String,
@@ -544,6 +564,7 @@ impl Default for Settings {
             network: NetworkConfig::default(),
             tasks: TasksConfig::default(),
             notify: NotifyConfig::default(),
+            mcp: McpConfig::default(),
             encryption_key_hex: String::new(),
         }
     }
