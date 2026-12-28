@@ -954,6 +954,89 @@ async fn live_medal_lights_every_unlit_medal() {
 }
 
 #[tokio::test]
+async fn live_medal_wear_retries_upstream_timeout() {
+    // 上游偶发 -504：第一次超时、重试成功，任务应按成功收尾
+    let mock = MockServer::start_with(MockState {
+        medals: vec![(20, 0)],
+        wear_fail_once_medals: vec![20],
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.delay_min_ms = 0;
+    cfg.delay_max_ms = 0;
+
+    let summary = h
+        .runner
+        .run_account_scoped(
+            h.account_id,
+            &cfg,
+            RunTrigger::Manual,
+            &cancelled,
+            RunScope::LiveMedal,
+        )
+        .await
+        .expect("run");
+
+    assert_eq!(
+        outcome_of(&summary, "live_medal"),
+        Some(StepOutcome::Success)
+    );
+    assert!(!summary.live_medal_pending, "重试成功后不应留待补点");
+    assert_eq!(
+        mock.snapshot().wear_attempts,
+        vec![20, 20],
+        "-504 应重试一次"
+    );
+}
+
+#[tokio::test]
+async fn live_medal_wear_timeout_does_not_fail_whole_task() {
+    // 某个勋章持续 -504：只记待补点并继续其它勋章，不把整项任务标成失败
+    let mock = MockServer::start_with(MockState {
+        medals: vec![(21, 0), (22, 0)],
+        wear_reject_medals: vec![21],
+        reward_watch: true,
+        reward_share: true,
+        coin_exp: 50,
+        ..MockState::default()
+    })
+    .await;
+    let h = harness(&mock).await;
+    let cancelled = AtomicBool::new(false);
+    let mut cfg = run_config();
+    cfg.delay_min_ms = 0;
+    cfg.delay_max_ms = 0;
+
+    let summary = h
+        .runner
+        .run_account_scoped(
+            h.account_id,
+            &cfg,
+            RunTrigger::Manual,
+            &cancelled,
+            RunScope::LiveMedal,
+        )
+        .await
+        .expect("run");
+
+    assert_ne!(
+        outcome_of(&summary, "live_medal"),
+        Some(StepOutcome::Failed),
+        "单个勋章超时不应把整项任务标成失败"
+    );
+    assert!(summary.live_medal_pending, "超时的勋章应留给补点");
+    // 21 尝试 2 次（首次 + 1 次重试），22 成功 1 次
+    assert_eq!(mock.snapshot().wear_attempts, vec![21, 21, 22]);
+    assert_eq!(mock.snapshot().wear_calls, vec![21, 21, 22]);
+}
+
+#[tokio::test]
 async fn live_tasks_can_be_disabled() {
     let mock = MockServer::start_with(MockState {
         medals: vec![(1, 0)],

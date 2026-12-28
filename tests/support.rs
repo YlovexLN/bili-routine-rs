@@ -165,6 +165,12 @@ pub struct MockState {
     pub medal_today_full: Vec<u64>,
     /// 收到 wear 请求时记录的 medal_id
     pub wear_calls: Vec<u64>,
+    /// 这些 medal_id 的 wear 请求一律返回 -504（服务调用超时）
+    pub wear_reject_medals: Vec<u64>,
+    /// 这些 medal_id 第一次 wear 返回 -504，之后成功（验证瞬时超时可重试）
+    pub wear_fail_once_medals: Vec<u64>,
+    /// 每次 wear 请求的 medal_id（含重试与失败，用于断言尝试次数）
+    pub wear_attempts: Vec<u64>,
     /// 直播签到状态：0 未签到，1 已签到
     pub live_sign_status: i64,
     /// DoSign 是否已下线（返回 code=1）
@@ -232,6 +238,9 @@ impl Default for MockState {
             live_rooms: Vec::new(),
             medal_today_full: Vec::new(),
             wear_calls: Vec::new(),
+            wear_reject_medals: Vec::new(),
+            wear_fail_once_medals: Vec::new(),
+            wear_attempts: Vec::new(),
             live_sign_status: 1,
             live_sign_offline: false,
             vip_already_signed: false,
@@ -778,6 +787,17 @@ async fn live_wear(
         return Json(json!({ "code": -111, "message": "csrf 校验失败", "ttl": 1, "data": null }));
     }
     s.wear_calls.push(medal_id);
+    s.wear_attempts.push(medal_id);
+    // 持续超时：模拟上游该勋章一直返回 -504
+    if s.wear_reject_medals.contains(&medal_id) {
+        return Json(json!({ "code": -504, "message": "服务调用超时", "ttl": 1, "data": null }));
+    }
+    // 首次超时：模拟上游瞬时 -504，第二次请求恢复
+    if s.wear_fail_once_medals.contains(&medal_id)
+        && s.wear_attempts.iter().filter(|id| **id == medal_id).count() == 1
+    {
+        return Json(json!({ "code": -504, "message": "服务调用超时", "ttl": 1, "data": null }));
+    }
     Json(json!({ "code": 0, "message": "佩戴成功", "ttl": 1, "data": {} }))
 }
 

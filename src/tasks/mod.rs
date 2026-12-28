@@ -1213,31 +1213,74 @@ impl TaskRunner {
         );
 
         // ---- 1) 尝试佩戴未点亮的牌子（仅调用佩戴接口，不保证改变 B 站点亮状态）----
+        // 上游偶发超时（-504 / 请求超时）先重试一次；仍失败只记待补点，
+        // 不中断后续勋章与弹幕 / 点赞，避免一个勋章拖垮整项任务。
         let mut lit_ok = 0usize;
+        let mut lit_failed = 0usize;
+        let mut pending = false;
         for (idx, medal_id) in targets.iter().enumerate() {
-            match self.client.wear_medal(cookie, *medal_id).await {
-                Ok(()) => {
-                    lit_ok += 1;
-                    let name = medals
-                        .iter()
-                        .find(|m| m.medal_id == *medal_id)
-                        .map(|m| m.medal_name.clone())
-                        .unwrap_or_default();
-                    self.log(
-                        account_id,
-                        TaskKind::LiveMedal.as_str(),
-                        LogLevel::Info,
-                        format!("佩戴粉丝勋章「{name}」接口返回成功（medal_id={medal_id}）"),
-                    );
-                }
-                Err(err) => {
-                    self.log(
-                        account_id,
-                        TaskKind::LiveMedal.as_str(),
-                        LogLevel::Failed,
-                        format!("佩戴 medal_id={medal_id} 失败：{err}"),
-                    );
-                    return Err(err);
+            let mut attempt = 0u32;
+            loop {
+                attempt += 1;
+                match self.client.wear_medal(cookie, *medal_id).await {
+                    Ok(()) => {
+                        lit_ok += 1;
+                        let name = medals
+                            .iter()
+                            .find(|m| m.medal_id == *medal_id)
+                            .map(|m| m.medal_name.clone())
+                            .unwrap_or_default();
+                        self.log(
+                            account_id,
+                            TaskKind::LiveMedal.as_str(),
+                            LogLevel::Info,
+                            format!("佩戴粉丝勋章「{name}」接口返回成功（medal_id={medal_id}）"),
+                        );
+                        break;
+                    }
+                    // 登录失效必须让上层把账号标成需要重新登录，不做重试
+                    Err(err) if matches!(err, AppError::Relogin(_)) => {
+                        self.log(
+                            account_id,
+                            TaskKind::LiveMedal.as_str(),
+                            LogLevel::Failed,
+                            format!("佩戴 medal_id={medal_id} 失败：{err}"),
+                        );
+                        return Err(err);
+                    }
+                    Err(err) if is_transient_wear_error(&err) && attempt < WEAR_MAX_ATTEMPTS => {
+                        let backoff = cfg.sample_delay_ms();
+                        self.log(
+                            account_id,
+                            TaskKind::LiveMedal.as_str(),
+                            LogLevel::Info,
+                            format!(
+                                "佩戴 medal_id={medal_id} 遇到上游超时，{backoff}ms 后重试：{err}"
+                            ),
+                        );
+                        tokio::time::sleep(Duration::from_millis(backoff)).await;
+                    }
+                    Err(err) if is_transient_wear_error(&err) => {
+                        // 重试后仍超时：记为待补点，继续处理其它勋章
+                        lit_failed += 1;
+                        pending = true;
+                        self.log(
+                            account_id,
+                            TaskKind::LiveMedal.as_str(),
+                            LogLevel::Skipped,
+                            format!("佩戴 medal_id={medal_id} 失败：{err}（稍后自动重试）"),
+                        );
+                        break;
+                    }
+                    Err(err) => {
+                        self.log(
+                            account_id,
+                            TaskKind::LiveMedal.as_str(),
+                            LogLevel::Failed,
+                            format!("佩戴 medal_id={medal_id} 失败：{err}"),
+                        );
+                        return Err(err);
+                    }
                 }
             }
             if idx + 1 < targets.len() {
@@ -1252,7 +1295,6 @@ impl TaskRunner {
         let mut danmaku_skip = 0usize;
         let mut like_ok = 0usize;
         let mut like_skip = 0usize;
-        let mut pending = false;
 
         if cfg.danmaku_enabled && intimacy.is_empty() {
             self.log(
@@ -1448,6 +1490,9 @@ impl TaskRunner {
         let mut parts = Vec::new();
         if !targets.is_empty() && lit_ok > 0 {
             parts.push(format!("佩戴接口成功 {lit_ok} 个"));
+        }
+        if lit_failed > 0 {
+            parts.push(format!("佩戴失败 {lit_failed} 个"));
         }
         if cfg.danmaku_enabled {
             parts.push(format!(
@@ -2037,6 +2082,20 @@ fn danmaku_skip_reason_from(err: &AppError) -> String {
 }
 
 const MAX_COIN_VIDEO_ATTEMPTS: usize = 10;
+
+/// 佩戴粉丝勋章遇到上游超时时最多尝试的次数（首次 + 1 次重试）。
+const WEAR_MAX_ATTEMPTS: u32 = 2;
+
+/// 是否为可重试的瞬时上游错误（-504 服务调用超时、HTTP 请求超时）。
+///
+/// 登录失效（`Relogin`）、参数错误、风控等都不算瞬时错误：它们重试也没用，
+/// 必须按原逻辑处理（`Relogin` 直接上抛让账号标成需要重新登录）。
+fn is_transient_wear_error(err: &AppError) -> bool {
+    match err {
+        AppError::Upstream(msg) => msg.contains("-504") || msg.contains("请求超时"),
+        _ => false,
+    }
+}
 
 /// 从上游错误里取出 B 站业务码（投币用它区分 34005/86002）。
 fn coin_error_code(err: &AppError) -> Option<i64> {

@@ -435,6 +435,10 @@ pub fn map_api_error(path: &str, code: i64, message: &str) -> AppError {
         -352 | -412 | -799 => AppError::Upstream(format!(
             "{path}: {code} {msg}（触发风控或请求过快，请增大延迟后重试）"
         )),
+        // -504 是上游服务端超时（非登录失效、非参数错误），通常重试即可恢复
+        -504 => AppError::Upstream(format!(
+            "{path}: {code} {msg}（上游服务超时，稍后会自动重试）"
+        )),
         -509 => AppError::Upstream(format!("{path}: {code} 请求过于频繁，请稍后再试")),
         other => AppError::Upstream(format!("{path}: {other} {msg}")),
     }
@@ -467,6 +471,15 @@ mod tests {
             map_api_error("/x", -509, "x"),
             AppError::Upstream(_)
         ));
+        // -504 是上游超时，必须保留原始业务码与文案，且不能误判成登录失效
+        match map_api_error("/xlive/web-room/v1/fansMedal/wear", -504, "服务调用超时") {
+            AppError::Upstream(text) => {
+                assert!(text.contains("-504"), "应保留业务码：{text}");
+                assert!(text.contains("服务调用超时"), "应保留上游文案：{text}");
+                assert!(text.contains("上游服务超时"), "应补充可读提示：{text}");
+            }
+            other => panic!("-504 应映射为 Upstream，实际：{other:?}"),
+        }
         assert!(matches!(
             map_api_error("/x", 12345, "x"),
             AppError::Upstream(_)
