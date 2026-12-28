@@ -49,12 +49,6 @@
             "type": "shell",
             "command": "docker compose up -d",
             "problemMatcher": []
-        },
-        {
-            "label": "检查 AGENTS.md 与 .agents 结构",
-            "type": "shell",
-            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-agent-assets.ps1",
-            "problemMatcher": []
         }
     ]
 }

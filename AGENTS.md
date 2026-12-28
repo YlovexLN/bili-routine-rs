@@ -158,12 +158,6 @@ docker compose up -d --build
 > `CARGO_HOME`、`RUSTUP_HOME`、`PATH`、`TMP`、`TEMP`（临时目录指向 `.tools/tmp`），
 > 命令加 `rustup run stable-gnu` 前缀；不要设 `CC` / `AR`。
 
-本地自检 Agent 资产（等价于 CI 的 `agent-assets` 任务）：
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-agent-assets.ps1
-```
-
 本地运行：
 
 ```bash

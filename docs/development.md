@@ -17,11 +17,6 @@ cargo run   # 首次启动自动生成 config/config.toml 与 data/encryption.ke
 - 测试与构建脚本都不需要联网（依赖已固定，见 `Cargo.lock`）。
 - `.vscode/` 里已备好 rust-analyzer 设置、构建/测试/运行任务与调试配置；调试用的 `ENCRYPTION_KEY` / `WEBUI_TOKEN`（可选）从**你自己的环境变量**读取，不会写进仓库；不设置 `ENCRYPTION_KEY` 时会自动生成到 `data/encryption.key`。
 - 在本机（Windows）构建与测试前，先按 [`team-build.md`](team-build.md) 设置本地工具链环境变量（`.tools/` 缓存、`rustup run stable-gnu`、`--offline`）。
-- 本地自检 Agent 资产（等价于 CI 的 `agent-assets` 任务）：
-
-  ```powershell
-  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-agent-assets.ps1
-  ```
 
 ## 前端开发
 
@@ -68,7 +63,7 @@ pnpm exec vite build    # 产物输出到 ../static/
 
 1. 安装推荐扩展（打开仓库时会提示）：`rust-analyzer`、`Even Better TOML`、`Dependi`。
 2. `Ctrl+Shift+B` 运行默认构建任务（`cargo build --release`）。
-3. 命令面板 → `Tasks: Run Task` 可跑 `cargo test` / `cargo clippy` / `cargo fmt` / `docker compose up (build)` / 资产自检。
+3. 命令面板 → `Tasks: Run Task` 可跑 `cargo test` / `cargo clippy` / `cargo fmt` / `docker compose up`。
 4. 调试：直接 F5 启动 `.vscode/launch.json` 里的「调试 bili-routine-rs」；需要复用已有密钥或加登录保护时，再按需把 `ENCRYPTION_KEY` / `WEBUI_TOKEN` 设为系统环境变量。
 
 ## AI 代理开发说明

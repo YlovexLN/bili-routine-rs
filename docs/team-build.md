@@ -140,4 +140,3 @@ $css = Get-Content static\app-*.css -Raw | Select-Object -First 1
 - 默认端口 **23386**；配置 `config/config.toml`（首次启动自动生成）；密钥默认自动生成在 `data/encryption.key`，也可用环境变量 `ENCRYPTION_KEY` 覆盖
 - 不要修改 `.tools/`、`target/`、`data/`、`.env`
 - 用 Python 脚本改文件，不要用 PowerShell 的 `-replace`（会吃 `$1` 反向引用、破坏中文编码）
-- **`.ps1` 脚本必须存为 UTF-8 with BOM** —— PowerShell 5.1 读无 BOM 的 UTF-8 中文文件会按 GBK 解析，报语法错误
