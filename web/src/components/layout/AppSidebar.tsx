@@ -311,7 +311,7 @@ export function Sidebar({
             aria-label={collapsed ? '展开侧边栏' : '折叠侧边栏'}
             className={cn(
               'w-full text-subtle-foreground hover:text-foreground',
-              collapsed ? 'justify-center' : 'justify-end',
+              collapsed ? 'justify-center' : 'justify-start px-2.5',
             )}
           >
             {collapsed ? (
